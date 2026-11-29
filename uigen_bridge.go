@@ -22,6 +22,7 @@ type stateOps interface {
 	memo(site string) any
 	srvSet(v any)
 	version() uint64
+	spot(slot int, v any) any
 }
 
 func (s State[T]) memo(site string) any { return memoOf(site, s) }
@@ -138,6 +139,9 @@ func init() {
 	bridge.SrvSet = func(s, v any) { s.(stateOps).srvSet(v) }
 	bridge.Ver = func(s any) uint64 { return s.(stateOps).version() }
 	bridge.SyncFields = registerSyncedFields
+	bridge.ClientProgram = func(src string) any { return registerProgram(src) }
+	bridge.ClientMount = func(p any, vals []any) any { return clientMount{p.(*clientProgram), vals} }
+	bridge.ClientSpot = func(zero any, slot int, v any) any { return zero.(stateOps).spot(slot, v) }
 }
 
 // fieldStates is the indexes of a struct type's ui.State fields.

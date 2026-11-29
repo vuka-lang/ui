@@ -185,3 +185,23 @@ func callSite() string {
 	s, _ := callSites.LoadOrStore(pc[0], "s"+strconv.FormatUint(h.Sum64()&0xffffffffff, 36))
 	return s.(string)
 }
+
+// ClientProgram is a client component's program (@ui.Client), registered
+// for the browser to load by its hash: what the compiler writes once per
+// component, src the program's text.
+func ClientProgram(src string) Program { return Program{bridge.ClientProgram(src)} }
+
+// Program is a registered client program.
+type Program struct{ p any }
+
+// ClientMount is the mount attribute (data-vk-c) of program p's component,
+// on its root: the values of the props the program reads, then of its
+// states, in the program's order.
+func ClientMount(p Program, vals ...any) ui.Node { return bridge.ClientMount(p.p, vals).(ui.Node) }
+
+// ClientSpot is v as slot slot of its component's program: rendered as v,
+// and evaluated by the browser as the slot's expression.
+func ClientSpot[T any](slot int, v T) ui.State[T] {
+	var zero ui.State[T]
+	return bridge.ClientSpot(zero, slot, v).(ui.State[T])
+}

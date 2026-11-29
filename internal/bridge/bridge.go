@@ -37,4 +37,13 @@ var (
 	Ver func(s any) uint64
 	// SyncFields records t's synced ui.State fields, by name.
 	SyncFields func(t reflect.Type, names []string)
+	// ClientProgram registers a client component's program, src as the
+	// compiler wrote it.
+	ClientProgram func(src string) any
+	// ClientMount is the mount attribute of program p's component, its
+	// props' values then its states.
+	ClientMount func(p any, vals []any) any
+	// ClientSpot is v as slot slot of a client program: a state of zero's
+	// type.
+	ClientSpot func(zero any, slot int, v any) any
 )
