@@ -1319,12 +1319,12 @@ func (c Commands) Once() Commands { return c.add("once") }
 // Given effects, it also declares the next push's effects on the props of
 // the client component around the element (see Effect): shown at once,
 // over the props the server last rendered, until the push settles; a push
-// that fails drops them, and the server's props always win.
+// that fails drops them, and the server's props always win:
+// ui.JS.Optimistic(ui.Prop("Count").Add(1)).Push(p.Like).
 //
 // Example:
 //
 //	<button onClick={ui.JS.Optimistic().Set(liked, true).Push(c.Like)}>♥</button>
-//	<button onClick={ui.JS.Optimistic(ui.Prop("Rows", ui.Item("ID", r.ID), "Done").Set(true)).Push(p.Complete, ui.Value(r.ID))}>Done</button>
 func (c Commands) Optimistic(effects ...Effect) Commands {
 	if len(effects) == 0 {
 		return c.add("optimistic")
