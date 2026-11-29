@@ -2240,7 +2240,7 @@ func encodePush(ctx context.Context, host LiveHost, x *push) ([]jsArg, error) {
 	// not the probe deciding whether a page is live: a push it can send
 	// over HTTP makes no page live), unless it is a read
 	_, probing := host.(*pageProbe)
-	http := pm != nil && (host == nil || probing || x.read)
+	http := pm != nil && (pm.server || host == nil || probing || x.read)
 	shape := pm
 	switch {
 	case x.options && pm == nil:
@@ -2309,6 +2309,22 @@ func encodePush(ctx context.Context, host LiveHost, x *push) ([]jsArg, error) {
 	}
 	if http && x.read {
 		kvs = append(kvs, jsArg{"read", true})
+	}
+	if pm != nil && pm.server && x.read {
+		return nil, fmt.Errorf("ui: JS Push: %s is a server function, which changes things: it takes no ui.Read or ui.Cache", pm.name)
+	}
+	if pm != nil && pm.server {
+		// a server function's inputs go as form data, each by its name
+		var names []string
+		for i, n := range pm.names {
+			if i != pm.form || !pm.fromForm(len(args)) {
+				names = append(names, n)
+			}
+		}
+		if len(args) == 0 && len(pm.args) == 1 && pm.form < 0 {
+			names = pm.names // the element's value, read for its one input
+		}
+		kvs = append(kvs, jsArg{"sv", names})
 	}
 	if shape.result != resNone {
 		kvs = append(kvs, jsArg{"result", true})
