@@ -100,7 +100,9 @@ func (p PropPath) Toggle() Effect { return Effect{op: "toggle", path: p} }
 func (p PropPath) Append(item any) Effect { return Effect{op: "append", path: p, val: item, has: true} }
 
 // Prepend is the effect adding item at the start of the list at p.
-func (p PropPath) Prepend(item any) Effect { return Effect{op: "prepend", path: p, val: item, has: true} }
+func (p PropPath) Prepend(item any) Effect {
+	return Effect{op: "prepend", path: p, val: item, has: true}
+}
 
 // Remove is the effect taking away the list item or the field p ends at.
 func (p PropPath) Remove() Effect { return Effect{op: "remove", path: p} }
