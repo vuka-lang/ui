@@ -1316,10 +1316,21 @@ func (c Commands) Once() Commands { return c.add("once") }
 // attribute's .optimistic modifier is the step first:
 // onClick.optimistic={liked = !liked; Like()}.
 //
+// Given effects, it also declares the next push's effects on the props of
+// the client component around the element (see Effect): shown at once,
+// over the props the server last rendered, until the push settles; a push
+// that fails drops them, and the server's props always win:
+// ui.JS.Optimistic(ui.Prop("Count").Add(1)).Push(p.Like).
+//
 // Example:
 //
 //	<button onClick={ui.JS.Optimistic().Set(liked, true).Push(c.Like)}>♥</button>
-func (c Commands) Optimistic() Commands { return c.add("optimistic") }
+func (c Commands) Optimistic(effects ...Effect) Commands {
+	if len(effects) == 0 {
+		return c.add("optimistic")
+	}
+	return c.add("optimistic", jsArg{"fx", effects})
+}
 
 // Then is the chain with chain's steps after its own.
 //
@@ -2229,7 +2240,7 @@ func encodePush(ctx context.Context, host LiveHost, x *push) ([]jsArg, error) {
 	// not the probe deciding whether a page is live: a push it can send
 	// over HTTP makes no page live), unless it is a read
 	_, probing := host.(*pageProbe)
-	http := pm != nil && (host == nil || probing || x.read)
+	http := pm != nil && (pm.server || host == nil || probing || x.read)
 	shape := pm
 	switch {
 	case x.options && pm == nil:
@@ -2298,6 +2309,22 @@ func encodePush(ctx context.Context, host LiveHost, x *push) ([]jsArg, error) {
 	}
 	if http && x.read {
 		kvs = append(kvs, jsArg{"read", true})
+	}
+	if pm != nil && pm.server && x.read {
+		return nil, fmt.Errorf("ui: JS Push: %s is a server function, which changes things: it takes no ui.Read or ui.Cache", pm.name)
+	}
+	if pm != nil && pm.server {
+		// a server function's inputs go as form data, each by its name
+		var names []string
+		for i, n := range pm.names {
+			if i != pm.form || !pm.fromForm(len(args)) {
+				names = append(names, n)
+			}
+		}
+		if len(args) == 0 && len(pm.args) == 1 && pm.form < 0 {
+			names = pm.names // the element's value, read for its one input
+		}
+		kvs = append(kvs, jsArg{"sv", names})
 	}
 	if shape.result != resNone {
 		kvs = append(kvs, jsArg{"result", true})

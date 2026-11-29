@@ -57,7 +57,9 @@ type pushMethod struct {
 	argAt  []int // each argument's parameter, from 0 the receiver excluded
 	form   int   // the argument a struct form fills when the step passes none for it; -1
 	result resultKind
-	errs   bool // returns an error too
+	errs   bool     // returns an error too
+	server bool     // a server function (RegisterServer): no receiver, its inputs form data
+	names  []string // a server function's inputs' names, as the form data names them
 }
 
 var pushMethods = struct {
@@ -325,6 +327,31 @@ type OptionsCall = PushCall
 // "". The reference must be signed with ctx's form key for the page's
 // scope: ctx's (WithPushScope), else its path (PageURL) (ErrPushRef).
 func ParsePushCall(ctx context.Context, ref, args, form string) (*PushCall, error) {
+	c, err := parsePushRef(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if c.m.server {
+		return nil, ErrPushRef // its inputs are form data: ParseServerCall
+	}
+	if args != "" {
+		if err := json.Unmarshal([]byte(args), &c.args); err != nil {
+			return nil, badPushCall("the call's arguments aren't a JSON array")
+		}
+	}
+	if form != "" {
+		if err := json.Unmarshal([]byte(form), &c.form); err != nil {
+			return nil, badPushCall("the call's form isn't a JSON object of lists")
+		}
+	}
+	if err := c.m.checkCount(len(c.args)); err != nil {
+		return nil, badPushCall(err.Error())
+	}
+	return c, nil
+}
+
+// parsePushRef is the call ref names, signed for ctx's scope.
+func parsePushRef(ctx context.Context, ref string) (*PushCall, error) {
 	i := strings.LastIndexByte(ref, '.')
 	if i < 0 {
 		return nil, ErrPushRef
@@ -354,19 +381,6 @@ func ParsePushCall(ctx context.Context, ref, args, form string) (*PushCall, erro
 	if c.m == nil {
 		return nil, ErrPushRef
 	}
-	if args != "" {
-		if err := json.Unmarshal([]byte(args), &c.args); err != nil {
-			return nil, badPushCall("the call's arguments aren't a JSON array")
-		}
-	}
-	if form != "" {
-		if err := json.Unmarshal([]byte(form), &c.form); err != nil {
-			return nil, badPushCall("the call's form isn't a JSON object of lists")
-		}
-	}
-	if err := c.m.checkCount(len(c.args)); err != nil {
-		return nil, badPushCall(err.Error())
-	}
 	return c, nil
 }
 
@@ -380,6 +394,9 @@ func ParseOptionsCall(ctx context.Context, ref, args string) (*PushCall, error) 
 // Receiver is the type the call's method is declared on: the struct, not a
 // pointer to it.
 func (c *PushCall) Receiver() reflect.Type {
+	if c.m.recv == nil {
+		return nil // a server function's
+	}
 	if c.m.recv.Kind() == reflect.Pointer {
 		return c.m.recv.Elem()
 	}
@@ -407,7 +424,9 @@ func (c *PushCall) Cache() time.Duration { return c.cache }
 // commands of the components the method opened (ui.Call), and "close"
 // when it closed the one the push came from (ui.Close).
 func (c *PushCall) Call(ctx context.Context, recv reflect.Value) (any, error) {
-	if c.m.recv.Kind() != reflect.Pointer {
+	if c.m.recv == nil {
+		recv = reflect.Value{}
+	} else if c.m.recv.Kind() != reflect.Pointer {
 		recv = recv.Elem()
 	}
 	pc := &pushCaller{}
