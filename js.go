@@ -1316,10 +1316,21 @@ func (c Commands) Once() Commands { return c.add("once") }
 // attribute's .optimistic modifier is the step first:
 // onClick.optimistic={liked = !liked; Like()}.
 //
+// Given effects, it also declares the next push's effects on the props of
+// the client component around the element (see Effect): shown at once,
+// over the props the server last rendered, until the push settles; a push
+// that fails drops them, and the server's props always win.
+//
 // Example:
 //
 //	<button onClick={ui.JS.Optimistic().Set(liked, true).Push(c.Like)}>♥</button>
-func (c Commands) Optimistic() Commands { return c.add("optimistic") }
+//	<button onClick={ui.JS.Optimistic(ui.Prop("Rows", ui.Item("ID", r.ID), "Done").Set(true)).Push(p.Complete, ui.Value(r.ID))}>Done</button>
+func (c Commands) Optimistic(effects ...Effect) Commands {
+	if len(effects) == 0 {
+		return c.add("optimistic")
+	}
+	return c.add("optimistic", jsArg{"fx", effects})
+}
 
 // Then is the chain with chain's steps after its own.
 //
