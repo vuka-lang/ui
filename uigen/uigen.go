@@ -8,6 +8,7 @@
 package uigen
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"reflect"
@@ -188,8 +189,11 @@ func callSite() string {
 
 // ClientProgram is a client component's program (@ui.Client), registered
 // for the browser to load by its hash: what the compiler writes once per
-// component, src the program's text.
-func ClientProgram(src string) Program { return Program{bridge.ClientProgram(src)} }
+// component, src the program's text and tmpls the sources of its frames'
+// markup.
+func ClientProgram(src string, tmpls ...string) Program {
+	return Program{bridge.ClientProgram(src, tmpls)}
+}
 
 // Program is a registered client program.
 type Program struct{ p any }
@@ -204,4 +208,49 @@ func ClientMount(p Program, vals ...any) ui.Node { return bridge.ClientMount(p.p
 func ClientSpot[T any](slot int, v T) ui.State[T] {
 	var zero ui.State[T]
 	return bridge.ClientSpot(zero, slot, v).(ui.State[T])
+}
+
+// ClientFrame is a client component's frame slot around n: the markup of a
+// branch (a Node) or a keyed range's items (a []Node), between the
+// comments the browser finds it by.
+func ClientFrame[N any](slot int, n N) ui.Node { return bridge.ClientFrame(slot, n).(ui.Node) }
+
+// ClientHole is v, a value the client program computes again in a frame:
+// the mark of a hole the program fills.
+func ClientHole[T any](id int, v T) T { return v }
+
+// ClientK is v, a value inside a client component's frame that the server
+// renders into its mount.
+func ClientK[T any](v T) T { return v }
+
+// ClientInputs are a client component's mount values, as its view takes
+// them.
+type ClientInputs = bridge.ClientInputs
+
+// View registers how p's component is made from its mount's values: the
+// render the dev verifier compares the browser's with.
+func (p Program) View(fn func(*ClientInputs) ui.Node) Program {
+	bridge.ClientView(p.p, func(in *ClientInputs) any { return fn(in) })
+	return p
+}
+
+// ClientProps sets dst's props from a mount's.
+func ClientProps(in *ClientInputs, dst any) {
+	if len(in.Props) > 0 {
+		json.Unmarshal(in.Props, dst)
+	}
+}
+
+// ClientState is a state of a mount's value of state name.
+func ClientState[T any](in *ClientInputs, name string) ui.State[T] {
+	var v T
+	if b, ok := in.States[name]; ok {
+		json.Unmarshal(b, &v)
+	}
+	return UseState(v)
+}
+
+// ClientSetState sets *s to a state of a mount's value of state name.
+func ClientSetState[T any](in *ClientInputs, name string, s *ui.State[T]) {
+	*s = ClientState[T](in, name)
 }

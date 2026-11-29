@@ -3,7 +3,10 @@
 // passed as any so this package needn't import ui.
 package bridge
 
-import "reflect"
+import (
+	"encoding/json"
+	"reflect"
+)
 
 var (
 	// Declare is the state of zero's type declared at site with init,
@@ -38,8 +41,14 @@ var (
 	// SyncFields records t's synced ui.State fields, by name.
 	SyncFields func(t reflect.Type, names []string)
 	// ClientProgram registers a client component's program, src as the
-	// compiler wrote it.
-	ClientProgram func(src string) any
+	// compiler wrote it, tmpls the sources of its frames' templates.
+	ClientProgram func(src string, tmpls []string) any
+	// ClientFrame is a client program's frame slot around n, a Node or a
+	// []Node.
+	ClientFrame func(slot int, n any) any
+	// ClientView registers how program p's component is made from a
+	// mount's inputs.
+	ClientView func(p any, fn func(*ClientInputs) any)
 	// ClientMount is the mount attribute of program p's component, its
 	// props' values then its states.
 	ClientMount func(p any, vals []any) any
@@ -47,3 +56,10 @@ var (
 	// type.
 	ClientSpot func(zero any, slot int, v any) any
 )
+
+// ClientInputs are a client component's mount values: its props as JSON
+// (an object by the props' JSON names) and each state's value.
+type ClientInputs struct {
+	Props  json.RawMessage
+	States map[string]json.RawMessage
+}

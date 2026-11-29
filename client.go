@@ -127,6 +127,7 @@ type clientProgram struct {
 	props   []string
 	states  []string
 	helpers bool
+	kctx    []clientSlotCtx // where each of the mount's server values goes (clientframe.go)
 }
 
 // clientDoc is a program's text as it is read here; its slots (s) and
@@ -149,8 +150,9 @@ var (
 )
 
 // registerProgram registers a program the compiler wrote, served at
-// /_vuka/p/<hash>.json.
-func registerProgram(src string) *clientProgram {
+// /_vuka/p/<hash>.json: its frames' templates (clientframe.go) compiled
+// from the sources of their markup, tmpls.
+func registerProgram(src string, tmpls []string) *clientProgram {
 	var d clientDoc
 	if err := json.Unmarshal([]byte(src), &d); err != nil {
 		panic("ui: a client program the compiler wrote doesn't parse: " + err.Error())
@@ -158,8 +160,20 @@ func registerProgram(src string) *clientProgram {
 	if d.V != ClientVersion {
 		panic(fmt.Sprintf("ui: a client program of version %d; this ui reads version %d: build with the vuka of this ui's set", d.V, ClientVersion))
 	}
-	sum := sha256.Sum256([]byte(src))
-	p := &clientProgram{src: []byte(src), hash: base64.RawURLEncoding.EncodeToString(sum[:9]), props: d.P, states: d.St, helpers: len(d.H) > 0}
+	p := &clientProgram{props: d.P, states: d.St, helpers: len(d.H) > 0}
+	served := []byte(src)
+	if len(tmpls) > 0 {
+		s, err := p.compileFrames(d.S, tmpls)
+		if err != nil {
+			panic("ui: a client program's frame: " + err.Error())
+		}
+		d.S = s
+		if served, err = json.Marshal(d); err != nil {
+			panic("ui: a client program: " + err.Error())
+		}
+	}
+	sum := sha256.Sum256(served)
+	p.src, p.hash = served, base64.RawURLEncoding.EncodeToString(sum[:9])
 	programsMu.Lock()
 	defer programsMu.Unlock()
 	if old := programs[p.hash]; old != nil {
@@ -191,8 +205,8 @@ type clientMount struct {
 
 func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 	p := m.p
-	if len(m.vals) != len(p.props)+len(p.states) {
-		return fmt.Errorf("ui: a client program takes %d props and %d states; its mount gave %d values", len(p.props), len(p.states), len(m.vals))
+	if len(m.vals) != len(p.props)+len(p.states)+len(p.kctx) {
+		return fmt.Errorf("ui: a client program takes %d props, %d states and %d server values; its mount gave %d values", len(p.props), len(p.states), len(p.kctx), len(m.vals))
 	}
 	if pr, ok := liveHost(ctx).(*pageProbe); ok {
 		pr.info.JS = true
@@ -222,6 +236,17 @@ func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 			sts[k] = r
 		}
 		out["st"] = sts
+	}
+	if len(p.kctx) > 0 {
+		ks := make([]string, len(p.kctx))
+		for i := range ks {
+			k, err := p.mountValue(ctx, i, m.vals[len(p.props)+len(p.states)+i])
+			if err != nil {
+				return err
+			}
+			ks[i] = k
+		}
+		out["k"] = ks
 	}
 	b, err := marshal(out)
 	if err != nil {

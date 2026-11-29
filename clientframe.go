@@ -1,0 +1,226 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/vuka-lang/ui/v2/internal/bridge"
+)
+
+// Frames of a client component's program (vuka's
+// docs/rfc/client-components.md §5, step 2): a branch whose arms are
+// markup, ["if", [[cond, T], …, [null, T]]], and a keyed range over a list,
+// ["for", list, key, value, T], where the key and the value name the
+// loop's locals (["l", name] in its expressions) and T each item's markup.
+// The compiler writes each T as {"tpl": i, "h": [arg…]}: the i-th template
+// it handed ClientProgram — the source of the ui.HTML call the Go render
+// makes for that markup — and what each of the template's values is to
+// the browser: ["h", x], an expression; ["f", slot], a frame; ["k", m],
+// the m-th value the mount renders on the server (a handler, a constant).
+// registerProgram compiles each T against its template's plan, the
+// statics the HTML renderer writes around its dynamics, so the browser
+// writes exactly what the server does:
+//
+//	{"s": [static…], "d": [["t", x] | ["a", name, x] | ["u", name, x, media] | ["k", m] | ["f", slot] | null…]}
+//
+// "t" is text, "a" an attribute written whole as attrValue writes it, "u"
+// a URL attribute sanitized as sanitizeURL does, null a dynamic the
+// browser writes nothing for (the key attribute, whose data-vk-key the
+// compiler writes beside it).
+//
+// The Go render marks each frame's place with comments, <!--vk-c:slot-->
+// and <!--/vk-c-->, so the browser finds it in the server's markup.
+
+// clientSlotCtx is where a mount's server value goes in its template: an
+// attribute of a tag, else a child.
+type clientSlotCtx struct {
+	attr      bool
+	tag, name string
+}
+
+// compileFrames replaces each template reference in the program's slots
+// with the template compiled, and notes where each mount value goes.
+func (p *clientProgram) compileFrames(slots []json.RawMessage, tmpls []string) ([]json.RawMessage, error) {
+	out := make([]json.RawMessage, len(slots))
+	for i, s := range slots {
+		var v any
+		dec := json.NewDecoder(bytes.NewReader(s))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		v, err := p.compileRefs(v, tmpls)
+		if err != nil {
+			return nil, fmt.Errorf("slot %d: %w", i, err)
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = b
+	}
+	return out, nil
+}
+
+func (p *clientProgram) compileRefs(v any, tmpls []string) (any, error) {
+	switch x := v.(type) {
+	case []any:
+		for i := range x {
+			y, err := p.compileRefs(x[i], tmpls)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = y
+		}
+		return x, nil
+	case map[string]any:
+		n, ok := x["tpl"].(json.Number)
+		if !ok {
+			return x, nil
+		}
+		i, err := n.Int64()
+		if err != nil || i < 0 || int(i) >= len(tmpls) {
+			return nil, fmt.Errorf("template %s: the program has %d", n, len(tmpls))
+		}
+		h, _ := x["h"].([]any)
+		return p.compileTemplate(tmpls[i], h)
+	}
+	return v, nil
+}
+
+// compileTemplate is template src compiled for the browser, its values
+// as h says.
+func (p *clientProgram) compileTemplate(src string, h []any) (map[string]any, error) {
+	t, err := htmlTemplate(src)
+	if err != nil {
+		return nil, err
+	}
+	if len(h) != len(t.labels) {
+		return nil, fmt.Errorf("template %s takes %d values; the program gives %d", t.site, len(t.labels), len(h))
+	}
+	statics := []string{""}
+	var dyns []any
+	if t.static != nil || t.plan == nil {
+		var b strings.Builder
+		if err := Walk(context.Background(), t.static, &HTMLRenderer{w: &b}); err != nil {
+			return nil, err
+		}
+		statics[0] = b.String()
+		return map[string]any{"s": statics, "d": []any{}}, nil
+	}
+	if len(t.plan.slots) != len(t.slots) {
+		return nil, fmt.Errorf("template %s: its plan has %d dynamics for %d slots", t.site, len(t.plan.slots), len(t.slots))
+	}
+	statics = t.plan.statics
+	for i, s := range t.slots {
+		ps := t.plan.slots[i]
+		if s.op == nil || s.kind != kChild && s.kind != kValue {
+			return nil, fmt.Errorf("template %s: %s can't be a client component's (a toggled class, part of a value, an attribute set or text in a title)", t.site, s.where)
+		}
+		arg, _ := h[s.op.arg].([]any)
+		if len(arg) < 2 {
+			return nil, fmt.Errorf("template %s: value %d is %v", t.site, s.op.arg, h[s.op.arg])
+		}
+		kind, _ := arg[0].(string)
+		switch {
+		case s.kind == kValue && ps.name == "key":
+			dyns = append(dyns, nil)
+		case kind == "k":
+			n, _ := arg[1].(json.Number)
+			m, err := n.Int64()
+			if err != nil {
+				return nil, fmt.Errorf("template %s: mount value %v", t.site, arg[1])
+			}
+			for int(m) >= len(p.kctx) {
+				p.kctx = append(p.kctx, clientSlotCtx{})
+			}
+			p.kctx[m] = clientSlotCtx{attr: s.kind == kValue, tag: ps.tag, name: ps.name}
+			dyns = append(dyns, []any{"k", arg[1]})
+		case kind == "f" && s.kind == kChild:
+			dyns = append(dyns, []any{"f", arg[1]})
+		case kind == "h" && s.kind == kChild:
+			dyns = append(dyns, []any{"t", arg[1]})
+		case kind == "h" && isURLAttr(ps.tag, ps.name):
+			dyns = append(dyns, []any{"u", ps.name, arg[1], mediaAttr(ps.tag, ps.name)})
+		case kind == "h" && ps.name != "style" && !s.event:
+			dyns = append(dyns, []any{"a", ps.name, arg[1]})
+		default:
+			return nil, fmt.Errorf("template %s: %s can't take %s", t.site, s.where, kind)
+		}
+	}
+	return map[string]any{"s": statics, "d": dyns}, nil
+}
+
+// mountValue is the HTML the server writes for mount value m, v: an
+// attribute as its template's element writes it, else a child.
+func (p *clientProgram) mountValue(ctx context.Context, m int, v any) (string, error) {
+	if m >= len(p.kctx) {
+		return "", fmt.Errorf("ui: a client program has no mount value %d", m)
+	}
+	k := p.kctx[m]
+	if !k.attr {
+		return String(ctx, Child(v))
+	}
+	s, err := String(ctx, &Element{Tag: k.tag, Attrs: []Attr{{Name: k.name, Value: v}}})
+	if err != nil {
+		return "", err
+	}
+	s = strings.TrimPrefix(s, "<"+k.tag)
+	if i := strings.IndexByte(s, '>'); i >= 0 {
+		s = s[:i]
+	}
+	return s, nil
+}
+
+// clientFrame is a frame's place in the Go render: its nodes between the
+// comments the browser finds it by.
+func clientFrame(slot int, n any) Node {
+	mark := RawHTML("<!--vk-c:" + strconv.Itoa(slot) + "-->")
+	switch x := n.(type) {
+	case []Node:
+		return Group{mark, Group(x), RawHTML("<!--/vk-c-->")}
+	case Node:
+		return Group{mark, x, RawHTML("<!--/vk-c-->")}
+	}
+	return Group{mark, RawHTML("<!--/vk-c-->")}
+}
+
+// A client component's view: the component the program is the markup of,
+// made from a mount's inputs, so the server renders what the browser
+// shows (the dev verifier, web's /_vuka/p/<hash>/render).
+var (
+	viewsMu sync.RWMutex
+	views   = map[string]func(*bridge.ClientInputs) any{}
+)
+
+// ClientRender is the HTML the component of program hash renders with
+// props and states, a mount's values; false when the program has no view
+// (it reads a page's state, or none is registered).
+func ClientRender(ctx context.Context, hash string, props json.RawMessage, states map[string]json.RawMessage) (string, bool, error) {
+	viewsMu.RLock()
+	fn := views[hash]
+	viewsMu.RUnlock()
+	if fn == nil {
+		return "", false, nil
+	}
+	n, ok := fn(&bridge.ClientInputs{Props: props, States: states}).(Node)
+	if !ok {
+		return "", false, fmt.Errorf("ui: client program %s's view is no Node", hash)
+	}
+	s, err := String(ctx, n)
+	return s, true, err
+}
+
+func init() {
+	bridge.ClientFrame = func(slot int, n any) any { return clientFrame(slot, n) }
+	bridge.ClientView = func(p any, fn func(*bridge.ClientInputs) any) {
+		viewsMu.Lock()
+		defer viewsMu.Unlock()
+		views[p.(*clientProgram).hash] = fn
+	}
+}
