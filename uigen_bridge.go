@@ -151,6 +151,11 @@ func init() {
 		return c.(Commands).effects(src, effs)
 	}
 	bridge.AddOf = func(p, n any) any { return p.(PropPath).addOf(n) }
+	bridge.ClientScope = func() any { return newClientScope() }
+	bridge.ClientIn = func(scope any, slot int, n any, keys []any) any {
+		return clientIn(scope.(*clientScope), slot, n.(Node), keys)
+	}
+	bridge.ClientProto = func(slot int, n any) any { return clientProto{slot: slot, n: n.(Node)} }
 }
 
 // fieldStates is the indexes of a struct type's ui.State fields.

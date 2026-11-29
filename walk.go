@@ -139,7 +139,7 @@ func Walk(ctx context.Context, n Node, r Renderer) error {
 	case keyedNode:
 		ctx := n.in(ctx)
 		if n.with != nil {
-			return Walk(ctx, n.n, r)
+			return withScope(ctx, r, func() error { return Walk(ctx, n.n, r) })
 		}
 		return inScope(ctx, r, func() error { return Walk(ctx, n.n, r) })
 	case Boundary:
@@ -201,6 +201,19 @@ func inScope(ctx context.Context, r Renderer, walk func() error) error {
 	}
 	switch liveHost(ctx).(type) {
 	case nil, *pageProbe:
+		return walk()
+	}
+	prev := s.swapScope(ctx)
+	err := walk()
+	s.swapScope(prev)
+	return err
+}
+
+// withScope walks with ctx the renderer's own context too, live or not:
+// what the elements in it write — attributes, a client mount — reads it.
+func withScope(ctx context.Context, r Renderer, walk func() error) error {
+	s, ok := r.(scopedRenderer)
+	if !ok {
 		return walk()
 	}
 	prev := s.swapScope(ctx)
