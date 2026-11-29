@@ -128,16 +128,20 @@ type clientProgram struct {
 	states  []string
 	helpers bool
 	kctx    []clientSlotCtx // where each of the mount's server values goes (clientframe.go)
+	// listKeys are the keyed list props: each item's key is its field
+	// at the path, so a patch of the prop ships keyed steps.
+	listKeys map[string][]string
 }
 
 // clientDoc is a program's text as it is read here; its slots (s) and
 // their expressions are the browser's.
 type clientDoc struct {
-	V  int               `json:"v"`
-	P  []string          `json:"p"`
-	St []string          `json:"st"`
-	H  []string          `json:"h"`
-	S  []json.RawMessage `json:"s"`
+	V  int                 `json:"v"`
+	P  []string            `json:"p"`
+	St []string            `json:"st"`
+	H  []string            `json:"h"`
+	S  []json.RawMessage   `json:"s"`
+	LK map[string][]string `json:"lk"`
 }
 
 // ClientVersion is the program encoding the compiler writes and the runtime
@@ -160,7 +164,7 @@ func registerProgram(src string, tmpls []string) *clientProgram {
 	if d.V != ClientVersion {
 		panic(fmt.Sprintf("ui: a client program of version %d; this ui reads version %d: build with the vuka of this ui's set", d.V, ClientVersion))
 	}
-	p := &clientProgram{props: d.P, states: d.St, helpers: len(d.H) > 0}
+	p := &clientProgram{props: d.P, states: d.St, helpers: len(d.H) > 0, listKeys: d.LK}
 	served := []byte(src)
 	if len(tmpls) > 0 {
 		s, err := p.compileFrames(d.S, tmpls)
@@ -201,6 +205,7 @@ func ClientProgram(hash string) ([]byte, bool) {
 type clientMount struct {
 	p    *clientProgram
 	vals []any
+	feed int // its props' slot of the client component it is nested in, +1; 0 for none
 }
 
 func (m clientMount) Render(ctx context.Context, w io.Writer) error {
@@ -212,13 +217,20 @@ func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 		pr.info.JS = true
 	}
 	out := map[string]any{"c": p.hash}
+	if m.feed > 0 {
+		out["o"] = m.feed - 1
+	}
 	if p.helpers {
 		out["h"], _ = ClientHelpers()
 	}
 	if len(p.props) > 0 {
 		props := make(map[string]any, len(p.props))
 		for i, k := range p.props {
-			props[k] = propValue(reflect.ValueOf(m.vals[i]), false)
+			v, err := canonical(propValue(reflect.ValueOf(m.vals[i]), false))
+			if err != nil {
+				return fmt.Errorf("ui: a client component's prop %s: %w", k, err)
+			}
+			props[k] = v
 		}
 		out["p"] = props
 	}
@@ -273,4 +285,76 @@ func spotExpr(slot int) string {
 func (State[T]) spot(slot int, v any) any {
 	x, _ := v.(T)
 	return newDerived(x, spotExpr(slot))
+}
+
+// canonical is v as JSON writes it, its objects' keys sorted and its
+// numbers as written: a mount's text is then what a client applying a
+// patch to it (livetest) writes back.
+func canonical(v any) (any, error) {
+	b, err := marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var out any
+	err = d.Decode(&out)
+	return out, err
+}
+
+// clientChild is client component n placed in another client component's
+// markup, its props the outer program's slot slot (a "comp" slot: an
+// expression per prop): n's mount names the slot (o), so the browser
+// writes n's props from the outer's props and states as they change. The
+// instance is its root element: its placement, and inside a keyed range
+// its row's key.
+func clientChild(slot int, n Node) Node {
+	out := unview(n)
+	if !feedMount(out, slot) {
+		return TryNode{Err: fmt.Errorf("ui: %T takes its props from a client component's inputs, but isn't a client component (@ui.Client)", n)}
+	}
+	return out
+}
+
+// feedMount sets the mount on the root element of a client component's
+// markup n to slot; false when n has none.
+func feedMount(n Node, slot int) bool {
+	switch f := n.(type) {
+	case *lazyFrame:
+		// its holes' values, in the markup's order: the root's mount is
+		// the first mount among them
+		if f == nil {
+			return false
+		}
+		for i, d := range f.dyns {
+			if m, ok := d.(clientMount); ok {
+				m.feed = slot + 1
+				f.dyns[i] = m
+				if f.built != nil {
+					feedMount(f.built, slot)
+				}
+				return true
+			}
+		}
+		return false
+	case *Frame:
+		if f == nil {
+			return false
+		}
+		for _, k := range f.Kids {
+			if t, ok := k.(TextNode); ok && strings.TrimSpace(string(t)) == "" {
+				continue
+			}
+			return feedMount(k, slot)
+		}
+	case *Element:
+		for i, a := range f.Attrs {
+			if m, ok := a.Value.(clientMount); ok && a.Name == "data-vk-c" {
+				m.feed = slot + 1
+				f.Attrs[i].Value = m
+				return true
+			}
+		}
+	}
+	return false
 }

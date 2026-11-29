@@ -140,7 +140,8 @@ func init() {
 	bridge.Ver = func(s any) uint64 { return s.(stateOps).version() }
 	bridge.SyncFields = registerSyncedFields
 	bridge.ClientProgram = func(src string, tmpls []string) any { return registerProgram(src, tmpls) }
-	bridge.ClientMount = func(p any, vals []any) any { return clientMount{p.(*clientProgram), vals} }
+	bridge.ClientMount = func(p any, vals []any) any { return clientMount{p: p.(*clientProgram), vals: vals} }
+	bridge.ClientChild = func(slot int, n any) any { return clientChild(slot, n.(Node)) }
 	bridge.ClientSpot = func(zero any, slot int, v any) any { return zero.(stateOps).spot(slot, v) }
 }
 

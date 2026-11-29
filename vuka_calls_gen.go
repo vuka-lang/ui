@@ -39,6 +39,7 @@ func init() {
 	vuka.RegisterMethods[Tile](Tile.Render, Tile.View)
 	vuka.RegisterMethods[Toast](Toast.Render, Toast.View)
 	vuka.RegisterMethods[ToastContainer](ToastContainer.Render, ToastContainer.View)
+	vuka.RegisterMethods[clientRows]((*clientRows).Render, (*clientRows).View)
 	vuka.RegisterMethods[dataTable](dataTable.Render, dataTable.View)
 	vuka.RegisterMethods[dataTableBody](dataTableBody.Render, dataTableBody.View)
 	vuka.RegisterMethods[guarded]((*guarded).Render, (*guarded).View)

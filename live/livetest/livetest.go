@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"math/rand/v2"
 	"net/url"
 	"regexp"
@@ -526,8 +527,100 @@ func (c *Client) change(old, ch any) (any, error) {
 			return nil, fmt.Errorf("a token patch of a non-string")
 		}
 		return tokenPatch(s, o["p"].([]any))
+	case o["cp"] != nil:
+		s, ok := old.(string)
+		if !ok || !ui.IsClientMount(s) {
+			return nil, fmt.Errorf("a client component's props patch of a non-mount")
+		}
+		return mountPatch(s, o["cp"])
 	}
 	return c.dyn(ch)
+}
+
+// mountPatch applies {"cp": …} to a client component's mount attribute:
+// each prop's new value, or a keyed list prop's steps.
+func mountPatch(attr string, cp any) (string, error) {
+	const pre = ` data-vk-c="`
+	v := strings.TrimSuffix(strings.TrimPrefix(attr, pre), `"`)
+	d := json.NewDecoder(strings.NewReader(html.UnescapeString(v)))
+	d.UseNumber()
+	var m map[string]any
+	if err := d.Decode(&m); err != nil {
+		return "", fmt.Errorf("a client mount: %w", err)
+	}
+	props, _ := m["p"].(map[string]any)
+	chs, ok := cp.(map[string]any)
+	if !ok || props == nil {
+		return "", fmt.Errorf("a props patch of a mount with no props")
+	}
+	for k, ch := range chs {
+		ch, _ := ch.(map[string]any)
+		if _, ok := props[k]; !ok || ch == nil {
+			return "", fmt.Errorf("a props patch of prop %s", k)
+		}
+		if steps, ok := ch["k"].([]any); ok {
+			items, _ := props[k].([]any)
+			now, err := listSteps(items, steps)
+			if err != nil {
+				return "", fmt.Errorf("prop %s: %w", k, err)
+			}
+			props[k] = now
+			continue
+		}
+		props[k] = ch["v"]
+	}
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(m); err != nil {
+		return "", err
+	}
+	return pre + html.EscapeString(strings.TrimSuffix(b.String(), "\n")) + `"`, nil
+}
+
+// listSteps applies a list prop's steps to its items.
+func listSteps(items, steps []any) ([]any, error) {
+	var out []any
+	i := 0
+	for _, st := range steps {
+		switch st := st.(type) {
+		case float64:
+			n := int(st)
+			if n < 0 {
+				i -= n
+				continue
+			}
+			if i+n > len(items) {
+				return nil, fmt.Errorf("past the items")
+			}
+			out = append(out, items[i:i+n]...)
+			i += n
+		case map[string]any:
+			u, changed := st["u"]
+			switch m, moved := st["m"].(float64); {
+			case moved:
+				j := int(m)
+				if j < 0 || j >= len(items) {
+					return nil, fmt.Errorf("no item %d to move", j)
+				}
+				if !changed {
+					u = items[j]
+				}
+				out = append(out, u)
+			case changed:
+				if i >= len(items) {
+					return nil, fmt.Errorf("past the items")
+				}
+				out = append(out, u)
+				i++
+			default:
+				out = append(out, st["n"])
+			}
+		default:
+			return nil, fmt.Errorf("not a step: %v", st)
+		}
+	}
+	return out, nil
 }
 
 func tokenPatch(old string, steps []any) (string, error) {

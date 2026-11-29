@@ -52,6 +52,9 @@ var (
 	// ClientMount is the mount attribute of program p's component, its
 	// props' values then its states.
 	ClientMount func(p any, vals []any) any
+	// ClientChild is client component n nested in another's markup, its
+	// props the outer program's slot slot.
+	ClientChild func(slot int, n any) any
 	// ClientSpot is v as slot slot of a client program: a state of zero's
 	// type.
 	ClientSpot func(zero any, slot int, v any) any

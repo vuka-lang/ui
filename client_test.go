@@ -101,3 +101,39 @@ func TestRegisterHelper(t *testing.T) {
 		}()
 	}
 }
+
+// clientBoard nests clientTotals, whose props are its program's slot 1, a
+// "comp" slot.
+type clientBoard struct {
+	N    int
+	open ui.State[bool]
+}
+
+var clientBoardProgram = uigen.ClientProgram(`{"v":1,"p":["N"],"st":["open"],"s":[["x",["p","N"]],["comp",{"Total":["*",["p","N"],2],"Row":{"v":{"name":"x"}}}]]}`)
+
+func (b *clientBoard) View() ui.Node {
+	uigen.States(b)
+	return ui.HTML(`<main data-vk-c={uigen.ClientMount(clientBoardProgram, b.N, b.open)}><b>{uigen.ClientSpot(0, b.N)}</b>{uigen.ClientChild(1, &clientTotals{Total: b.N * 2, Row: clientRow{Name: "x"}})}</main>`,
+		uigen.ClientMount(clientBoardProgram, b.N, b.open), uigen.ClientSpot(0, b.N), uigen.ClientChild(1, &clientTotals{Total: b.N * 2, Row: clientRow{Name: "x"}}))
+}
+
+func TestClientChild(t *testing.T) {
+	out, err := ui.String(context.Background(), (&clientBoard{N: 3}).View())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := regexp.MustCompile(`data-vk-c="([^"]*)"`).FindAllStringSubmatch(out, -1)
+	if len(ms) != 2 {
+		t.Fatalf("mounts in %s", out)
+	}
+	var outer, inner map[string]any
+	json.Unmarshal([]byte(html.UnescapeString(ms[0][1])), &outer)
+	json.Unmarshal([]byte(html.UnescapeString(ms[1][1])), &inner)
+	if _, ok := outer["o"]; ok || inner["o"] != 1.0 || inner["p"].(map[string]any)["Total"] != 6.0 {
+		t.Errorf("outer %v, inner %v", outer, inner)
+	}
+	_, err = ui.String(context.Background(), uigen.ClientChild(1, ui.HTML(`<p>plain</p>`)))
+	if err == nil || !strings.Contains(err.Error(), "isn't a client component") {
+		t.Errorf("a plain component nested: %v", err)
+	}
+}
