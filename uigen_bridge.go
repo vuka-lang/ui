@@ -143,6 +143,14 @@ func init() {
 	bridge.ClientMount = func(p any, vals []any) any { return clientMount{p: p.(*clientProgram), vals: vals} }
 	bridge.ClientChild = func(slot int, n any) any { return clientChild(slot, n.(Node)) }
 	bridge.ClientSpot = func(zero any, slot int, v any) any { return zero.(stateOps).spot(slot, v) }
+	bridge.Effects = func(c any, src string, fx []any) any {
+		effs := make([]Effect, len(fx))
+		for i, f := range fx {
+			effs[i] = f.(Effect)
+		}
+		return c.(Commands).effects(src, effs)
+	}
+	bridge.AddOf = func(p, n any) any { return p.(PropPath).addOf(n) }
 }
 
 // fieldStates is the indexes of a struct type's ui.State fields.

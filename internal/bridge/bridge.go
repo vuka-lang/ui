@@ -55,6 +55,11 @@ var (
 	// ClientChild is client component n nested in another's markup, its
 	// props the outer program's slot slot.
 	ClientChild func(slot int, n any) any
+	// Effects is chain c with effects fx (ui.Effects) declared for its
+	// next push, src the attribute's place.
+	Effects func(c any, src string, fx []any) any
+	// AddOf is ui.PropPath p's add of n, a value read when the event fires.
+	AddOf func(p any, n any) any
 	// ClientSpot is v as slot slot of a client program: a state of zero's
 	// type.
 	ClientSpot func(zero any, slot int, v any) any

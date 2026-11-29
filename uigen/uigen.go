@@ -259,3 +259,40 @@ func ClientState[T any](in *ClientInputs, name string) ui.State[T] {
 func ClientSetState[T any](in *ClientInputs, name string, s *ui.State[T]) {
 	*s = ClientState[T](in, name)
 }
+
+// Fire is a value of a client component's program, x its expression,
+// read in the browser when the event fires: a handler's argument or an
+// effect's value or key that reads a keyed range's item, which the
+// handler, rendered once into the mount, can't hold. It encodes as
+// {"$x": x}, which the runtime evaluates in the scope of the item the
+// event's element is in, under the pending layer (client-components.md
+// §4.2).
+func Fire(x string) Operand {
+	if !json.Valid([]byte(x)) {
+		panic("uigen: Fire takes a program's expression, JSON: " + x)
+	}
+	return Operand{json.RawMessage(x)}
+}
+
+// Operand is a value read when the event fires: Fire.
+type Operand struct{ x json.RawMessage }
+
+func (o Operand) MarshalJSON() ([]byte, error) {
+	return append(append([]byte(`{"$x":`), o.x...), '}'), nil
+}
+
+// Effects is c with fx declared for its next push: what an on…
+// attribute's assignments of a client component's props lower to, the
+// chain's state writes left as they are; src is the attribute's file and
+// line, sent in development for the runtime's check of the server's
+// answer.
+func Effects(c ui.Commands, src string, fx ...ui.Effect) ui.Commands {
+	all := make([]any, len(fx))
+	for i, f := range fx {
+		all[i] = f
+	}
+	return bridge.Effects(c, src, all).(ui.Commands)
+}
+
+// Add is p's effect adding n, a value read when the event fires: x += n.
+func Add(p ui.PropPath, n any) ui.Effect { return bridge.AddOf(p, n).(ui.Effect) }

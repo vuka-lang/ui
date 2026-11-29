@@ -32,9 +32,16 @@ import (
 //	["remove", path]          the item or field path ends at goes
 //
 // A path is a list of steps: a string, an object's key (a prop's or a
-// field's JSON name); a number, a list's index; {"k": field, "v": value},
-// the first item of a list whose field is value. An effect whose path
-// reaches nothing changes nothing.
+// field's JSON name); a number, a list's index; {"k": key, "v": value},
+// the first item of a list whose key is value, the key a field's JSON name
+// or a list of them (a path into the item, as a program's lk names a
+// keyed list's). An effect whose path reaches nothing changes nothing.
+//
+// In a client component's markup the compiler writes effects from the
+// assignments of an on… attribute's statements (client-components.md
+// §4.2): r.Done = true; Complete(ctx, r.ID) is the effect
+// Prop("Rows", Item("id", …), "done").Set(true) on the push of Complete,
+// its key read in the browser when the event fires.
 
 // Effect is an optimistic change to a client component's props: a
 // PropPath's Set, Add, Toggle, Append, Prepend or Remove.
@@ -48,10 +55,11 @@ type Effect struct {
 // PropPath is a place in a client component's props: Prop's steps.
 type PropPath struct{ steps []any }
 
-// ItemStep is a path step naming a list's item by one of its fields: Item.
+// ItemStep is a path step naming a list's item by one of its fields: Item,
+// ItemAt.
 type ItemStep struct {
-	field string
-	val   any
+	path []string
+	val  any
 }
 
 // Prop is a path into a client component's props: a prop by its JSON name,
@@ -81,17 +89,50 @@ func Prop(name string, steps ...any) PropPath {
 
 // Item is the path step to the first item of a list whose field (its JSON
 // name) has the value v.
-func Item(field string, v any) ItemStep { return ItemStep{field, v} }
+func Item(field string, v any) ItemStep { return ItemStep{[]string{field}, v} }
+
+// ItemAt is the path step to the first item of a list whose field at path
+// (JSON names, outermost first) has the value v: a list keyed by a nested
+// field, key={t.Meta.ID}, is ItemAt([]string{"meta", "id"}, v).
+func ItemAt(path []string, v any) ItemStep {
+	if len(path) == 0 {
+		panic("ui: ItemAt takes the path of a field")
+	}
+	return ItemStep{append([]string(nil), path...), v}
+}
 
 func (s ItemStep) MarshalJSON() ([]byte, error) {
-	return marshal(map[string]any{"k": s.field, "v": s.val})
+	var k any = s.path
+	if len(s.path) == 1 {
+		k = s.path[0]
+	}
+	return marshal(map[string]any{"k": k, "v": effectArg(s.val)})
 }
+
+// effectArg is a value an effect carries as it encodes: an element read
+// is {"$read": …}, made when the event fires.
+func effectArg(v any) any {
+	if r, ok := v.(Conditional); ok {
+		return map[string]Condition{"$read": r.cond()}
+	}
+	return v
+}
+
+// Drop marks an item for removal in a client component's on… statements:
+// Drop(r), r a keyed range's value over a prop, is the next push's
+// effect taking the item away (client-components.md §4.2). Called, it
+// does nothing.
+func Drop[T any](T) {}
 
 // Set is the effect making the value at p v.
 func (p PropPath) Set(v any) Effect { return Effect{op: "set", path: p, val: v, has: true} }
 
 // Add is the effect adding n to the number at p (a missing one is 0).
 func (p PropPath) Add(n float64) Effect { return Effect{op: "add", path: p, val: n, has: true} }
+
+// addOf is Add with n a value read when the event fires: what the
+// compiler writes for x += n, n reading a prop (uigen.Add).
+func (p PropPath) addOf(n any) Effect { return Effect{op: "add", path: p, val: n, has: true} }
 
 // Toggle is the effect flipping the bool at p (a missing one is false).
 func (p PropPath) Toggle() Effect { return Effect{op: "toggle", path: p} }
@@ -113,9 +154,22 @@ func (e Effect) MarshalJSON() ([]byte, error) {
 	}
 	out := []any{e.op, e.path.steps}
 	if e.has {
-		out = append(out, e.val)
+		out = append(out, effectArg(e.val))
 	}
 	return marshal(out)
+}
+
+// effects is c with fx declared for its next push alone: the step the
+// compiler writes for an on… attribute's assignments (uigen.Effects), the
+// chain's state writes left as they are (no Optimistic). src, the
+// attribute's file and line, rides it in development, where the runtime
+// compares what the effects predicted with what the server answered.
+func (c Commands) effects(src string, fx []Effect) Commands {
+	args := []jsArg{{"fx", fx}, {"states", false}}
+	if src != "" && devStates() {
+		args = append(args, jsArg{"src", src})
+	}
+	return c.add("optimistic", args...)
 }
 
 // Optimistic is Commands.Optimistic, its effects on the client component
@@ -281,15 +335,44 @@ func index(list []any, step any) int {
 			return j
 		}
 	case map[string]any:
-		k, _ := s["k"].(string)
+		var path []string
+		switch k := s["k"].(type) {
+		case string:
+			path = []string{k}
+		case []any:
+			for _, x := range k {
+				f, ok := x.(string)
+				if !ok {
+					return -1
+				}
+				path = append(path, f)
+			}
+		}
+		if len(path) == 0 {
+			return -1
+		}
 		want, _ := json.Marshal(s["v"])
 		for j, it := range list {
-			if o, ok := it.(map[string]any); ok {
-				if got, _ := json.Marshal(o[k]); string(got) == string(want) {
-					return j
-				}
+			if _, ok := it.(map[string]any); !ok {
+				continue
+			}
+			if got, _ := json.Marshal(fieldAt(it, path)); string(got) == string(want) {
+				return j
 			}
 		}
 	}
 	return -1
+}
+
+// fieldAt is the value at path in v, a JSON object; nil when it reaches
+// nothing.
+func fieldAt(v any, path []string) any {
+	for _, k := range path {
+		o, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = o[k]
+	}
+	return v
 }
