@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,7 +184,7 @@ func clientFrame(slot int, n any) Node {
 	mark := RawHTML("<!--vk-c:" + strconv.Itoa(slot) + "-->")
 	switch x := n.(type) {
 	case []Node:
-		return Group{mark, Group(x), RawHTML("<!--/vk-c-->")}
+		return &clientRows{slot: slot, items: x}
 	case Node:
 		return Group{mark, x, RawHTML("<!--/vk-c-->")}
 	}
@@ -223,4 +224,71 @@ func init() {
 		defer viewsMu.Unlock()
 		views[p.(*clientProgram).hash] = fn
 	}
+}
+
+// clientRows is a for frame's items in the Go render. In a live render
+// tree it is a frame of the marks around a keyed list of the items, so a
+// live parent's patch moves the rows with the list's steps ({"k": …}) and
+// the browser applies them without a diff of its own (§11); elsewhere it
+// renders as the marks and the items.
+type clientRows struct {
+	slot  int
+	items []Node
+}
+
+func (n *clientRows) View() Node {
+	return Group{RawHTML("<!--vk-c:" + strconv.Itoa(n.slot) + "-->"), Group(n.items), RawHTML("<!--/vk-c-->")}
+}
+
+func (n *clientRows) Render(ctx context.Context, w io.Writer) error {
+	return renderHTML(ctx, w, n.View())
+}
+
+// rowsTree is n as a render tree's frame: its marks, the statics, around
+// its items as a list, keyed by the key of each item's element.
+func (b *treeBuilder) rowsTree(ctx context.Context, n *clientRows) (any, error) {
+	l := &TreeList{Items: make([]*Tree, len(n.items)), Keys: make([]string, len(n.items))}
+	for i, it := range n.items {
+		f, ok := unview(it).(*lazyFrame)
+		var fr *Frame
+		if ok && f != nil {
+			fr, _ = f.frame().(*Frame)
+		} else {
+			fr, _ = unview(it).(*Frame)
+		}
+		if fr == nil {
+			return b.html(ctx, n.View())
+		}
+		t, err := b.frame(ctx, fr)
+		if err != nil {
+			return nil, err
+		}
+		l.Items[i] = t
+		if k, ok := clientRowKey(fr); ok && l.Keys != nil {
+			l.Keys[i] = k
+		} else {
+			l.Keys = nil
+		}
+	}
+	if len(n.items) == 0 {
+		l.Keys = nil
+	}
+	mark := "<!--vk-c:" + strconv.Itoa(n.slot) + "-->"
+	return &Tree{Key: mix(0x636c69656e74 ^ uint64(n.slot)<<8), Statics: []string{mark, "<!--/vk-c-->"}, Dyn: []any{l}}, nil
+}
+
+// clientRowKey is the key of a for item's one element, past the text around it.
+func clientRowKey(f *Frame) (string, bool) {
+	for _, k := range f.Kids {
+		if t, ok := k.(TextNode); ok && strings.TrimSpace(string(t)) == "" {
+			continue
+		}
+		if el, ok := k.(*Element); ok {
+			if v, ok := elementKey(el); ok && v != nil {
+				return KeyText(v), true
+			}
+		}
+		return "", false
+	}
+	return "", false
 }

@@ -388,6 +388,11 @@ func (b *treeBuilder) value(ctx context.Context, n Node) (any, error) {
 			return "", nil
 		}
 		return b.streamTree(ctx, n)
+	case *clientRows:
+		if n == nil {
+			return "", nil
+		}
+		return b.rowsTree(ctx, n)
 	case *tempRegion:
 		if n == nil {
 			return "", nil

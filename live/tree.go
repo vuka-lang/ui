@@ -282,6 +282,17 @@ func (e *enc) dynChange(a, b any) bool {
 		if ok && old == b {
 			return false
 		}
+		if ok && (ui.IsClientMount(b) || ui.IsClientMount(old)) {
+			// a client component's props: what changed, a keyed list as
+			// steps; never a token patch, the browser keeps the mount as
+			// its own JSON, not the server's text
+			if p, ok := ui.ClientMountPatch(old, b); ok && ui.IsClientMount(b) {
+				e.raw(string(p))
+				return true
+			}
+			e.str(b)
+			return true
+		}
 		if ok && len(old) >= longMarkup && len(b) >= longMarkup && !ui.IsStreamAttrs(b) {
 			if e.tokenPatch(old, b) {
 				return true
