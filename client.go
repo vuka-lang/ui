@@ -159,6 +159,8 @@ type clientProgram struct {
 	// listKeys are the keyed list props: each item's key is its field
 	// at the path, so a patch of the prop ships keyed steps.
 	listKeys map[string][]string
+	root     *clientRoot // its own markup, for the browser to make an instance (clientin.go); nil when it can't
+	rootWhy  string      // why it can't
 }
 
 // clientDoc is a program's text as it is read here; its slots (s) and
@@ -170,6 +172,8 @@ type clientDoc struct {
 	H  []string            `json:"h"`
 	S  []json.RawMessage   `json:"s"`
 	LK map[string][]string `json:"lk"`
+	R  json.RawMessage     `json:"r,omitempty"`
+	RX string              `json:"rx,omitempty"`
 	// HD are the derived twins of the helpers it calls, by name: each
 	// [params, body], the body an expression over ["l", param].
 	HD map[string]json.RawMessage `json:"hd,omitempty"`
@@ -195,7 +199,7 @@ func registerProgram(src string, tmpls []string) *clientProgram {
 	if d.V != ClientVersion {
 		panic(fmt.Sprintf("ui: a client program of version %d; this ui reads version %d: build with the vuka of this ui's set", d.V, ClientVersion))
 	}
-	p := &clientProgram{props: d.P, states: d.St, helpers: len(d.H) > 0, listKeys: d.LK}
+	p := &clientProgram{props: d.P, states: d.St, helpers: len(d.H) > 0, listKeys: d.LK, rootWhy: d.RX}
 	served := []byte(src)
 	if len(tmpls) > 0 {
 		s, err := p.compileFrames(d.S, tmpls)
@@ -203,6 +207,9 @@ func registerProgram(src string, tmpls []string) *clientProgram {
 			panic("ui: a client program's frame: " + err.Error())
 		}
 		d.S = s
+		if d.R != nil {
+			d.R = p.compileRoot(d.R, tmpls)
+		}
 		if served, err = json.Marshal(d); err != nil {
 			panic("ui: a client program: " + err.Error())
 		}
@@ -234,15 +241,44 @@ func ClientProgram(hash string) ([]byte, bool) {
 // root: the program's hash, the helpers' tag when it calls any, and its
 // inputs — each prop's value, each state's reference.
 type clientMount struct {
-	p    *clientProgram
-	vals []any
-	feed int // its props' slot of the client component it is nested in, +1; 0 for none
+	p      *clientProgram
+	vals   []any
+	feed   int          // its props' slot of the client component it is nested in, +1; 0 for none
+	scope  *clientScope // the instances its frames make (client-components.md §11), nil for none
+	protos []clientProto
 }
 
 func (m clientMount) Render(ctx context.Context, w io.Writer) error {
+	out, err := m.doc(ctx)
+	if err != nil {
+		return err
+	}
+	b, err := marshal(out)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+
+// doc is the mount as its attribute writes it.
+func (m clientMount) doc(ctx context.Context) (map[string]any, error) {
 	p := m.p
-	if len(m.vals) != len(p.props)+len(p.states)+len(p.kctx) {
-		return fmt.Errorf("ui: a client program takes %d props, %d states and %d server values; its mount gave %d values", len(p.props), len(p.states), len(p.kctx), len(m.vals))
+	vals := m.vals
+	if len(vals) > 0 {
+		if s, ok := vals[0].(*clientScope); ok {
+			m.scope, vals = s, vals[1:]
+		}
+	}
+	for len(vals) > 0 {
+		pr, ok := vals[len(vals)-1].(clientProto)
+		if !ok {
+			break
+		}
+		m.protos, vals = append([]clientProto{pr}, m.protos...), vals[:len(vals)-1]
+	}
+	if len(vals) != len(p.props)+len(p.states)+len(p.kctx) {
+		return nil, fmt.Errorf("ui: a client program takes %d props, %d states and %d server values; its mount gave %d values", len(p.props), len(p.states), len(p.kctx), len(vals))
 	}
 	if pr, ok := liveHost(ctx).(*pageProbe); ok {
 		pr.info.JS = true
@@ -251,15 +287,21 @@ func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 	if m.feed > 0 {
 		out["o"] = m.feed - 1
 	}
+	switch in := clientInstanceOf(ctx); {
+	case m.scope != nil:
+		out["i"] = m.scope.key(ctx)
+	case in != nil:
+		out["i"] = in.prefix
+	}
 	if p.helpers {
 		out["h"], _ = ClientHelpers()
 	}
 	if len(p.props) > 0 {
 		props := make(map[string]any, len(p.props))
 		for i, k := range p.props {
-			v, err := canonical(propValue(reflect.ValueOf(m.vals[i]), false))
+			v, err := canonical(propValue(reflect.ValueOf(vals[i]), false))
 			if err != nil {
-				return fmt.Errorf("ui: a client component's prop %s: %w", k, err)
+				return nil, fmt.Errorf("ui: a client component's prop %s: %w", k, err)
 			}
 			props[k] = v
 		}
@@ -268,13 +310,13 @@ func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 	if len(p.states) > 0 {
 		sts := make(map[string]any, len(p.states))
 		for i, k := range p.states {
-			s, ok := m.vals[len(p.props)+i].(AnyState)
+			s, ok := vals[len(p.props)+i].(AnyState)
 			if !ok {
-				return fmt.Errorf("ui: a client program's state %s is a %T", k, m.vals[len(p.props)+i])
+				return nil, fmt.Errorf("ui: a client program's state %s is a %T", k, vals[len(p.props)+i])
 			}
 			r, err := s.stateOf().ref(ctx, nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			sts[k] = r
 		}
@@ -283,20 +325,26 @@ func (m clientMount) Render(ctx context.Context, w io.Writer) error {
 	if len(p.kctx) > 0 {
 		ks := make([]string, len(p.kctx))
 		for i := range ks {
-			k, err := p.mountValue(ctx, i, m.vals[len(p.props)+len(p.states)+i])
+			k, err := p.mountValue(ctx, p.kctx[i], vals[len(p.props)+len(p.states)+i])
 			if err != nil {
-				return err
+				return nil, err
 			}
 			ks[i] = k
 		}
 		out["k"] = ks
 	}
-	b, err := marshal(out)
-	if err != nil {
-		return err
+	if len(m.protos) > 0 {
+		z := make(map[string]any, len(m.protos))
+		for _, pr := range m.protos {
+			d, err := pr.doc(ctx)
+			if err != nil {
+				return nil, err
+			}
+			z[strconv.Itoa(pr.slot)] = d
+		}
+		out["z"] = z
 	}
-	_, err = w.Write(b)
-	return err
+	return out, nil
 }
 
 // spotExprs are the expressions of a client component's spots: slot i's

@@ -368,7 +368,12 @@ func (c *stateCell) keyIn(ctx context.Context) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.key == "" {
-		if sh, ok := liveHost(ctx).(StateHost); ok {
+		if in := clientInstanceOf(ctx); in != nil {
+			if sh, ok := liveHost(ctx).(StateHost); ok {
+				sh.StateKey(ctx, c.site) // its count of the site, as before
+			}
+			c.key = in.stateKey(c.site)
+		} else if sh, ok := liveHost(ctx).(StateHost); ok {
 			c.key = sh.StateKey(ctx, c.site)
 		} else {
 			c.key = c.site + ":" + strconv.FormatUint(staticStates.Add(1), 36)

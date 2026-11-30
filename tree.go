@@ -439,7 +439,12 @@ func (b *treeBuilder) value(ctx context.Context, n Node) (any, error) {
 	case keyedNode:
 		ctx := n.in(ctx)
 		if n.with != nil {
-			return b.value(ctx, n.n)
+			var v any
+			err := withScope(ctx, &b.h, func() (err error) {
+				v, err = b.value(ctx, n.n)
+				return err
+			})
+			return v, err
 		}
 		var v any
 		err := inScope(ctx, &b.h, func() (err error) {

@@ -200,13 +200,42 @@ type Program struct{ p any }
 
 // ClientMount is the mount attribute (data-vk-c) of program p's component,
 // on its root: the values of the props the program reads, then of its
-// states, in the program's order.
-func ClientMount(p Program, vals ...any) ui.Node { return bridge.ClientMount(p.p, vals).(ui.Node) }
+// states, in the program's order, then the values its frames take from
+// the server; first its Scope when its frames hold client components, last
+// their ClientProtos.
+func ClientMount(p Program, vals ...any) ui.Node {
+	if len(vals) > 0 {
+		if s, ok := vals[0].(Scope); ok {
+			vals = append([]any{s.s}, vals[1:]...)
+		}
+	}
+	return bridge.ClientMount(p.p, vals).(ui.Node)
+}
 
 // ClientChild is client component n placed in another client component's
 // markup: its props are slot slot of the outer's program, a "comp" slot,
 // which the browser evaluates to write them as the outer's inputs change.
 func ClientChild(slot int, n ui.Node) ui.Node { return bridge.ClientChild(slot, n).(ui.Node) }
+
+// Scope is the place of a client component instance whose frames make
+// client components: what their states are named under.
+type Scope struct{ s any }
+
+// ClientScope is a new scope, one per render of a client component whose
+// frames hold client components: its mount and those components share it.
+func ClientScope() Scope { return Scope{bridge.ClientScope()} }
+
+// ClientIn is client component n inside a frame of another: its props are
+// slot slot of the outer's program, keys the keys of the rows around it,
+// outermost first, which name its states with s.
+func ClientIn(s Scope, slot int, n ui.Node, keys ...any) ui.Node {
+	return bridge.ClientIn(s.s, slot, n, keys).(ui.Node)
+}
+
+// ClientProto is the prototype the browser makes slot slot's instances
+// from: the tag n with the props the browser computes left out. It is one
+// of its outer's mount's values.
+func ClientProto(slot int, n ui.Node) any { return bridge.ClientProto(slot, n) }
 
 // ClientSpot is v as slot slot of its component's program: rendered as v,
 // and evaluated by the browser as the slot's expression.

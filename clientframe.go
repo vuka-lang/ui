@@ -89,24 +89,30 @@ func (p *clientProgram) compileRefs(v any, tmpls []string) (any, error) {
 			return nil, fmt.Errorf("template %s: the program has %d", n, len(tmpls))
 		}
 		h, _ := x["h"].([]any)
-		return p.compileTemplate(tmpls[i], h)
+		t, err := htmlTemplate(tmpls[i])
+		if err != nil {
+			return nil, err
+		}
+		return p.compileTemplate(t, h, nil)
 	}
 	return v, nil
 }
 
 // compileTemplate is template src compiled for the browser, its values
-// as h says.
-func (p *clientProgram) compileTemplate(src string, h []any) (map[string]any, error) {
-	t, err := htmlTemplate(src)
-	if err != nil {
-		return nil, err
-	}
+// as h says. With root, src is the component's own markup (a root's
+// template, §11): its values are also the mount, ["m"], and its spots,
+// ["x", slot], and its server values go to root, which renders them from
+// a prototype of the component.
+func (p *clientProgram) compileTemplate(t *tmpl, h []any, root *clientRoot) (map[string]any, error) {
 	if len(h) != len(t.labels) {
 		return nil, fmt.Errorf("template %s takes %d values; the program gives %d", t.site, len(t.labels), len(h))
 	}
 	statics := []string{""}
 	var dyns []any
 	if t.static != nil || t.plan == nil {
+		if root != nil {
+			return nil, fmt.Errorf("template %s: a component's markup has its mount", t.site)
+		}
 		var b strings.Builder
 		if err := Walk(context.Background(), t.static, &HTMLRenderer{w: &b}); err != nil {
 			return nil, err
@@ -117,20 +123,46 @@ func (p *clientProgram) compileTemplate(src string, h []any) (map[string]any, er
 	if len(t.plan.slots) != len(t.slots) {
 		return nil, fmt.Errorf("template %s: its plan has %d dynamics for %d slots", t.site, len(t.plan.slots), len(t.slots))
 	}
+	if root != nil {
+		root.fp, root.mount = t.fp, -1
+	}
 	statics = t.plan.statics
 	for i, s := range t.slots {
 		ps := t.plan.slots[i]
 		if s.op == nil || s.kind != kChild && s.kind != kValue {
+			if root != nil && s.kind != kText && s.kind != kSet {
+				// a server value made of parts: the whole attribute, the prototype's
+				root.ks, root.at = append(root.ks, clientSlotCtx{attr: true, tag: ps.tag, name: ps.name}), append(root.at, i)
+				dyns = append(dyns, []any{"k", len(root.ks) - 1})
+				continue
+			}
 			return nil, fmt.Errorf("template %s: %s can't be a client component's (a toggled class, part of a value, an attribute set or text in a title)", t.site, s.where)
 		}
 		arg, _ := h[s.op.arg].([]any)
-		if len(arg) < 2 {
+		if len(arg) < 1 || len(arg) < 2 && (root == nil || arg[0] != "m") {
 			return nil, fmt.Errorf("template %s: value %d is %v", t.site, s.op.arg, h[s.op.arg])
 		}
 		kind, _ := arg[0].(string)
 		switch {
 		case s.kind == kValue && ps.name == "key":
 			dyns = append(dyns, nil)
+		case root != nil && kind == "m" && s.kind == kValue && ps.name == "data-vk-c":
+			root.mount = i
+			dyns = append(dyns, []any{"m"})
+		case root != nil && kind == "x" && s.kind == kChild:
+			dyns = append(dyns, []any{"s", arg[1]})
+		case root != nil && kind == "x" && ps.name != "style" && !s.event:
+			url, media := 0, 0
+			if isURLAttr(ps.tag, ps.name) {
+				url = 1
+			}
+			if mediaAttr(ps.tag, ps.name) {
+				media = 1
+			}
+			dyns = append(dyns, []any{"b", ps.name, arg[1], url, media})
+		case root != nil && kind == "k":
+			root.ks, root.at = append(root.ks, clientSlotCtx{attr: s.kind == kValue, tag: ps.tag, name: ps.name}), append(root.at, i)
+			dyns = append(dyns, []any{"k", len(root.ks) - 1})
 		case kind == "k":
 			n, _ := arg[1].(json.Number)
 			m, err := n.Int64()
@@ -144,26 +176,28 @@ func (p *clientProgram) compileTemplate(src string, h []any) (map[string]any, er
 			dyns = append(dyns, []any{"k", arg[1]})
 		case kind == "f" && s.kind == kChild:
 			dyns = append(dyns, []any{"f", arg[1]})
-		case kind == "h" && s.kind == kChild:
+		case kind == "c" && s.kind == kChild && root == nil:
+			dyns = append(dyns, []any{"c", arg[1]})
+		case kind == "h" && s.kind == kChild && root == nil:
 			dyns = append(dyns, []any{"t", arg[1]})
-		case kind == "h" && isURLAttr(ps.tag, ps.name):
+		case kind == "h" && root == nil && isURLAttr(ps.tag, ps.name):
 			dyns = append(dyns, []any{"u", ps.name, arg[1], mediaAttr(ps.tag, ps.name)})
-		case kind == "h" && ps.name != "style" && !s.event:
+		case kind == "h" && root == nil && ps.name != "style" && !s.event:
 			dyns = append(dyns, []any{"a", ps.name, arg[1]})
 		default:
 			return nil, fmt.Errorf("template %s: %s can't take %s", t.site, s.where, kind)
 		}
 	}
+	if root != nil && root.mount < 0 {
+		return nil, fmt.Errorf("template %s: no mount on the component's root", t.site)
+	}
 	return map[string]any{"s": statics, "d": dyns}, nil
 }
 
-// mountValue is the HTML the server writes for mount value m, v: an
-// attribute as its template's element writes it, else a child.
-func (p *clientProgram) mountValue(ctx context.Context, m int, v any) (string, error) {
-	if m >= len(p.kctx) {
-		return "", fmt.Errorf("ui: a client program has no mount value %d", m)
-	}
-	k := p.kctx[m]
+// mountValue is the HTML the server writes for a mount's value v, placed
+// as k says: an attribute as its template's element writes it, else a
+// child.
+func (p *clientProgram) mountValue(ctx context.Context, k clientSlotCtx, v any) (string, error) {
 	if !k.attr {
 		return String(ctx, Child(v))
 	}

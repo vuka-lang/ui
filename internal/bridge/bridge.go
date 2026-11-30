@@ -60,6 +60,15 @@ var (
 	Effects func(c any, src string, fx []any) any
 	// AddOf is ui.PropPath p's add of n, a value read when the event fires.
 	AddOf func(p any, n any) any
+	// ClientScope is a new client component instance's scope, the place of
+	// the instances its frames make.
+	ClientScope func() any
+	// ClientIn is client component n inside a frame of another, its props
+	// the outer's slot slot, keys the rows' around it.
+	ClientIn func(scope any, slot int, n any, keys []any) any
+	// ClientProto is the prototype of the client component a frame's slot
+	// makes.
+	ClientProto func(slot int, n any) any
 	// ClientSpot is v as slot slot of a client program: a state of zero's
 	// type.
 	ClientSpot func(zero any, slot int, v any) any

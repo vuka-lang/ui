@@ -31,6 +31,8 @@ type mountDoc struct {
 	St json.RawMessage            `json:"st"`
 	O  json.RawMessage            `json:"o"`
 	K  json.RawMessage            `json:"k"`
+	I  json.RawMessage            `json:"i"`
+	Z  json.RawMessage            `json:"z"`
 }
 
 func readMount(s string) (*mountDoc, bool) {
@@ -49,16 +51,15 @@ func readMount(s string) (*mountDoc, bool) {
 // render tree's dynamics, as the browser applies it to the attribute it
 // holds: {"cp": {prop: change}}, each change {"v": value} or, for a keyed
 // list prop, {"k": steps} (listSteps). false when the patch can't say it —
-// another program, other states, helpers or server values (k), nothing
-// it would shorten —
-// and new is sent whole.
+// another program, other states, helpers, server values (k), place (i)
+// or prototypes (z), nothing it would shorten — and new is sent whole.
 func ClientMountPatch(old, new string) ([]byte, bool) {
 	a, ok := readMount(old)
 	if !ok {
 		return nil, false
 	}
 	b, ok := readMount(new)
-	if !ok || a.C != b.C || a.H != b.H || !bytes.Equal(a.St, b.St) || !bytes.Equal(a.O, b.O) || !bytes.Equal(a.K, b.K) || len(a.P) != len(b.P) {
+	if !ok || a.C != b.C || a.H != b.H || !bytes.Equal(a.St, b.St) || !bytes.Equal(a.O, b.O) || !bytes.Equal(a.K, b.K) || !bytes.Equal(a.I, b.I) || !bytes.Equal(a.Z, b.Z) || len(a.P) != len(b.P) {
 		return nil, false
 	}
 	programsMu.RLock()
