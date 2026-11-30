@@ -16,6 +16,8 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/vuka-lang/orm/v2 v2.18.0 h1:mSqqbEFs6yGORSQMdKSeL6wzOGQYYCkcXUVIXPRFb9k=
 github.com/vuka-lang/orm/v2 v2.18.0/go.mod h1:0o9nj3EulmDuJAe4VhjQNE9N6tXEuOXfh6aFJmV7ZEw=
+github.com/vuka-lang/orm/v2 v2.25.1-0.20261129054926-77a1f8aaa869 h1:IiXdB6lLYX8+x8jWB4g/lBMN5LXlsgNLYZMZYFXEx0A=
+github.com/vuka-lang/orm/v2 v2.25.1-0.20261129054926-77a1f8aaa869/go.mod h1:Wghch8hA28aoDDIhWAbIPn+GqE/8S0IeIBgq19rMKVI=
 github.com/vuka-lang/vuka/v2 v2.0.0-20261022221221-0baaa805f90c h1:vSCSBEm3aYSUYjOATalPD5Zht4I3A0NCcymDinpoHpI=
 github.com/vuka-lang/vuka/v2 v2.0.0-20261022221221-0baaa805f90c/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
 github.com/vuka-lang/vuka/v2 v2.0.0 h1:AdtdMkD7Bj3Q8XJF+uDP3/zw5VBhzSmwS0XYSNd8HJE=
@@ -84,6 +86,8 @@ github.com/vuka-lang/vuka/v2 v2.24.1-0.20261121193906-3d211f061ff8 h1:ue2Wzb2c3s
 github.com/vuka-lang/vuka/v2 v2.24.1-0.20261121193906-3d211f061ff8/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
 github.com/vuka-lang/vuka/v2 v2.25.0 h1:YUh7Nl98DpRZm0dg7X8VUn46PhB47GAMuirQ7D9eAPw=
 github.com/vuka-lang/vuka/v2 v2.25.0/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
+github.com/vuka-lang/vuka/v2 v2.25.1-0.20261130175220-edc171031641 h1:uojfZNgw0t76jBrMvu4RTpk+EbUP5Qp41WBpVJAceGw=
+github.com/vuka-lang/vuka/v2 v2.25.1-0.20261130175220-edc171031641/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/net v0.61.0 h1:RR+6j/BTBCrggOLugxa+66R8FvoN6MHlzDlZIbN9YFw=
