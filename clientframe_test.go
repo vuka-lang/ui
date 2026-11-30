@@ -43,3 +43,21 @@ func TestClientFrames(t *testing.T) {
 		t.Errorf("frame:\n got %s\nwant %s", prog.S[0], want)
 	}
 }
+
+// A program's derived twins (hd) are served as written, frames or not.
+func TestClientDerivedTwins(t *testing.T) {
+	hd := `"hd":{"example.com/app.Plural":[["0"],["?",["==",["l","0"],1],"one","many"]]}`
+	p := uigen.ClientProgram(`{"v":1,"p":["Open"],"st":[],"h":["example.com/app.Plural"],"s":[["if",[[["p","Open"],{"tpl":0,"h":[["h",["call","example.com/app.Plural",1]]]}],[null,null]]]],`+hd+`}`,
+		`<b title={uigen.ClientHole(0, x)}>go</b>`)
+	m := uigen.ClientMount(p, true)
+	out, err := ui.String(context.Background(), ui.HTML(`<div data-vk-c={m}></div>`, m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mount struct{ C string }
+	json.Unmarshal([]byte(html.UnescapeString(regexp.MustCompile(`data-vk-c="([^"]*)"`).FindStringSubmatch(out)[1])), &mount)
+	src, _ := ui.ClientProgram(mount.C)
+	if !strings.Contains(string(src), hd) {
+		t.Errorf("program without its derived twins:\n%s", src)
+	}
+}

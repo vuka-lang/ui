@@ -87,7 +87,8 @@ func TestRegisterHelper(t *testing.T) {
 	}
 	for name, fn := range map[string]func(){
 		"a closure":    func() { ui.RegisterHelper(func(int) string { return "" }, "(x) => x") },
-		"no twin":      func() { ui.RegisterHelper(clientMoney, " ") },
+		"empty twin":   func() { ui.RegisterHelper(clientMoney, " ") },
+		"two twins":    func() { ui.RegisterHelper(clientMoney, "(c) => c", "(c) => c") },
 		"another twin": func() { ui.RegisterHelper(clientMoney, "(c) => c") },
 		"not a func":   func() { ui.RegisterHelper(3, "(x) => x") },
 	} {
@@ -99,6 +100,30 @@ func TestRegisterHelper(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+func clientPlural(n int) string { return "" }
+
+// TestRegisterHelperDerived: a helper without a twin is the compiler's to
+// derive, into the programs calling it; the hand twins' script leaves it
+// out, and a twin given after it wins.
+func TestRegisterHelperDerived(t *testing.T) {
+	h := ui.RegisterHelper(clientPlural)
+	if h.Name() != "github.com/vuka-lang/ui/v2_test.clientPlural" {
+		t.Errorf("name %s", h.Name())
+	}
+	ui.RegisterHelper(clientPlural)
+	if _, js := ui.ClientHelpers(); strings.Contains(string(js), "clientPlural") {
+		t.Errorf("a derived helper in the twins' script:\n%s", js)
+	}
+	ui.RegisterHelper(clientPlural, `(n) => ""`)
+	if _, js := ui.ClientHelpers(); !strings.Contains(string(js), `vuka.helper("github.com/vuka-lang/ui/v2_test.clientPlural", (n) => "");`) {
+		t.Errorf("the hand twin isn't served:\n%s", js)
+	}
+	ui.RegisterHelper(clientPlural) // derived again: the hand twin stays
+	if _, js := ui.ClientHelpers(); !strings.Contains(string(js), "clientPlural") {
+		t.Errorf("a registration without a twin dropped the hand twin:\n%s", js)
 	}
 }
 

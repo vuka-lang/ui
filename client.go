@@ -49,7 +49,23 @@ type Helper struct{ name string }
 func (h Helper) Name() string { return h.name }
 
 // RegisterHelper registers fn, a package-level function, as a helper a
-// client component's markup may call; js is its twin, a JavaScript
+// client component's markup may call. Without a twin the compiler derives
+// one from fn's body, which must keep to the client grammar — parameters,
+// literals, the operators, len, string concatenation, number formatting,
+// if/else and returns, locals assigned once, calls of other helpers — and
+// is refused at fn's line when it doesn't; the derived twin travels in the
+// programs calling it, as data.
+//
+//	func Plural(n int, word string) string {
+//		if n == 1 {
+//			return "1 " + word
+//		}
+//		return strconv.Itoa(n) + " " + word + "s"
+//	}
+//
+//	var _ = ui.RegisterHelper(Plural)
+//
+// js, when given, is its twin by hand and always wins: a JavaScript
 // function expression taking the arguments as JSON gives them and
 // returning what fn returns as JSON writes it. A twin keeps to plain
 // JavaScript and computes what fn does for every input — the tests run
@@ -61,8 +77,8 @@ func (h Helper) Name() string { return h.name }
 //
 // The compiler finds the registration in fn's package, so a client
 // component may call fn; elsewhere fn is plain Go. The browser loads the
-// twins from /_vuka/h/.
-func RegisterHelper(fn any, js string) Helper {
+// hand twins from /_vuka/h/.
+func RegisterHelper(fn any, twin ...string) Helper {
 	v := reflect.ValueOf(fn)
 	if v.Kind() != reflect.Func || v.IsNil() {
 		panic(fmt.Sprintf("ui: RegisterHelper takes a function, not %T", fn))
@@ -74,12 +90,22 @@ func RegisterHelper(fn any, js string) Helper {
 	if last := name[strings.LastIndexByte(name, '/')+1:]; strings.Contains(last, ".func") || strings.HasSuffix(name, "-fm") || strings.Count(last, ".") != 1 {
 		panic("ui: RegisterHelper takes a package-level function, not " + name)
 	}
-	if strings.TrimSpace(js) == "" {
-		panic("ui: RegisterHelper: " + name + " has no JavaScript twin")
+	if len(twin) > 1 {
+		panic("ui: RegisterHelper: " + name + " takes one twin")
 	}
 	helpersMu.Lock()
 	defer helpersMu.Unlock()
-	if old, ok := helpers[name]; ok && old != js {
+	if len(twin) == 0 {
+		if _, ok := helpers[name]; !ok {
+			helpers[name] = "" // derived: its twin is in the programs calling it
+		}
+		return Helper{name}
+	}
+	js := twin[0]
+	if strings.TrimSpace(js) == "" {
+		panic("ui: RegisterHelper: " + name + "'s twin is empty: give its JavaScript, or none for the compiler to derive it")
+	}
+	if old := helpers[name]; old != "" && old != js {
 		panic("ui: RegisterHelper: " + name + " is registered twice, with different twins")
 	}
 	helpers[name] = js
@@ -101,8 +127,10 @@ func ClientHelpers() (tag string, js []byte) {
 	defer helpersMu.Unlock()
 	if helperJS == nil {
 		names := make([]string, 0, len(helpers))
-		for n := range helpers {
-			names = append(names, n)
+		for n, js := range helpers {
+			if js != "" {
+				names = append(names, n)
+			}
 		}
 		sort.Strings(names)
 		var b bytes.Buffer
@@ -146,6 +174,9 @@ type clientDoc struct {
 	LK map[string][]string `json:"lk"`
 	R  json.RawMessage     `json:"r,omitempty"`
 	RX string              `json:"rx,omitempty"`
+	// HD are the derived twins of the helpers it calls, by name: each
+	// [params, body], the body an expression over ["l", param].
+	HD map[string]json.RawMessage `json:"hd,omitempty"`
 }
 
 // ClientVersion is the program encoding the compiler writes and the runtime
