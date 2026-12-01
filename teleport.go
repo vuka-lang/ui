@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 )
 
 // Teleport renders its children where they are written and has the live
@@ -49,11 +50,8 @@ type Teleport struct {
 }
 
 func (t Teleport) View() Node {
-	to := t.To
-	if to == "" {
-		to = "body"
-	}
-	if to != "body" && (len(to) < 2 || to[0] != '#' || strings.ContainsAny(to, " \t\n\"'")) {
+	to, ok := t.to()
+	if !ok {
 		return Try(nil, fmt.Errorf("ui: Teleport's to is %q: body or #id", t.To))
 	}
 	attrs := make([]Attr, 0, 3)
@@ -62,6 +60,53 @@ func (t Teleport) View() Node {
 	}
 	attrs = append(attrs, Attr{Name: "data-vk-teleport", Value: to}, Attr{Name: "style", Value: "display: contents"})
 	return El("vk-teleport", attrs, t.Children)
+}
+
+// to is where the children go, and whether To is valid.
+func (t Teleport) to() (string, bool) {
+	to := t.To
+	if to == "" {
+		to = "body"
+	}
+	if to != "body" && (len(to) < 2 || to[0] != '#' || strings.ContainsAny(to, " \t\n\"'")) {
+		return "", false
+	}
+	return to, true
+}
+
+// teleportShell is a Teleport's element as the statics of a tree: its start
+// tag and its end tag, and their key.
+type teleportShell struct {
+	key     uint64
+	statics []string
+}
+
+var teleportShells sync.Map // teleportPlace → teleportShell
+
+type teleportPlace struct{ id, to string }
+
+const teleportEnd = "</vk-teleport>"
+
+// shell is the element around the children, as View renders it, for a tree
+// whose statics it is (treeBuilder.teleportTree); false when To is invalid.
+// The element depends on ID and To alone, so a shell is rendered once.
+func (t Teleport) shell() (teleportShell, bool) {
+	to, ok := t.to()
+	if !ok {
+		return teleportShell{}, false
+	}
+	place := teleportPlace{t.ID, to}
+	if s, ok := teleportShells.Load(place); ok {
+		return s.(teleportShell), true
+	}
+	h, err := String(context.Background(), Teleport{To: to, ID: t.ID}.View())
+	start, cut := strings.CutSuffix(h, teleportEnd)
+	if err != nil || !cut {
+		return teleportShell{}, false
+	}
+	statics := []string{start, teleportEnd}
+	s, _ := teleportShells.LoadOrStore(place, teleportShell{key: staticsKey(statics), statics: statics})
+	return s.(teleportShell), true
 }
 
 func (t Teleport) Render(ctx context.Context, w io.Writer) error { return t.View().Render(ctx, w) }

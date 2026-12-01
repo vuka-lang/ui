@@ -66,7 +66,11 @@ func newNonce() string {
 }
 
 // CallBinding is what the tokens of the session's Calls are bound to.
-func (sc *scope) CallBinding() string { sc.in.effects++; return sc.in.s.callNonce }
+func (sc *scope) CallBinding() string {
+	sc.in.effects++
+	sc.in.private = true
+	return sc.in.s.callNonce
+}
 
 // CallOwner is the instance whose render shows the Call.
 func (sc *scope) CallOwner() string { sc.in.effects++; return sc.in.id }
@@ -80,6 +84,7 @@ func (sc *scope) CallTarget() string { sc.in.effects++; return RootID + ":" + ca
 // key is.
 func (sc *scope) CallAction(_ context.Context, fn any) string {
 	sc.in.effects++
+	sc.in.private = true
 	occ := "\x00act " + sc.keys
 	sc.in.occ[occ]++
 	k := sc.keys + "a" + strconv.Itoa(sc.in.occ[occ])

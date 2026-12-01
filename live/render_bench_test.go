@@ -196,38 +196,51 @@ func editCycle(i int) []byte {
 // of the same 100-row page, each changing one row: what a socket server's
 // per-connection goroutines do between them for one Broadcast — InfoBatch
 // and the patch's JSON — run here one after another, so ns/op is the CPU
-// one delivery costs the process (writing to the sockets aside).
+// one delivery costs the process (writing to the sockets aside). shared is
+// the same delivery through one live.BroadcastGroup (InfoBatchShared), the
+// page sharing its renders by its BroadcastKey: one session renders, the
+// others diff its trees against their own shadows.
 func BenchmarkRenderBroadcast(b *testing.B) {
 	for _, k := range []int{10, 100} {
-		b.Run("conns="+strconv.Itoa(k), func(b *testing.B) {
-			noVerify(b)
-			ss := feedSessions(b, k)
-			b.ReportAllocs()
-			bytes, i := 0, 0
-			r0 := 0
-			for _, s := range ss {
-				r0 += live.Renders(s)
-			}
-			roles := benchpages.Users(100)
-			gc := gcCount()
-			for b.Loop() {
-				u := &roles[i*37%100]
-				u.Role = benchpages.NextRole(u.Role)
-				msg := benchpages.RoleChanged{ID: u.ID, Role: u.Role}
-				for _, s := range ss {
-					bytes += len(deliverTo(b, s, msg))
-				}
-				i++
-			}
-			reportGCs(b, gc, i)
-			r := 0
-			for _, s := range ss {
-				r += live.Renders(s)
-			}
-			b.ReportMetric(float64(bytes)/float64(i*k), "B/patch")
-			b.ReportMetric(float64(r-r0)/float64(i), "renders/op")
-		})
+		b.Run("conns="+strconv.Itoa(k), func(b *testing.B) { broadcastBench(b, k, false) })
+		b.Run("conns="+strconv.Itoa(k)+"/shared", func(b *testing.B) { broadcastBench(b, k, true) })
 	}
+}
+
+func broadcastBench(b *testing.B, k int, shared bool) {
+	noVerify(b)
+	ss := feedSessions(b, k)
+	b.ReportAllocs()
+	bytes, i := 0, 0
+	r0 := 0
+	for _, s := range ss {
+		r0 += live.Renders(s)
+	}
+	roles := benchpages.Users(100)
+	gc := gcCount()
+	for b.Loop() {
+		u := &roles[i*37%100]
+		u.Role = benchpages.NextRole(u.Role)
+		msg := benchpages.RoleChanged{ID: u.ID, Role: u.Role}
+		var g *live.BroadcastGroup
+		if shared {
+			g = live.NewBroadcastGroup()
+		}
+		for _, s := range ss {
+			bytes += len(deliverTo(b, s, msg, g))
+		}
+		if g != nil {
+			g.Close()
+		}
+		i++
+	}
+	reportGCs(b, gc, i)
+	r := 0
+	for _, s := range ss {
+		r += live.Renders(s)
+	}
+	b.ReportMetric(float64(bytes)/float64(i*k), "B/patch")
+	b.ReportMetric(float64(r-r0)/float64(i), "renders/op")
 }
 
 func feedSessions(tb testing.TB, k int) []*live.Session {
@@ -239,10 +252,11 @@ func feedSessions(tb testing.TB, k int) []*live.Session {
 	return ss
 }
 
-// deliver is what a connection does with a broadcast: the session's
-// InfoBatch, and the patch's message.
-func deliverTo(tb testing.TB, s *live.Session, msg any) []byte {
-	p, err := s.InfoBatch([]live.Delivery{{Topic: "users", Msg: msg}})
+// deliverTo is what a connection does with a broadcast: the session's
+// InfoBatch (InfoBatchShared, given a group), and the patch's message.
+func deliverTo(tb testing.TB, s *live.Session, msg any, g *live.BroadcastGroup) []byte {
+	ds := []live.Delivery{{Topic: "users", Msg: msg}}
+	p, err := s.InfoBatchShared(ds, g) // InfoBatch when g is nil
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -282,18 +296,44 @@ func TestRenderBenchPages(t *testing.T) {
 	})
 	t.Run("modal", func(t *testing.T) {
 		s, _ := joinV2(t, benchPage(&benchpages.EditPage{N: 20}))
-		// the close goes back to the closed markup, which the connection keeps
-		for i, want := range []string{`value=\"User 1\"`, `"u":{"2":{"r":`, `value=\"User 2\"`} {
-			if out := string(replyTo(t, s, editCycle(i))); !strings.Contains(out, want) {
+		// the Teleport is a tree of its own: the close hides the dialog and
+		// empties its form in place, resending none of the modal's markup
+		for i, want := range []string{`value=\"User 1\"`, `style=\"display:none;\"`, `value=\"User 2\"`} {
+			out := string(replyTo(t, s, editCycle(i)))
+			if !strings.Contains(out, want) {
 				t.Fatalf("event %d: no %s in %s", i, want, out)
+			}
+			if strings.Contains(out, "vk-teleport") || strings.Contains(out, "vk-modal") {
+				t.Fatalf("event %d resends the modal's markup: %s", i, out)
 			}
 		}
 	})
 	t.Run("broadcast", func(t *testing.T) {
 		for _, s := range feedSessions(t, 3) {
-			out := string(deliverTo(t, s, benchpages.RoleChanged{ID: 2, Role: "viewer"}))
+			out := string(deliverTo(t, s, benchpages.RoleChanged{ID: 2, Role: "viewer"}, nil))
 			if !strings.Contains(out, "viewer") || !strings.Contains(out, `"id":"c3"`) {
 				t.Fatalf("broadcast: %s", out)
+			}
+		}
+	})
+	// with verification on each session renders on its own and checks
+	// its trees are the group's: the feed keeps its BroadcastKey's promise
+	t.Run("broadcast-shared", func(t *testing.T) {
+		for _, verify := range []bool{true, false} {
+			v := live.Verify
+			live.Verify = verify
+			ss := feedSessions(t, 3)
+			g := live.NewBroadcastGroup()
+			var outs []string
+			for _, s := range ss {
+				outs = append(outs, string(deliverTo(t, s, benchpages.RoleChanged{ID: 2, Role: "viewer"}, g)))
+			}
+			g.Close()
+			live.Verify = v
+			for _, out := range outs {
+				if out != outs[0] || !strings.Contains(out, "viewer") || !strings.Contains(out, `"id":"c3"`) {
+					t.Fatalf("verify=%v: broadcast: %s", verify, out)
+				}
 			}
 		}
 	})

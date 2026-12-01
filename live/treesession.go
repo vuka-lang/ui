@@ -13,7 +13,9 @@ func (s *Session) treeUpdates() ([]TreeUpdate, error) {
 	defer func() { s.undiffed = false }()
 	var ups []TreeUpdate
 	for _, in := range s.order() {
-		if in.tree == nil || !in.rendered && in.shadow != nil {
+		unsent := in.unsent
+		in.unsent = false
+		if in.tree == nil || !in.rendered && !unsent && in.shadow != nil {
 			continue
 		}
 		e := enc{c: &s.c, compact: s.compact}
@@ -165,18 +167,18 @@ func markerTree(s string) *ui.Tree {
 func sameProps(to, from ui.Stateful) bool {
 	dst, src := reflect.ValueOf(to).Elem(), reflect.ValueOf(from).Elem()
 	mto, mfrom := ui.MethodPropsOf(to), ui.MethodPropsOf(from)
-	for i := 0; i < dst.NumField(); i++ {
-		f := dst.Type().Field(i)
-		if !f.IsExported() || ui.IsLiveType(f.Type) || ui.IsFormField(f.Type) || ui.IsDeferred(reflect.TypeOf(to), i) {
-			continue
+	for _, pf := range planOf(reflect.TypeOf(to)).props {
+		switch pf.kind {
+		case propFunc:
+			if len(mfrom) > 0 && sameMethod(mto, mfrom, pf.name) {
+				continue
+			}
+		case propAutoID:
+			if src.Field(pf.i).String() == "" {
+				continue // the instance's own id (ui.FillAutoIDs)
+			}
 		}
-		if f.Type.Kind() == reflect.Func && len(mfrom) > 0 && sameMethod(mto, mfrom, f.Name) {
-			continue
-		}
-		if ui.IsAutoID(f.Type) && src.Field(i).String() == "" {
-			continue // the instance's own id (ui.FillAutoIDs)
-		}
-		if !sameValue(dst.Field(i), src.Field(i)) {
+		if !sameValue(dst.Field(pf.i), src.Field(pf.i)) {
 			return false
 		}
 	}

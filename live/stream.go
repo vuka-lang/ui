@@ -26,6 +26,7 @@ import (
 func (sc *scope) StreamPush(_ context.Context, fn any) (string, error) {
 	in := sc.in
 	in.effects++
+	in.private = true
 	name, ok := ownerMethod(in, fn)
 	if !ok {
 		return "", diag.New("E0358", "a Push in a stream row calls %s, which isn't a method of the stream's owner", funcText(fn)).

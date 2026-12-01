@@ -67,6 +67,10 @@ type Session struct {
 	uerr    error               // what their Update methods returned
 	from    *aheadTake          // the session NavigateFrom takes instances from, while it renders
 
+	placeBuf []byte      // place's key buffer, reused per child (vuka-lang/ui#136)
+	ord      []*instance // order()'s walk, reused until a render changes the kids
+	ordPass  int         // the pass ord was walked at; -1: stale
+
 	url *url.URL   // the page's URL as an event's edit left it; nil: its context's (ui.PageURL)
 	q   url.Values // its query, parsed (query)
 
@@ -84,6 +88,8 @@ type Session struct {
 	shared   *SharedSet  // the fragments pages may show
 	links    SharedLinks // where the page attaches to the fragments it shows
 	attached []*Shared   // the fragments the browser holds for this page
+
+	behind bool // a shared broadcast render left its instances' last render another session's (broadcast.go)
 }
 
 // regionReload is a region a handler asked to render again in its reply:
@@ -286,6 +292,9 @@ func (s *Session) HTML() string {
 func (s *Session) Event(ev ui.Event) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.catchUp(); err != nil {
+		return Patch{}, err
+	}
 	fn := s.handler(ev.Target)
 	if fn == nil {
 		return Patch{}, s.noHandler(ev.Target)
@@ -363,6 +372,9 @@ func (s *Session) run(fn any, ev ui.Event) (Patch, error) {
 func (s *Session) Submit(id string, values url.Values) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.catchUp(); err != nil {
+		return Patch{}, err
+	}
 	var fn any
 	for _, in := range s.order() {
 		if f, ok := in.forms[id]; ok {
@@ -388,6 +400,9 @@ func (e *NoFormError) Error() string { return fmt.Sprintf("live: the page has no
 func (s *Session) Handler(target string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.catchUp() != nil {
+		return nil
+	}
 	return s.boundMethod(s.handler(target))
 }
 
@@ -615,29 +630,7 @@ func (s *Session) Info(topic string, msg any) (Patch, error) {
 func (s *Session) InfoBatch(ds []Delivery) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var herr error
-	called := false
-	ctx, edit := s.beginURL(s.ctx)
-	order := s.order()
-	for _, d := range ds {
-		for _, in := range order {
-			if in.comp == nil || d.Topic != "" && !slices.Contains(in.topics, d.Topic) {
-				continue
-			}
-			ok, err := callUpdate(ctx, in.comp, d.Msg)
-			called = called || ok
-			herr = errors.Join(herr, err)
-		}
-	}
-	if !called {
-		return Patch{}, herr
-	}
-	s.endURL(edit)
-	p, err := s.patch()
-	if herr != nil {
-		p.Error = s.errorText(herr)
-	}
-	return p, err
+	return s.infoBatch(ds, nil)
 }
 
 // Deferred starts the deferred loads of the pages and components the
@@ -1002,6 +995,8 @@ type instance struct {
 	dups keyDups // the keys its render met more than once (keyedHandler)
 
 	renders  int              // its renders so far
+	private  bool             // its last render showed what is the session's own: a form, a Call, a lazy region, a stream push (broadcast.go)
+	unsent   bool             // its tree isn't what the client holds, though it wasn't rendered this pass (catchUp)
 	effects  int              // what its renders did beyond naming handlers (guard.go)
 	keyLog   []keyedRec       // the handlers its render under way named under a key
 	guards   map[uint64]*kept // what its guarded parts built, by site (guard.go)
@@ -1129,6 +1124,7 @@ func (sc *scope) Form(id string, submit any) {
 	if sc.push {
 		return
 	}
+	sc.in.private = true
 	if sc.in.s.frag != nil {
 		sc.in.s.refuseShared("a form")
 		return
@@ -1146,6 +1142,7 @@ func (sc *scope) ClaimForm(identity string, form uintptr) bool {
 	if sc.push {
 		return true
 	}
+	sc.in.private = true
 	if sc.in.claimed == nil {
 		sc.in.claimed = map[string]uintptr{}
 	}
@@ -1233,6 +1230,7 @@ func (sc *scope) AutoID(_ context.Context, site string) string {
 // how many it rendered before under them in this render.
 func (sc *scope) LazyKey(context.Context) string {
 	sc.in.effects++
+	sc.in.private = true
 	occ := "\x00lazy " + sc.keys
 	sc.in.occ[occ]++
 	return sc.keys + strconv.Itoa(sc.in.occ[occ])
@@ -1313,16 +1311,31 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		return nil, nil
 	}
 	s, parent := sc.in.s, sc.in
-	place := sc.keys + n.Site + "#"
+	// The place key is looked up with a reused buffer: a wide page builds
+	// one per child per render, and the string lives on only for a child
+	// that is new (vuka-lang/ui#136). Renders are single-goroutine per
+	// session, and the buffer is done with before the child's own render.
+	buf := append(s.placeBuf[:0], sc.keys...)
+	buf = append(buf, n.Site...)
+	buf = append(buf, '#')
 	if n.Key != nil {
-		place += "k" + keyText(n.Key)
+		buf = append(buf, 'k')
+		buf = append(buf, keyText(n.Key)...)
 	} else {
-		parent.occ[place]++
-		place += strconv.Itoa(parent.occ[place])
+		prefix := string(buf)
+		parent.occ[prefix]++
+		buf = strconv.AppendInt(buf, int64(parent.occ[prefix]), 10)
+	}
+	s.placeBuf = buf
+	place := "" // materialized when a path keeps it
+	placed := func() string {
+		if place == "" {
+			place = string(buf)
+		}
+		return place
 	}
 	typ := reflect.TypeOf(n.Props)
-	in := parent.children[place]
-	at := parent.at + "/" + place
+	in := parent.children[string(buf)]
 	var prev *instance
 	msg, upd := s.updates[n.Props]
 	if upd {
@@ -1337,13 +1350,14 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 	}
 	if s.from != nil && in != nil && in.typ == typ {
 		// kept: the instances below it may come from its ahead copy
-		s.from.mirror(parent, place, in)
+		s.from.mirror(parent, placed(), in)
 	}
 	same := false
 	switch {
 	case in != nil && in.seen == s.pass && in.typ == typ:
 		return nil, fmt.Errorf("live: two <%s> in one place share the key %v", typ.Elem().Name(), n.Key)
 	case in == nil || in.typ != typ:
+		at := parent.at + "/" + placed()
 		if a := s.from.take(parent, place, typ); a != nil {
 			// mounted ahead (NavigateFrom): it takes its tag's props as a
 			// kept instance does, and renders whole, as a new one does
@@ -1427,10 +1441,8 @@ func marker(id string) string { return "\x00vk:" + id + "\x00" }
 // (ui.IsDeferred), which its loader sets.
 func copyProps(to, from ui.Stateful) {
 	dst, src := reflect.ValueOf(to).Elem(), reflect.ValueOf(from).Elem()
-	for i := 0; i < dst.NumField(); i++ {
-		if f := dst.Type().Field(i); f.IsExported() && !ui.IsLiveType(f.Type) && !ui.IsFormField(f.Type) && !ui.IsDeferred(reflect.TypeOf(to), i) {
-			dst.Field(i).Set(src.Field(i))
-		}
+	for _, pf := range planOf(reflect.TypeOf(to)).props {
+		dst.Field(pf.i).Set(src.Field(pf.i))
 	}
 }
 
@@ -1569,7 +1581,7 @@ func (s *Session) verifySkip(in *instance) error {
 
 func (s *Session) renderInst(in *instance) (err error) {
 	defer ui.Catch(&err) // a (T, error) call in its markup failing
-	in.seen, in.rendered, in.idn = s.pass, true, 0
+	in.seen, in.rendered, in.idn, in.private = s.pass, true, 0, false
 	in.handlers, in.kids, in.occ = in.handlers[:0], in.kids[:0], map[string]int{}
 	in.shared = in.shared[:0]
 	in.renders++
@@ -1585,7 +1597,11 @@ func (s *Session) renderInst(in *instance) (err error) {
 	clear(in.claimed)
 	clear(in.acts)
 	ctx := ui.WithLiveHost(s.pageCtx(), &scope{in: in})
-	ctx, in.tables = ui.WithTableUse(ctx)
+	if in.tables == nil {
+		ctx, in.tables = ui.WithTableUse(ctx)
+	} else {
+		ctx = in.tables.Reuse(ctx)
+	}
 	in.contextual = false
 	clear(in.vars)
 	var node ui.Node
@@ -1749,9 +1765,14 @@ func (s *Session) settle() {
 	}
 }
 
-// order is the instances in render order, the page first.
+// order is the instances in render order, the page first. An event walks
+// it several times (beginURL, the tree updates, a broadcast's batch), so
+// the slice is reused until a render changes the kids (vuka-lang/ui#136).
 func (s *Session) order() []*instance {
-	var out []*instance
+	if s.ord != nil && s.ordPass == s.pass && !s.inPass.Load() {
+		return s.ord
+	}
+	out := s.ord[:0]
 	var walk func(in *instance)
 	walk = func(in *instance) {
 		out = append(out, in)
@@ -1760,10 +1781,14 @@ func (s *Session) order() []*instance {
 		}
 	}
 	walk(s.root)
+	if !s.inPass.Load() {
+		s.ord, s.ordPass = out, s.pass
+	}
 	return out
 }
 
 func unmount(in *instance) {
+	in.s.ord = nil // the walk is stale (order)
 	in.dropTrees()
 	if u, ok := in.comp.(interface{ Unmount() }); ok {
 		u.Unmount()
