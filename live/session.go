@@ -1603,7 +1603,11 @@ func (s *Session) renderInst(in *instance) (err error) {
 	clear(in.claimed)
 	clear(in.acts)
 	ctx := ui.WithLiveHost(s.pageCtx(), &scope{in: in})
-	ctx, in.tables = ui.WithTableUse(ctx)
+	if in.tables == nil {
+		ctx, in.tables = ui.WithTableUse(ctx)
+	} else {
+		ctx = in.tables.Reuse(ctx)
+	}
 	in.contextual = false
 	clear(in.vars)
 	var node ui.Node

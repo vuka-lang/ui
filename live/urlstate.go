@@ -34,13 +34,17 @@ func (s *Session) pageCtx() context.Context {
 // tableParams are the parameters the DataTables the rendered instances
 // resolved keep in the address.
 func (s *Session) tableParams() map[string]bool {
-	out := map[string]bool{}
+	var out map[string]bool
 	for _, in := range s.order() {
-		if in.tables != nil {
-			for k := range in.tables.Keys() {
-				for _, p := range ui.TableParams(k) {
-					out[p] = true
+		if in.tables == nil || !in.tables.Some() {
+			continue
+		}
+		for k := range in.tables.Keys() {
+			for _, p := range ui.TableParams(k) {
+				if out == nil {
+					out = map[string]bool{}
 				}
+				out[p] = true
 			}
 		}
 	}
@@ -102,17 +106,24 @@ func (s *Session) beginURL(ctx context.Context) (context.Context, *urlEdit) {
 	return ui.WithURLEditor(ctx, e), e
 }
 
-// urlParams are the parameters the rendered instances keep in the address.
+// urlParams are the parameters the rendered instances keep in the address;
+// nil when they keep none, which most pages do (vuka-lang/ui#138).
 func (s *Session) urlParams() map[string]bool {
-	out := map[string]bool{}
+	var out map[string]bool
 	for _, in := range s.order() {
 		if in.comp != nil && ui.HasURLFields(in.comp) {
 			for _, k := range ui.URLParams(in.comp, in.src, in.urlKey) {
+				if out == nil {
+					out = map[string]bool{}
+				}
 				out[k] = true
 			}
 		}
 	}
 	for k := range s.tableParams() {
+		if out == nil {
+			out = map[string]bool{}
+		}
 		out[k] = true
 	}
 	return out

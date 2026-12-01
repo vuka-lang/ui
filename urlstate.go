@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -657,15 +658,30 @@ type tableUseKey struct{}
 // resolved.
 type TableUse struct {
 	mu   sync.Mutex
+	some atomic.Bool // a key was recorded: Some, without the lock
 	keys map[string]bool
 }
 
 // WithTableUse is ctx recording in the returned TableUse each DataTable
-// kept in the URL that renders with it.
+// kept in the URL that renders with it. Reuse reuses one across renders.
 func WithTableUse(ctx context.Context) (context.Context, *TableUse) {
 	u := &TableUse{keys: map[string]bool{}}
 	return context.WithValue(ctx, tableUseKey{}, u), u
 }
+
+// Reuse is ctx recording in u, cleared: the instance's renders reuse one
+// TableUse instead of allocating one per render (vuka-lang/ui#138).
+func (u *TableUse) Reuse(ctx context.Context) context.Context {
+	u.mu.Lock()
+	clear(u.keys)
+	u.mu.Unlock()
+	u.some.Store(false)
+	return context.WithValue(ctx, tableUseKey{}, u)
+}
+
+// Some reports whether any key was recorded, without the lock: most
+// instances render no table, and the URL walks ask per instance per event.
+func (u *TableUse) Some() bool { return u.some.Load() }
 
 // Keys are the Keys recorded ("" for a table without one).
 func (u *TableUse) Keys() map[string]bool {
@@ -679,6 +695,7 @@ func noteTable(ctx context.Context, key string) {
 		u.mu.Lock()
 		u.keys[key] = true
 		u.mu.Unlock()
+		u.some.Store(true)
 	}
 }
 
