@@ -88,6 +88,8 @@ type Session struct {
 	shared   *SharedSet  // the fragments pages may show
 	links    SharedLinks // where the page attaches to the fragments it shows
 	attached []*Shared   // the fragments the browser holds for this page
+
+	behind bool // a shared broadcast render left its instances' last render another session's (broadcast.go)
 }
 
 // regionReload is a region a handler asked to render again in its reply:
@@ -290,6 +292,9 @@ func (s *Session) HTML() string {
 func (s *Session) Event(ev ui.Event) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.catchUp(); err != nil {
+		return Patch{}, err
+	}
 	fn := s.handler(ev.Target)
 	if fn == nil {
 		return Patch{}, s.noHandler(ev.Target)
@@ -367,6 +372,9 @@ func (s *Session) run(fn any, ev ui.Event) (Patch, error) {
 func (s *Session) Submit(id string, values url.Values) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.catchUp(); err != nil {
+		return Patch{}, err
+	}
 	var fn any
 	for _, in := range s.order() {
 		if f, ok := in.forms[id]; ok {
@@ -392,6 +400,9 @@ func (e *NoFormError) Error() string { return fmt.Sprintf("live: the page has no
 func (s *Session) Handler(target string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.catchUp() != nil {
+		return nil
+	}
 	return s.boundMethod(s.handler(target))
 }
 
@@ -619,29 +630,7 @@ func (s *Session) Info(topic string, msg any) (Patch, error) {
 func (s *Session) InfoBatch(ds []Delivery) (Patch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var herr error
-	called := false
-	ctx, edit := s.beginURL(s.ctx)
-	order := s.order()
-	for _, d := range ds {
-		for _, in := range order {
-			if in.comp == nil || d.Topic != "" && !slices.Contains(in.topics, d.Topic) {
-				continue
-			}
-			ok, err := callUpdate(ctx, in.comp, d.Msg)
-			called = called || ok
-			herr = errors.Join(herr, err)
-		}
-	}
-	if !called {
-		return Patch{}, herr
-	}
-	s.endURL(edit)
-	p, err := s.patch()
-	if herr != nil {
-		p.Error = s.errorText(herr)
-	}
-	return p, err
+	return s.infoBatch(ds, nil)
 }
 
 // Deferred starts the deferred loads of the pages and components the
@@ -1006,6 +995,8 @@ type instance struct {
 	dups keyDups // the keys its render met more than once (keyedHandler)
 
 	renders  int              // its renders so far
+	private  bool             // its last render showed what is the session's own: a form, a Call, a lazy region, a stream push (broadcast.go)
+	unsent   bool             // its tree isn't what the client holds, though it wasn't rendered this pass (catchUp)
 	effects  int              // what its renders did beyond naming handlers (guard.go)
 	keyLog   []keyedRec       // the handlers its render under way named under a key
 	guards   map[uint64]*kept // what its guarded parts built, by site (guard.go)
@@ -1133,6 +1124,7 @@ func (sc *scope) Form(id string, submit any) {
 	if sc.push {
 		return
 	}
+	sc.in.private = true
 	if sc.in.s.frag != nil {
 		sc.in.s.refuseShared("a form")
 		return
@@ -1150,6 +1142,7 @@ func (sc *scope) ClaimForm(identity string, form uintptr) bool {
 	if sc.push {
 		return true
 	}
+	sc.in.private = true
 	if sc.in.claimed == nil {
 		sc.in.claimed = map[string]uintptr{}
 	}
@@ -1237,6 +1230,7 @@ func (sc *scope) AutoID(_ context.Context, site string) string {
 // how many it rendered before under them in this render.
 func (sc *scope) LazyKey(context.Context) string {
 	sc.in.effects++
+	sc.in.private = true
 	occ := "\x00lazy " + sc.keys
 	sc.in.occ[occ]++
 	return sc.keys + strconv.Itoa(sc.in.occ[occ])
@@ -1587,7 +1581,7 @@ func (s *Session) verifySkip(in *instance) error {
 
 func (s *Session) renderInst(in *instance) (err error) {
 	defer ui.Catch(&err) // a (T, error) call in its markup failing
-	in.seen, in.rendered, in.idn = s.pass, true, 0
+	in.seen, in.rendered, in.idn, in.private = s.pass, true, 0, false
 	in.handlers, in.kids, in.occ = in.handlers[:0], in.kids[:0], map[string]int{}
 	in.shared = in.shared[:0]
 	in.renders++

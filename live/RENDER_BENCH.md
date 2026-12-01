@@ -20,6 +20,7 @@ What follows is what they measured and what the profiles say about it.
 | `Modal/http`, `Modal/join` | `EditPage`: 20 users, each with an Edit button opening a server-owned `ui.Modal` holding a five-field `ui.FormState` form (`<ui.Form for>`) | the first render |
 | `Modal/open-close` | the same, joined | one event, alternately open a user's dialog and close it (each open another user) |
 | `Broadcast/conns=K` | K joined sessions of `FeedPage` (100 `PlainUserRow`s, subscribed to `"users"`) | one `RoleChanged` delivered to all K: each session's `InfoBatch` and the patch's JSON (`Marshal(PatchMessage)`) — what each connection's goroutine does in vuka-web's `conn.broadcasts`, run one after another here, so ns/op is the CPU one Broadcast costs the process, socket writes aside |
+| `Broadcast/conns=K/shared` | the same; `FeedPage` is a `live.BroadcastKeyer` | the same delivery through one `live.BroadcastGroup` (`InfoBatchShared`): one session renders, the others diff its trees against their own shadows (TODO(d), below) |
 
 Every event bench changes something real on every op (a role cycles, a count
 increments, a dialog opens with a different user), so no op is a no-op patch.
@@ -251,9 +252,37 @@ delivery (`patch → renderAll`) is work every other connection repeats
 identically; the per-connection part that must stay (the diff against what
 that browser holds, the JSON) is ≤ 3%.
 
-TODO(d): render a broadcast once per distinct page state — profile:
+DONE(d): render a broadcast once per distinct page state — profile:
 `InfoBatch → patch → renderAll` 82.4% of each of the K deliveries, 300
-renders/op for one Broadcast.
+renders/op for one Broadcast. `Session.InfoBatchShared(ds, g)`
+(`broadcast.go`): a page opts in with `BroadcastKey() string`; within a
+`BroadcastGroup` the first session of a key renders, and each other session
+of the key runs the batch's Update methods on its own components, takes the
+trees the render changed — only when the instances (ids, types, order), the
+URL and each changed instance's previous tree are its own too, and the
+render mounted nothing, left the page's own render function's tree alone and
+showed nothing per-session (forms, Calls, lazy regions, streams, Temporary
+regions, shared fragments) — and diffs them against its own shadow, with its
+own connection's encoding. It skips its render, so its instances render
+again (`instance.set`) at its next render, which runs before an event's
+handler is looked up (`catchUp`); a tree that render makes and the client
+wasn't sent goes in that reply (`instance.unsent`). With Verify on, each
+session renders on its own and fails the batch on a tree that isn't the
+group's (`BroadcastKeyError`). Apple M1 Pro, `GOMAXPROCS=4`, median of 5:
+
+| bench | before | after | B/op | allocs/op | renders/op |
+|---|---:|---:|---:|---:|---:|
+| Broadcast/conns=10 | 1,297 µs | 1,281 µs | 963 KiB | 16,685 | 30 |
+| Broadcast/conns=10/shared | | 245.6 µs | 116 KiB | 1,868 | 3 |
+| Broadcast/conns=100 | 14,181 µs | 13,830 µs | 9.4 MiB | 166,798 | 300 |
+| Broadcast/conns=100/shared | | 1,710 µs | 244 KiB | 3,759 | 3 |
+
+8.3× at 100 connections, the patches the same 149 bytes. What a
+connection still pays (~16 µs each) is its own: `beginURL`/`endURL` 41%
+of the shared op (TODO(e1)), `flushStreams → ui.HasStreams` 13%, the
+render 8%, `Marshal` 6%, the key and the take 12%. The web transport has
+yet to form the group (one per broadcast, handed to each connection's
+`InfoBatchShared`).
 
 ### (e) What the hypotheses missed
 

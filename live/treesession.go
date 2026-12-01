@@ -13,7 +13,9 @@ func (s *Session) treeUpdates() ([]TreeUpdate, error) {
 	defer func() { s.undiffed = false }()
 	var ups []TreeUpdate
 	for _, in := range s.order() {
-		if in.tree == nil || !in.rendered && in.shadow != nil {
+		unsent := in.unsent
+		in.unsent = false
+		if in.tree == nil || !in.rendered && !unsent && in.shadow != nil {
 			continue
 		}
 		e := enc{c: &s.c, compact: s.compact}

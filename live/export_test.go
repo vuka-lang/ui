@@ -14,6 +14,10 @@ import (
 // frames, as components without render tracking render.
 func SetWholeTrees(on bool) { wholeTrees = on }
 
+// WholeTrees is whether new sessions render every instance without its
+// frames.
+func WholeTrees() bool { return wholeTrees }
+
 // SameProps is sameProps, for its tests.
 var SameProps = sameProps
 
