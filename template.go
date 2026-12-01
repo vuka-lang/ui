@@ -50,6 +50,11 @@ import (
 //     templ.Attributes (ui.BindAttr gives one);
 //   - a toggled class, class:active={on}: a bool or a ui.State[bool].
 //
+// An element's class attributes merge into one, in written order:
+// class="w-12" class={head} is class="w-12 {head}". A class:name with no
+// hole, and class:"more classes", add always-on classes to the element's
+// class, which it must have.
+//
 // A label appearing twice is one value. Blocks are Go producing nodes —
 // ui.Each, ui.If, a []ui.Node — and components their calls, each in a
 // hole: {rows}, {ui.Card{Title: t}}. {/* … */} is a comment.
@@ -492,7 +497,7 @@ type tpart struct {
 	op *hole // nil: static
 }
 
-// ttoggle is class:name={on}.
+// ttoggle is class:name={on}; a bare class:name is always on (op nil).
 type ttoggle struct {
 	name string
 	op   *hole
@@ -738,6 +743,10 @@ func (t *tmpl) classes(s *tslot, args []any) (any, error) {
 		return nil, t.wrong(s, s.parts[0].op, base, "not a class: a string, ui.Class or ui.Classes")
 	}
 	for _, g := range s.toggles {
+		if g.op == nil {
+			c[g.name] = true
+			continue
+		}
 		v := args[g.op.arg]
 		switch x := v.(type) {
 		case bool:
@@ -762,6 +771,9 @@ func (t *tmpl) classes(s *tslot, args []any) (any, error) {
 // one Class, built at once.
 func (t *tmpl) plainClass(s *tslot, base string, args []any) (Class, bool) {
 	for _, g := range s.toggles {
+		if g.op == nil {
+			continue
+		}
 		if _, ok := args[g.op.arg].(bool); !ok {
 			return nil, false
 		}
@@ -772,7 +784,7 @@ func (t *tmpl) plainClass(s *tslot, base string, args []any) (Class, bool) {
 		cl[n] = true
 	}
 	for _, g := range s.toggles {
-		cl[g.name] = args[g.op.arg].(bool)
+		cl[g.name] = g.op == nil || args[g.op.arg].(bool)
 	}
 	return cl, true
 }
@@ -1212,12 +1224,16 @@ func (p *tparser) attr(tag string) rawAttr {
 	a := rawAttr{name: name, value: true, at: at}
 	save := p.i
 	p.space()
-	if !p.at("=") {
+	if p.at("=") {
+		p.i++
+		p.space()
+	} else {
 		p.i = save
-		return a
+		// class:"w-12 text-sm" — the quoted classes are the value, no =
+		if name != "class:" || p.i >= len(p.src) || p.src[p.i] != '"' && p.src[p.i] != '\'' {
+			return a
+		}
 	}
-	p.i++
-	p.space()
 	if p.holeAt() {
 		vat := p.i
 		label, spread := p.label()
@@ -1346,17 +1362,93 @@ func (p *tparser) closeTag(tag string, start int) {
 	p.i++
 }
 
+// mergeClassAttrs folds an element's class attributes into its first, as
+// Vue merges a static class with a bound one: class="w-12" class={head} is
+// class="w-12 {head}". A class: with a value is more classes for the merge
+// (class:="w-12 text-sm", class:={head}); class:name toggles are
+// placeAttrs's.
+func (p *tparser) mergeClassAttrs(tag string, raw []rawAttr) []rawAttr {
+	n := 0
+	for _, a := range raw {
+		if a.name == "class" || a.name == "className" {
+			n++
+		}
+	}
+	for i, a := range raw {
+		if a.name != "class:" || a.op == nil && a.parts == nil && a.value == true {
+			continue
+		}
+		if n == 0 {
+			p.failAt(a.at, `%s on <%s> adds classes to the element's class — it has none; write them there: class="…"`, a.name, tag)
+		}
+		raw[i].name = "class"
+		n++
+	}
+	if n < 2 {
+		return raw
+	}
+	out := make([]rawAttr, 0, len(raw))
+	first := -1
+	for _, a := range raw {
+		if a.name != "class" && a.name != "className" {
+			out = append(out, a)
+			continue
+		}
+		if first < 0 {
+			first = len(out)
+			out = append(out, a)
+			continue
+		}
+		f := &out[first]
+		parts := classParts(*f)
+		if more := classParts(a); len(more) > 0 {
+			if len(parts) > 0 {
+				parts = append(parts, tpart{s: " "})
+			}
+			parts = append(parts, more...)
+		}
+		f.op, f.parts, f.value = nil, parts, true
+		if len(parts) == 1 && parts[0].op != nil {
+			// one hole after all: the value it would have been alone
+			f.op, f.parts = parts[0].op, nil
+		}
+	}
+	return out
+}
+
+// classParts is a class attribute's value as a part list.
+func classParts(a rawAttr) []tpart {
+	switch {
+	case a.parts != nil:
+		return a.parts
+	case a.op != nil:
+		return []tpart{{op: a.op}}
+	}
+	if s, ok := a.value.(string); ok && s != "" {
+		return []tpart{{s: s}}
+	}
+	return nil
+}
+
 // placeAttrs gives an element's attributes their slots, in order: class
-// and its class:name toggles become one class attribute where the first of
-// them is.
+// attributes and class:name toggles become one class attribute where the
+// first of them is — class="w-12" class={head} is class="w-12 {head}".
 func (p *tparser) placeAttrs(tag string, raw []rawAttr) []tattr {
 	var out []tattr
 	var toggles []ttoggle
 	cls := -1
+	raw = p.mergeClassAttrs(tag, raw)
+	hasClass := false
+	for _, a := range raw {
+		hasClass = hasClass || a.name == "class" || a.name == "className"
+	}
 	for _, a := range raw {
 		if name, ok := strings.CutPrefix(a.name, "class:"); ok {
-			if a.op == nil {
-				p.failAt(a.at, "%s on <%s> takes a hole: %s={on}", a.name, tag, a.name)
+			if a.op == nil && a.value != true {
+				p.failAt(a.at, "%s on <%s> takes a hole or no value: %s={on}, or %s to always have it", a.name, tag, a.name, a.name)
+			}
+			if a.op == nil && !hasClass {
+				p.failAt(a.at, `%s on <%s> adds a class to the element's class — it has none; write it there: class=%q`, a.name, tag, name)
 			}
 			toggles = append(toggles, ttoggle{name, a.op})
 		}

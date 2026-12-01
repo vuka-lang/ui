@@ -138,6 +138,8 @@ func TestHTMLParseErrors(t *testing.T) {
 		{"<p onClick=\"a{x}\"></p>", "takes a handler"},
 		{"<p class=a{x}></p>", "quote a value"},
 		{"<p class:on=\"x\"></p>", "takes a hole"},
+		{"<p class:\"w-12 text-sm\"></p>", "adds classes to the element's class"},
+		{"<p class:w-12></p>", "adds a class to the element's class"},
 		{"<Card/>", "a component is a hole, {Card(…)}"},
 		{"<p", "<p isn't closed"},
 	} {
@@ -314,5 +316,37 @@ func TestHTMLRawText(t *testing.T) {
 	got := render(t, ui.HTML(`<style>a{color:red}</style><script>if (x) { y({z}) }</script>`))
 	if want := `<style>a{color:red}</style><script>if (x) { y({z}) }</script>`; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestHTMLClassMerging: class attributes on one element merge in written
+// order, as Vue merges a static class with a bound one; class:name with no
+// hole is always on; class:"…" is more always-on classes.
+func TestHTMLClassMerging(t *testing.T) {
+	head := "border-b px-4"
+	for name, c := range map[string]struct {
+		node ui.Node
+		want string
+	}{
+		"literal then hole": {ui.HTML(`<th class="w-12" class={head}>x</th>`, head),
+			`<th class="w-12 border-b px-4">x</th>`},
+		"hole then literal": {ui.HTML(`<th class={head} class="w-12">x</th>`, head),
+			`<th class="border-b px-4 w-12">x</th>`},
+		"two holes": {ui.HTML(`<th class={head} class={more}>x</th>`, head, "text-sm"),
+			`<th class="border-b px-4 text-sm">x</th>`},
+		"merge with a toggle": {ui.HTML(`<th class="w-12" class={head} class:wide={on}>x</th>`, head, true),
+			`<th class="border-b px-4 w-12 wide">x</th>`},
+		"bare toggle": {ui.HTML(`<th class="row" class:late>x</th>`),
+			`<th class="late row">x</th>`},
+		"bare toggle on a hole class": {ui.HTML(`<th class={head} class:w-12>x</th>`, head),
+			`<th class="border-b px-4 w-12">x</th>`},
+		"quoted extras": {ui.HTML(`<th class={head} class:"w-12 text-sm">x</th>`, head),
+			`<th class="border-b px-4 w-12 text-sm">x</th>`},
+		"quoted extras with =": {ui.HTML(`<th class={head} class:="w-12 text-sm">x</th>`, head),
+			`<th class="border-b px-4 w-12 text-sm">x</th>`},
+	} {
+		if got := render(t, c.node); got != c.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", name, got, c.want)
+		}
 	}
 }
