@@ -7,7 +7,7 @@ import "github.com/vuka-lang/vuka/v2"
 // The methods the runtime finds by name, for vuka.Methods.
 func init() {
 	vuka.RegisterMethods[EditPage]((*EditPage).Close, (*EditPage).LiveSchema, (*EditPage).Open, (*EditPage).Render, (*EditPage).Save)
-	vuka.RegisterMethods[FeedPage]((*FeedPage).LiveSchema, (*FeedPage).Promote, (*FeedPage).Remove, (*FeedPage).Render, (*FeedPage).Update)
+	vuka.RegisterMethods[FeedPage]((*FeedPage).BroadcastKey, (*FeedPage).LiveSchema, (*FeedPage).Promote, (*FeedPage).Remove, (*FeedPage).Render, (*FeedPage).Update)
 	vuka.RegisterMethods[GridPage]((*GridPage).Bump, (*GridPage).LiveSchema, (*GridPage).Render)
 	vuka.RegisterMethods[OwnTile]((*OwnTile).Bump, (*OwnTile).Render)
 	vuka.RegisterMethods[PlainUserRow]((*PlainUserRow).Promote, (*PlainUserRow).Remove, (*PlainUserRow).Render)
