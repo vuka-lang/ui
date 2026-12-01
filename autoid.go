@@ -53,19 +53,53 @@ func FillAutoIDs(c Stateful, id string) {
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
 		return
 	}
+	fields := autoFieldsOf(v.Type())
+	if len(fields) == 0 {
+		return
+	}
 	v = v.Elem()
-	t := v.Type()
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if !f.IsExported() || f.Type != autoIDType || v.Field(i).String() != "" {
+	for _, af := range fields {
+		if v.Field(af.i).String() != "" {
 			continue
 		}
 		name := "vk-" + strings.ReplaceAll(id, ".", "_")
-		if f.Name != "ID" {
-			name += "-" + strings.ToLower(f.Name)
+		if af.suffix != "" {
+			name += af.suffix
 		}
-		v.Field(i).SetString(name)
+		v.Field(af.i).SetString(name)
 	}
+}
+
+// autoField is an AutoID field of a component type: its index and the
+// suffix its name adds to the instance's id ("" for a field ID).
+type autoField struct {
+	i      int
+	suffix string
+}
+
+var autoFields sync.Map // reflect.Type (pointer to the struct) → []autoField
+
+// autoFieldsOf is t's AutoID fields, found once per type: most components
+// have none, and place fills ids on every render.
+func autoFieldsOf(t reflect.Type) []autoField {
+	if f, ok := autoFields.Load(t); ok {
+		return f.([]autoField)
+	}
+	var out []autoField
+	st := t.Elem()
+	for i := 0; i < st.NumField(); i++ {
+		f := st.Field(i)
+		if !f.IsExported() || f.Type != autoIDType {
+			continue
+		}
+		af := autoField{i: i}
+		if f.Name != "ID" {
+			af.suffix = "-" + strings.ToLower(f.Name)
+		}
+		out = append(out, af)
+	}
+	got, _ := autoFields.LoadOrStore(t, out)
+	return got.([]autoField)
 }
 
 // IsAutoID reports whether t is AutoID: a field a live component's tag

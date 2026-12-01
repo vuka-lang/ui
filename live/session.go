@@ -67,6 +67,10 @@ type Session struct {
 	uerr    error               // what their Update methods returned
 	from    *aheadTake          // the session NavigateFrom takes instances from, while it renders
 
+	placeBuf []byte      // place's key buffer, reused per child (vuka-lang/ui#136)
+	ord      []*instance // order()'s walk, reused until a render changes the kids
+	ordPass  int         // the pass ord was walked at; -1: stale
+
 	url *url.URL   // the page's URL as an event's edit left it; nil: its context's (ui.PageURL)
 	q   url.Values // its query, parsed (query)
 
@@ -1313,16 +1317,31 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		return nil, nil
 	}
 	s, parent := sc.in.s, sc.in
-	place := sc.keys + n.Site + "#"
+	// The place key is looked up with a reused buffer: a wide page builds
+	// one per child per render, and the string lives on only for a child
+	// that is new (vuka-lang/ui#136). Renders are single-goroutine per
+	// session, and the buffer is done with before the child's own render.
+	buf := append(s.placeBuf[:0], sc.keys...)
+	buf = append(buf, n.Site...)
+	buf = append(buf, '#')
 	if n.Key != nil {
-		place += "k" + keyText(n.Key)
+		buf = append(buf, 'k')
+		buf = append(buf, keyText(n.Key)...)
 	} else {
-		parent.occ[place]++
-		place += strconv.Itoa(parent.occ[place])
+		prefix := string(buf)
+		parent.occ[prefix]++
+		buf = strconv.AppendInt(buf, int64(parent.occ[prefix]), 10)
+	}
+	s.placeBuf = buf
+	place := "" // materialized when a path keeps it
+	placed := func() string {
+		if place == "" {
+			place = string(buf)
+		}
+		return place
 	}
 	typ := reflect.TypeOf(n.Props)
-	in := parent.children[place]
-	at := parent.at + "/" + place
+	in := parent.children[string(buf)]
 	var prev *instance
 	msg, upd := s.updates[n.Props]
 	if upd {
@@ -1337,13 +1356,14 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 	}
 	if s.from != nil && in != nil && in.typ == typ {
 		// kept: the instances below it may come from its ahead copy
-		s.from.mirror(parent, place, in)
+		s.from.mirror(parent, placed(), in)
 	}
 	same := false
 	switch {
 	case in != nil && in.seen == s.pass && in.typ == typ:
 		return nil, fmt.Errorf("live: two <%s> in one place share the key %v", typ.Elem().Name(), n.Key)
 	case in == nil || in.typ != typ:
+		at := parent.at + "/" + placed()
 		if a := s.from.take(parent, place, typ); a != nil {
 			// mounted ahead (NavigateFrom): it takes its tag's props as a
 			// kept instance does, and renders whole, as a new one does
@@ -1427,10 +1447,8 @@ func marker(id string) string { return "\x00vk:" + id + "\x00" }
 // (ui.IsDeferred), which its loader sets.
 func copyProps(to, from ui.Stateful) {
 	dst, src := reflect.ValueOf(to).Elem(), reflect.ValueOf(from).Elem()
-	for i := 0; i < dst.NumField(); i++ {
-		if f := dst.Type().Field(i); f.IsExported() && !ui.IsLiveType(f.Type) && !ui.IsFormField(f.Type) && !ui.IsDeferred(reflect.TypeOf(to), i) {
-			dst.Field(i).Set(src.Field(i))
-		}
+	for _, pf := range planOf(reflect.TypeOf(to)).props {
+		dst.Field(pf.i).Set(src.Field(pf.i))
 	}
 }
 
@@ -1749,9 +1767,14 @@ func (s *Session) settle() {
 	}
 }
 
-// order is the instances in render order, the page first.
+// order is the instances in render order, the page first. An event walks
+// it several times (beginURL, the tree updates, a broadcast's batch), so
+// the slice is reused until a render changes the kids (vuka-lang/ui#136).
 func (s *Session) order() []*instance {
-	var out []*instance
+	if s.ord != nil && s.ordPass == s.pass && !s.inPass.Load() {
+		return s.ord
+	}
+	out := s.ord[:0]
 	var walk func(in *instance)
 	walk = func(in *instance) {
 		out = append(out, in)
@@ -1760,10 +1783,14 @@ func (s *Session) order() []*instance {
 		}
 	}
 	walk(s.root)
+	if !s.inPass.Load() {
+		s.ord, s.ordPass = out, s.pass
+	}
 	return out
 }
 
 func unmount(in *instance) {
+	in.s.ord = nil // the walk is stale (order)
 	in.dropTrees()
 	if u, ok := in.comp.(interface{ Unmount() }); ok {
 		u.Unmount()
