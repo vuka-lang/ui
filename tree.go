@@ -453,6 +453,9 @@ func (b *treeBuilder) value(ctx context.Context, n Node) (any, error) {
 		})
 		return v, err
 	}
+	if t, ok := n.(Teleport); ok {
+		return b.teleportTree(ctx, t)
+	}
 	if v, ok := n.(viewer); ok {
 		return b.value(ctx, v.View())
 	}
@@ -460,6 +463,23 @@ func (b *treeBuilder) value(ctx context.Context, n Node) (any, error) {
 		return b.record(ctx, n)
 	}
 	return b.html(ctx, n)
+}
+
+// teleportTree is a Teleport as a tree of its own: its element the statics,
+// its children a dynamic, so what a modal teleports keeps its frames — a
+// reopen resends the values that changed, not the whole markup
+// (vuka-lang/ui#139). The element depends on the Teleport's ID and To
+// alone, so its statics intern like a template's.
+func (b *treeBuilder) teleportTree(ctx context.Context, t Teleport) (any, error) {
+	sh, ok := t.shell()
+	if !ok {
+		return b.html(ctx, t) // a bad To: the error renders as it did
+	}
+	kids, err := b.value(ctx, t.Children)
+	if err != nil {
+		return nil, err
+	}
+	return &Tree{Key: sh.key, Statics: sh.statics, Dyn: []any{kids}}, nil
 }
 
 // seq is the value of a sequence of nodes: a block's items as a list, one

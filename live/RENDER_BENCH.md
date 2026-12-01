@@ -270,8 +270,14 @@ renders/op for one Broadcast.
   per open for a five-field form, though the dialog's frame and the form's
   statics don't change between users. The teleport renders as one opaque
   string, and the form's `_vk_idem` token is new on every render, so not even
-  the connection's long-markup reference catches a reopen. TODO(e2), wire:
-  `B/open 3181` against `B/close 66`.
+  the connection's long-markup reference catches a reopen. DONE(e2), wire:
+  `B/open 3181` against `B/close 66`. A Teleport now renders as a tree of
+  its own (its element the statics, its children a dynamic keeping their
+  frames), so the dialog's frame interns and a reopen sends what changed:
+  `B/open 2042`, `B/close 127` (the close now hides the dialog in place
+  rather than naming the kept closed markup), 116 → 98 µs/op. What an open
+  still sends is the form: a `<ui.Form for>` builds its markup from `El`
+  nodes, not a template, so it is one string per render.
 - **The v2 join costs 1.5–1.7× the HTTP render of the same page**, which
   every live page pays twice on load (render, then join). Not profiled in
   depth here; the join bench is the harness for it.

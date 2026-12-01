@@ -282,10 +282,15 @@ func TestRenderBenchPages(t *testing.T) {
 	})
 	t.Run("modal", func(t *testing.T) {
 		s, _ := joinV2(t, benchPage(&benchpages.EditPage{N: 20}))
-		// the close goes back to the closed markup, which the connection keeps
-		for i, want := range []string{`value=\"User 1\"`, `"u":{"2":{"r":`, `value=\"User 2\"`} {
-			if out := string(replyTo(t, s, editCycle(i))); !strings.Contains(out, want) {
+		// the Teleport is a tree of its own: the close hides the dialog and
+		// empties its form in place, resending none of the modal's markup
+		for i, want := range []string{`value=\"User 1\"`, `style=\"display:none;\"`, `value=\"User 2\"`} {
+			out := string(replyTo(t, s, editCycle(i)))
+			if !strings.Contains(out, want) {
 				t.Fatalf("event %d: no %s in %s", i, want, out)
+			}
+			if strings.Contains(out, "vk-teleport") || strings.Contains(out, "vk-modal") {
+				t.Fatalf("event %d resends the modal's markup: %s", i, out)
 			}
 		}
 	})
