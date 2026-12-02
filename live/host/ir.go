@@ -518,9 +518,13 @@ type scope struct {
 	// the streams whose containers the component's tree renders
 	// (streams.go), shared by the scopes nested in it
 	streams map[string]bool
+	cvars   map[string]*ContextVar // the template variables a path may read (context.go); nil: none
 }
 
 func (sc *scope) check(p Path, at string) error {
+	if v := sc.contextRead(p); v != nil {
+		return v.checkRead(p, at)
+	}
 	if sc != nil && sc.reads != nil && !slices.Contains(sc.loops, p[0]) {
 		sc.reads[p[0]] = true
 	}
@@ -534,16 +538,13 @@ func (sc *scope) check(p Path, at string) error {
 		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
 	}
 	if _, ok := sc.fields[p[0]]; !ok {
-		if !sc.noVars && isEngineVar(p[0]) {
-			return nil
-		}
 		if sc.noVars {
 			return fmt.Errorf("%s: path %s: an error page reads status, statusText and message, not %q", at, strings.Join(p, "."), p[0])
 		}
 		if sc.tpl != nil {
-			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
+			return fmt.Errorf("%s: path %s: template %s has no param %q, and no template variable is named so%s", at, strings.Join(p, "."), sc.tpl.Name, p[0], didYouMean(p[0], append(keys(sc.fields), keys(sc.cvars)...)))
 		}
-		return fmt.Errorf("%s: path %s: the component's state declares no field %q", at, strings.Join(p, "."), p[0])
+		return fmt.Errorf("%s: path %s: the component's state declares no field %q, and no template variable is named so%s", at, strings.Join(p, "."), p[0], didYouMean(p[0], append(keys(sc.fields), keys(sc.cvars)...)))
 	}
 	return nil
 }

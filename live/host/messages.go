@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/vuka-lang/ui/v2"
 )
@@ -26,44 +25,10 @@ type Flash struct {
 	Text  string `json:"text"`
 }
 
-// EngineVars are the template variables the engine gives every host
-// tree beyond its state: read by a bare path whose first segment no
-// field of the state (no param of a template) and no loop names.
-var EngineVars = []string{"messages"}
-
-func isEngineVar(name string) bool { return slices.Contains(EngineVars, name) }
-
-// varValuer is what keeps a render's template variables (ui.VarSourceOf)
-// when it reads them for a renderer outside Go code: package web's.
-type varValuer interface {
-	VarValue(ctx context.Context, name string) (any, error)
-}
-
 // flasher is what keeps a request's or a live page's messages
 // (ui.VarSourceOf): package web's, which web.Flash adds to.
 type flasher interface {
 	Flash(ctx context.Context, level, text string) error
-}
-
-// engineVar is the engine's template variable name for the render of
-// ctx, as JSON: nil when ctx keeps no variables, or the read failed.
-func engineVar(ctx context.Context, name string) any {
-	if ctx == nil {
-		return nil
-	}
-	src, ok := ui.VarSourceOf(ctx).(varValuer)
-	if !ok {
-		return nil
-	}
-	v, err := src.VarValue(ctx, name)
-	if err != nil || v == nil {
-		return nil
-	}
-	c, err := Canon(v)
-	if err != nil {
-		return nil
-	}
-	return c
 }
 
 // AddFlash adds a result's flash messages to the visitor's, with the

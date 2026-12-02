@@ -38,6 +38,11 @@ type Manifest struct {
 	ConfigFile string          `json:"config_file,omitempty"`
 	// Errors are the app's error pages (errorpage.go).
 	Errors []*ErrorPage `json:"errors,omitempty"`
+	// Context is the host's template variables, which every tree reads
+	// by name beside the built-ins (context.go).
+	Context []*ContextVar `json:"context,omitempty"`
+
+	vars map[string]*ContextVar // Builtins and Context, once checked
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -51,6 +56,9 @@ type Route struct {
 	// Guards are the host's guards the route's page passes before it
 	// mounts, in order, by name (guard.go).
 	Guards []string `json:"guards,omitempty"`
+	// Title is the page's title: its document's, and the template
+	// variable page.title. "": the app's name.
+	Title string `json:"title,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -66,8 +74,9 @@ type Component struct {
 	Key *Key `json:"key,omitempty"`
 
 	events  map[string]bool
-	urls    []urlField            // the fields bound from the URL, by name
-	signals map[string]StateField // the fields of kind signal
+	urls    []urlField             // the fields bound from the URL, by name
+	signals map[string]StateField  // the fields of kind signal
+	vars    map[string]*ContextVar // the manifest's (Manifest.Vars)
 }
 
 // Kind is a state field's kind.
@@ -152,6 +161,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Config     []json.RawMessage `json:"config"`
 		ConfigFile string            `json:"config_file"`
 		Errors     []json.RawMessage `json:"errors"`
+		Context    []*ContextVar     `json:"context"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -159,7 +169,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -273,6 +283,9 @@ func (m *Manifest) Check() error {
 	if m.Name == "" {
 		return fail("missing \"name\"")
 	}
+	if err := m.checkContext(); err != nil {
+		return fail("%v", err)
+	}
 	tpls, err := m.checkTemplates()
 	if err != nil {
 		return fail("%v", err)
@@ -291,6 +304,7 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second component named %s", at, c.Name)
 		}
 		names[c.Name] = true
+		c.vars = m.vars
 		if err := c.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
@@ -403,7 +417,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
+	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars})
 }
 
 // hasUploads reports whether the component has an upload field.

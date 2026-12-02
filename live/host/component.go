@@ -242,7 +242,10 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err := h.took(ctx, res); err != nil {
 		return err
 	}
-	return AddFlash(ctx, res.Flash)
+	if err := AddFlash(ctx, res.Flash); err != nil {
+		return err
+	}
+	return refreshVars(ctx, h.def.vars, res.Refresh)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -282,7 +285,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -338,6 +341,9 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	}
 	if err == nil {
 		err = AddFlash(ctx, res.Flash)
+	}
+	if err == nil {
+		err = refreshVars(ctx, h.def.vars, res.Refresh)
 	}
 	if h.keepsUploads() {
 		h.ups.settle(h.session, err == nil)
@@ -422,7 +428,10 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err := h.took(ctx, sr); err != nil {
 		return true, err
 	}
-	return true, AddFlash(ctx, sr.Flash)
+	if err := AddFlash(ctx, sr.Flash); err != nil {
+		return true, err
+	}
+	return true, refreshVars(ctx, h.def.vars, sr.Refresh)
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding

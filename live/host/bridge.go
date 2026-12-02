@@ -146,6 +146,10 @@ type StateResult struct {
 	// Session is the visitor's session's changes (SessionWrite): an
 	// event's and an update's; an info's is refused.
 	Session *SessionWrite `json:"session,omitempty"`
+	// Refresh names template variables of the manifest whose processors
+	// run again on their next read (context.go): the render after the
+	// call shows their new values.
+	Refresh []string `json:"refresh,omitempty"`
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).

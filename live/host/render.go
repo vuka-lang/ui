@@ -48,9 +48,13 @@ type renderer struct {
 	page  *ui.Tree              // what a layout's slot renders (layout.go); nil outside a layout
 	sigs  map[string]StateField // the component's signals, by field (signal.go)
 
-	// the render's, whose engine variables a path reads (messages.go) and
-	// whose words a confirm takes; nil for none
-	ctx     context.Context
+	// the render's, whose template variables a path reads (context.go)
+	// and whose words a confirm takes; nil for none
+	ctx context.Context
+
+	cvars map[string]*ContextVar // the template variables a path may read (context.go)
+	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
+
 	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 	// the instance's streams, and the batch each stream node rendered,
 	// with the rows it read, for the rows node after it (streams.go)
@@ -273,8 +277,10 @@ func (r *renderer) path(p Path) any {
 			return lookup(r.vars[i].item, p[1:])
 		}
 	}
-	if _, ok := r.state[p[0]]; !ok && r.ctx != nil && isEngineVar(p[0]) {
-		return lookup(engineVar(r.ctx, p[0]), p[1:])
+	if v := r.cvars[p[0]]; v != nil && r.ctx != nil {
+		if _, inState := r.state[p[0]]; !inState || r.page != nil {
+			return lookup(r.contextVar(v), p[1:])
+		}
 	}
 	return lookup(r.state, p)
 }
@@ -516,10 +522,12 @@ type node struct {
 	layouts []*Layout                  // the route's layouts, outermost first (layout.go)
 	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
 	uploads map[string]uploadCtl
+	cvars   map[string]*ContextVar
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
-	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads}
+	got := map[string]any{} // the render's variables, read once
+	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got}
 	if n.def != nil {
 		r.sigs = n.def.signals
 	}
@@ -527,7 +535,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(ctx, n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, n.state, n.id, got)
 }
 
 func (n *node) RootTag() int {
