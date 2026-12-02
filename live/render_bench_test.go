@@ -207,6 +207,19 @@ func BenchmarkRenderBroadcast(b *testing.B) {
 	}
 }
 
+// BenchmarkRenderBroadcastKey is the key one session of the 100-row feed
+// groups a broadcast by (InfoBatchShared): its URL, its instances and the
+// props no key speaks for.
+func BenchmarkRenderBroadcastKey(b *testing.B) {
+	s := feedSessions(b, 1)[0]
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, ok := live.BroadcastKeyOf(s); !ok {
+			b.Fatal("the feed doesn't share")
+		}
+	}
+}
+
 func broadcastBench(b *testing.B, k int, shared bool) {
 	noVerify(b)
 	ss := feedSessions(b, k)

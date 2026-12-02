@@ -21,6 +21,7 @@ What follows is what they measured and what the profiles say about it.
 | `Modal/open-close` | the same, joined | one event, alternately open a user's dialog and close it (each open another user) |
 | `Broadcast/conns=K` | K joined sessions of `FeedPage` (100 `PlainUserRow`s, subscribed to `"users"`) | one `RoleChanged` delivered to all K: each session's `InfoBatch` and the patch's JSON (`Marshal(PatchMessage)`) — what each connection's goroutine does in vuka-web's `conn.broadcasts`, run one after another here, so ns/op is the CPU one Broadcast costs the process, socket writes aside |
 | `Broadcast/conns=K/shared` | the same; `FeedPage` is a `live.BroadcastKeyer` | the same delivery through one `live.BroadcastGroup` (`InfoBatchShared`): one session renders, the others diff its trees against their own shadows (TODO(d), below) |
+| `BroadcastKey` | one joined `FeedPage` session | the key `InfoBatchShared` groups the session by (`broadcastKey`): its URL, its instances and the props no key speaks for |
 
 Every event bench changes something real on every op (a role cycles, a count
 increments, a dialog opens with a different user), so no op is a no-op patch.
@@ -283,6 +284,24 @@ of the shared op (TODO(e1)), `flushStreams → ui.HasStreams` 13%, the
 render 8%, `Marshal` 6%, the key and the take 12%. The web transport has
 yet to form the group (one per broadcast, handed to each connection's
 `InfoBatchShared`).
+
+The group key holds the props no key speaks for (vuka-lang/ui#141): the
+keyer's own and those of every instance outside its subtree, hashed by value
+through the placement plan's fields (`planOf`, funcs left out), so two
+sessions whose trees are alike but whose props differ where no tree shows
+them (an `Update` reading one) render apart. The keyer's subtree is left
+out: its props come from renders the key speaks for, and on a session that
+took a shared render they are its last own render's until it renders again.
+Apple M1 Pro, `GOMAXPROCS=4`, median of 5, machine shared:
+
+| bench | before | after | B/op | allocs/op |
+|---|---:|---:|---:|---:|
+| BroadcastKey | 1.23 µs | 1.66 µs | 88 | 4 |
+| Broadcast/conns=10/shared | 333.7 µs | 344.3 µs | 120 KiB | 1,869 |
+| Broadcast/conns=100/shared | 2,329 µs | 2,459 µs | 244 KiB | 3,759 |
+
++0.43 µs a session a batch, no allocation; the shared rows' difference is
+within their spread (load 4–8), the key's share of it ~2%.
 
 ### (e) What the hypotheses missed
 

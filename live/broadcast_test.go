@@ -21,11 +21,16 @@ import (
 type Wall struct {
 	ui.Live
 	Key    string
-	Secret string // shown only for an item "reveal": a key leaving it out breaks its promise
+	Prefix string // what Update puts before a set item's text: a prop no tree shows
 	items  []string
+	secret string // the session's (secretKey), shown only for an item "reveal": a key leaving it out breaks its promise
 	picked string
 	extra  bool
 }
+
+// secretKey is the context key of the session's secret, which its Wall
+// shows for an item "reveal".
+type secretKey struct{}
 
 type wallMsg struct {
 	Op   string // set, rotate, append
@@ -34,8 +39,9 @@ type wallMsg struct {
 }
 
 func (b *Wall) LiveSchema(l *ui.LiveSchema) { l.Mount(b.mount) }
-func (b *Wall) mount(context.Context) error {
+func (b *Wall) mount(ctx context.Context) error {
 	b.items = []string{"a", "b", "c"}
+	b.secret, _ = ctx.Value(secretKey{}).(string)
 	b.Subscribe("board")
 	return nil
 }
@@ -45,7 +51,7 @@ func (b *Wall) Toggle()              { b.extra = !b.extra }
 func (b *Wall) Update(m wallMsg) {
 	switch m.Op {
 	case "set":
-		b.items[m.I] = m.Text
+		b.items[m.I] = b.Prefix + m.Text
 	case "rotate":
 		b.items = append(b.items[1:], b.items[0])
 	case "append":
@@ -59,7 +65,7 @@ func (b *Wall) Render() ui.Node {
 		rows = append(rows, ui.Component("row", i, &Row{Text: it}))
 		picks = append(picks, ui.El("button", []ui.Attr{a("class", "pick"), a("onClick", ui.On(func() { b.picked = it }))}, ui.Text(it)))
 		if it == "reveal" {
-			picks = append(picks, ui.El("i", nil, ui.Text(b.Secret)))
+			picks = append(picks, ui.El("i", nil, ui.Text(b.secret)))
 		}
 	}
 	var extra ui.Node
@@ -107,7 +113,12 @@ func wallPage(b ui.Stateful) func(context.Context) ui.Node {
 
 func wallClient(t *testing.T, b ui.Stateful) *livetest.Client {
 	t.Helper()
-	s := live.NewSession(context.Background(), wallPage(b))
+	return wallClientCtx(t, context.Background(), b)
+}
+
+func wallClientCtx(t *testing.T, ctx context.Context, b ui.Stateful) *livetest.Client {
+	t.Helper()
+	s := live.NewSession(ctx, wallPage(b))
 	t.Cleanup(s.Close)
 	c, err := livetest.Join(s, 2)
 	if err != nil {
@@ -363,15 +374,15 @@ func TestBroadcastSharedFallsBack(t *testing.T) {
 	samePages(t, "append", ctl, b, c)
 }
 
-// A key that leaves out what the page shows: with Verify on the batch fails
+// A key that leaves out state the page shows: with Verify on the batch fails
 // in the session that would have shown another's; with it off, that
 // session's page is put right with the reply to its next event.
 func TestBroadcastBrokenKey(t *testing.T) {
 	sharing(t)
 	m := wallMsg{Op: "set", I: 0, Text: "reveal"}
 	t.Run("verify", func(t *testing.T) {
-		a := wallClient(t, &Wall{Key: "k", Secret: "mine"})
-		b := wallClient(t, &Wall{Key: "k", Secret: "theirs"})
+		a := wallClientCtx(t, context.WithValue(context.Background(), secretKey{}, "mine"), &Wall{Key: "k"})
+		b := wallClientCtx(t, context.WithValue(context.Background(), secretKey{}, "theirs"), &Wall{Key: "k"})
 		g := live.NewBroadcastGroup()
 		defer g.Close()
 		ds := []live.Delivery{{Topic: "board", Msg: m}}
@@ -386,8 +397,8 @@ func TestBroadcastBrokenKey(t *testing.T) {
 	})
 	t.Run("production", func(t *testing.T) {
 		verifyOff(t)
-		a := wallClient(t, &Wall{Key: "k", Secret: "mine"})
-		b := wallClient(t, &Wall{Key: "k", Secret: "theirs"})
+		a := wallClientCtx(t, context.WithValue(context.Background(), secretKey{}, "mine"), &Wall{Key: "k"})
+		b := wallClientCtx(t, context.WithValue(context.Background(), secretKey{}, "theirs"), &Wall{Key: "k"})
 		shareBatch(t, m, a, b)
 		if !strings.Contains(b.HTML(), "mine") {
 			t.Fatalf("b took a's render: %s", b.HTML())
@@ -470,4 +481,49 @@ func TestBroadcastVerifyKeepsKey(t *testing.T) {
 			samePages(t, m.Op, ctls[i], as[i])
 		}
 	}
+}
+
+// Sessions whose instances' props differ are in groups apart, though their
+// key, URL and trees are alike: an Update reading a prop no tree shows
+// renders differently in each, and neither takes the other's render. With
+// the same props they share, as before.
+func TestBroadcastKeyHasProps(t *testing.T) {
+	sharing(t)
+	m := wallMsg{Op: "set", I: 1, Text: "B"}
+	t.Run("apart", func(t *testing.T) {
+		a := wallClient(t, &Wall{Key: "k", Prefix: "x-"})
+		b := wallClient(t, &Wall{Key: "k", Prefix: "y-"})
+		if a.HTML() != b.HTML() {
+			t.Fatalf("pages differ before the batch:\n%s\n%s", a.HTML(), b.HTML())
+		}
+		ga, _, oka := live.BroadcastKeyOf(a.S)
+		gb, _, okb := live.BroadcastKeyOf(b.S)
+		if !oka || !okb || ga == gb {
+			t.Fatalf("groups %q (%v), %q (%v): want two", ga, oka, gb, okb)
+		}
+		before := renders(a, b)
+		shareBatch(t, m, a, b) // Verify on: a shared render would fail b's batch
+		if after := renders(a, b); after[0] == before[0] || after[1] == before[1] {
+			t.Fatalf("renders %v → %v, want both", before, after)
+		}
+		if !strings.Contains(a.HTML(), ">x-B ") || !strings.Contains(b.HTML(), ">y-B ") {
+			t.Fatalf("pages:\n%s\n%s", a.HTML(), b.HTML())
+		}
+	})
+	t.Run("alike", func(t *testing.T) {
+		verifyOff(t)
+		a := wallClient(t, &Wall{Key: "k", Prefix: "x-"})
+		b := wallClient(t, &Wall{Key: "k", Prefix: "x-"})
+		ga, _, _ := live.BroadcastKeyOf(a.S)
+		gb, _, _ := live.BroadcastKeyOf(b.S)
+		if ga != gb {
+			t.Fatalf("groups %q, %q: want one", ga, gb)
+		}
+		before := renders(a, b)
+		shareBatch(t, m, a, b)
+		if after := renders(a, b); after[0] == before[0] || after[1] != before[1] {
+			t.Fatalf("renders %v → %v, want a's only", before, after)
+		}
+		samePages(t, "alike", a, b)
+	})
 }
