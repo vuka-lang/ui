@@ -262,3 +262,14 @@ func refreshVars(ctx context.Context, vars map[string]*ContextVar, names []strin
 	src.RefreshVars(ctx, names...)
 	return nil
 }
+
+// RouteOf is the route matching path, with its path parameters: what an
+// engine's built-in variables (page, request) say of the page a render is
+// of. False when no route matches.
+func (a *App) RouteOf(path string) (Route, map[string]string, bool) {
+	r, params, ok := a.matchRoute(path)
+	if !ok {
+		return Route{}, nil, false
+	}
+	return r.Route, params, true
+}
