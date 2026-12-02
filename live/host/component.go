@@ -25,7 +25,8 @@ import (
 // renders into the session's trees, binds the manifest's url fields from
 // the page's URL (live.URLBinder), takes events by name
 // (live.NewEvents), messages by topic (live.TopicReceiver), and shares
-// broadcast renders by the manifest's key (live.BroadcastKeyer).
+// broadcast renders and info calls by the manifest's key
+// (live.BroadcastKeyer), its state in the group's key (live.KeyScoper).
 //
 // Its tag is New's value; a session mounts a copy of it. Its fields are
 // all its own (none is a prop), and none is tracked, so a session renders
@@ -56,6 +57,7 @@ var (
 	_ live.BroadcastKeyer = (*HostComponent)(nil)
 	_ live.URLUpdater     = (*HostComponent)(nil)
 	_ live.TopicSetter    = (*HostComponent)(nil)
+	_ live.KeyScoper      = (*HostComponent)(nil)
 	_ ui.RootTagNode      = (*node)(nil)
 )
 
@@ -284,11 +286,43 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 	}
-	res, err := h.bridge.Info(ctx, InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data})
+	req := InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data}
+	info := func(ctx context.Context) (res any, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("host: %s's info panicked: %v", h.def.Name, r)
+			}
+		}()
+		return h.bridge.Info(ctx, req)
+	}
+	var res any
+	if h.def.Key != nil {
+		// a keyed component's sessions of one group hold one state: the
+		// host is asked once for all of them (live.GroupCall), the call
+		// carrying the first one's session
+		res, err = live.GroupCall(ctx, h.KeyScope(), info)
+	} else {
+		res, err = info(ctx)
+	}
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(res)
+	return true, h.took(res.(StateResult))
+}
+
+// KeyScope is the instance's state (live.KeyScoper): sessions holding
+// different states, even in fields its IR never shows, share no broadcast
+// render and no info call.
+func (h *HostComponent) KeyScope() any {
+	if h.def == nil {
+		return nil
+	}
+	return hostScope{Component: h.def.Name, State: h.state}
+}
+
+type hostScope struct {
+	Component string
+	State     map[string]any
 }
 
 // Unmount tells the host the instance is gone.

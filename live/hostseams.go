@@ -62,6 +62,35 @@ type URLUpdater interface {
 	UpdateURL(ctx context.Context, msg any) error
 }
 
+// KeyScoper is a component holding state the session can't see as props
+// (exported fields): a host component's JSON object, which the engine holds
+// and no struct field shows. Its KeyScope is that state, which the session
+// folds into the key it groups a shared broadcast by
+// (Session.InfoBatchShared) as it folds props: hashed by value, a map's
+// entries in any order, within the key's budget. Two sessions whose scopes
+// differ, even in a field no render shows, are never one group.
+type KeyScoper interface {
+	KeyScope() any
+}
+
+// GroupCall runs call once for every session of a shared broadcast batch
+// (Session.InfoBatchShared) that makes it from the same place with the same
+// scope, and hands each the one result: a TopicReceiver whose work is a
+// function of its scope (KeyScoper) and the message alone — a host's info
+// call — makes it through GroupCall from ReceiveTopic, and its instances in
+// one group make it once. The comment atop broadcast.go says when sessions
+// share it. Outside a shared batch, or when the session shares nothing, it
+// is call(ctx).
+//
+// The first session to reach the call runs it, with its own ctx; the
+// others wait for it and get its result and error as their own — unless
+// that ctx ended before the call returned, when the next of them makes it. call must not read or
+// change the session's state beyond what scope holds, and the result is
+// shared: each taker must copy what it keeps.
+func GroupCall(ctx context.Context, scope any, call func(context.Context) (any, error)) (any, error) {
+	return groupCall(ctx, scope, call)
+}
+
 // TopicSetter is a component whose topics change whole, not only by
 // Subscribe adding to them: whenever the session reads an instance's
 // topics (Topics, a delivery), a list NewTopics reports (ok true) replaces
