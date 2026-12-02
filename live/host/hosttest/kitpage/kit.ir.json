@@ -1,0 +1,331 @@
+{
+  "s": [
+    "<main>",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "</main>"
+  ],
+  "d": [
+    {
+      "t": "kit",
+      "component": "ui.Button",
+      "props": {
+        "on": {
+          "event": "save"
+        },
+        "variant": {
+          "lit": "primary"
+        }
+      },
+      "children": {
+        "s": [
+          "Save"
+        ],
+        "d": []
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Button",
+      "props": {
+        "size": {
+          "lit": "sm"
+        },
+        "variant": {
+          "lit": "danger"
+        }
+      },
+      "children": {
+        "s": [
+          "Delete"
+        ],
+        "d": []
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Button",
+      "props": {
+        "href": {
+          "lit": "/back"
+        },
+        "nav": {
+          "lit": true
+        },
+        "variant": {
+          "lit": "ghost"
+        }
+      },
+      "children": {
+        "s": [
+          "Back"
+        ],
+        "d": []
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Badge",
+      "props": {
+        "soft": {
+          "lit": true
+        },
+        "variant": {
+          "lit": "success"
+        }
+      },
+      "children": {
+        "s": [
+          "",
+          ""
+        ],
+        "d": [
+          {
+            "t": "v",
+            "p": [
+              "status"
+            ],
+            "esc": "text"
+          }
+        ]
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Card",
+      "props": {
+        "header": {
+          "tree": {
+            "s": [
+              "",
+              ""
+            ],
+            "d": [
+              {
+                "t": "kit",
+                "component": "ui.Badge",
+                "props": {},
+                "children": {
+                  "s": [
+                    "",
+                    ""
+                  ],
+                  "d": [
+                    {
+                      "t": "v",
+                      "p": [
+                        "count"
+                      ],
+                      "esc": "text"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "title": {
+          "tree": {
+            "s": [
+              "",
+              ""
+            ],
+            "d": [
+              {
+                "t": "v",
+                "p": [
+                  "title"
+                ],
+                "esc": "text"
+              }
+            ]
+          }
+        }
+      },
+      "children": {
+        "s": [
+          "<p>",
+          "</p>"
+        ],
+        "d": [
+          {
+            "t": "v",
+            "p": [
+              "note"
+            ],
+            "esc": "text"
+          }
+        ]
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Input",
+      "props": {
+        "label": {
+          "lit": "Email"
+        },
+        "name": {
+          "lit": "email"
+        },
+        "required": {
+          "lit": true
+        },
+        "type": {
+          "lit": "email"
+        },
+        "value": {
+          "p": [
+            "email"
+          ]
+        }
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Field",
+      "props": {
+        "error": {
+          "p": [
+            "ageError"
+          ]
+        },
+        "label": {
+          "lit": "Age"
+        },
+        "name": {
+          "lit": "age"
+        },
+        "type": {
+          "lit": "number"
+        }
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Button",
+      "props": {
+        "id": {
+          "lit": "edit"
+        },
+        "on": {
+          "event": "open"
+        }
+      },
+      "children": {
+        "s": [
+          "Edit"
+        ],
+        "d": []
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.Modal",
+      "props": {
+        "onClose": {
+          "event": "cancel"
+        },
+        "open": {
+          "p": [
+            "editing"
+          ]
+        },
+        "ref": {
+          "lit": "edit"
+        },
+        "title": {
+          "lit": "Edit"
+        }
+      },
+      "children": {
+        "s": [
+          "<p>Editing ",
+          "</p>"
+        ],
+        "d": [
+          {
+            "t": "v",
+            "p": [
+              "title"
+            ],
+            "esc": "text"
+          }
+        ]
+      }
+    },
+    {
+      "t": "kit",
+      "component": "ui.DataTable",
+      "props": {
+        "columns": {
+          "items": [
+            {
+              "props": {
+                "header": {
+                  "lit": "Name"
+                }
+              },
+              "tree": {
+                "s": [
+                  "",
+                  ""
+                ],
+                "d": [
+                  {
+                    "t": "v",
+                    "p": [
+                      "r",
+                      "name"
+                    ],
+                    "esc": "text"
+                  }
+                ]
+              },
+              "let": "r"
+            },
+            {
+              "props": {
+                "header": {
+                  "lit": "Role"
+                }
+              },
+              "tree": {
+                "s": [
+                  "",
+                  ""
+                ],
+                "d": [
+                  {
+                    "t": "v",
+                    "p": [
+                      "r",
+                      "role"
+                    ],
+                    "esc": "text"
+                  }
+                ]
+              },
+              "let": "r"
+            }
+          ]
+        },
+        "onPage": {
+          "event": "goTo"
+        },
+        "page": {
+          "p": [
+            "page"
+          ]
+        }
+      }
+    }
+  ]
+}
