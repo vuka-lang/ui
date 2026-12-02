@@ -474,6 +474,9 @@ type scope struct {
 }
 
 func (sc *scope) check(p Path, at string) error {
+	if p[0] == PageRoot {
+		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
+	}
 	if sc != nil && sc.reads != nil && !slices.Contains(sc.loops, p[0]) {
 		sc.reads[p[0]] = true
 	}

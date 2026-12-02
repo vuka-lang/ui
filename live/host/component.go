@@ -50,6 +50,10 @@ type HostComponent struct {
 	newTopics bool     // topics changed since the session last read them (TopicSetter)
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
+
+	page any // its title and crumbs as ["$page", …] reads them, from the URL (page.go)
+
+	pushed *pushed // what the last event's result pushes (push.go)
 }
 
 var (
@@ -117,7 +121,13 @@ func (h *HostComponent) mount(ctx context.Context) error {
 
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
-func (h *HostComponent) took(res StateResult) error {
+// Its pushes (push.go) are checked first, and run once the state is
+// taken; an event's result is kept for its handler to return.
+func (h *HostComponent) took(res StateResult, what string) error {
+	p, err := h.checkPushes(res.Pushes, what == "event", what)
+	if err != nil {
+		return err
+	}
 	st, err := h.accept(res.State)
 	if err != nil {
 		return err
@@ -125,6 +135,10 @@ func (h *HostComponent) took(res StateResult) error {
 	h.state = st
 	if res.Subscribe != nil && !sameTopics(h.topics, res.Subscribe) {
 		h.topics, h.newTopics = slices.Clone(res.Subscribe), true
+	}
+	h.apply(p)
+	if what == "event" {
+		h.pushed = p
 	}
 	return nil
 }
@@ -194,7 +208,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	return h.took(res, "update")
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -222,7 +236,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts, page: h.pageValue()}
 }
 
 // EventByName is the handler of the event name, which the host runs: nil
@@ -235,6 +249,7 @@ func (h *HostComponent) EventByName(name string) live.EventFunc {
 }
 
 func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) error {
+	h.pushed = nil
 	args := make([]any, 0, len(ev.Args)+1)
 	for i, raw := range ev.Args {
 		var v any
@@ -250,7 +265,7 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	return h.took(res, "event")
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -309,7 +324,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(res.(StateResult))
+	return true, h.took(res.(StateResult), "info")
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding
@@ -415,6 +430,10 @@ const absent = "\x01" // a parameter the URL doesn't have
 // last fill (every one the first time), and reports whether that changed
 // the state.
 func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
+	if h.def != nil && (h.def.Title != nil || len(h.def.Crumbs) > 0) {
+		st := h.def.URLState(ctx, q)
+		h.page = pageValue(h.def.PageTitle(st), h.def.PageCrumbs(st))
+	}
 	if h.def == nil || len(h.def.urls) == 0 {
 		return false
 	}

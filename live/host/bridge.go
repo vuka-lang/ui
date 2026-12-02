@@ -115,6 +115,7 @@ type InfoRequest struct {
 type StateResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitzero"`
+	Pushes                   // the "push" cap's navigate, patch, js, events and result (push.go)
 }
 
 // UnmountRequest is unmount's params.

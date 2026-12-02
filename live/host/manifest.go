@@ -31,6 +31,10 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Head is markup every page's <head> holds, and Lang its <html>'s
+	// lang (page.go).
+	Head *Tree  `json:"head,omitempty"`
+	Lang string `json:"lang,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -57,6 +61,10 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// Title and Crumbs are the page's title and breadcrumbs, read from
+	// its URL fields (page.go).
+	Title  *Text      `json:"title,omitempty"`
+	Crumbs []CrumbDef `json:"crumbs,omitempty"`
 
 	events map[string]bool
 	urls   []urlField // the fields bound from the URL, by name
@@ -107,6 +115,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Head       json.RawMessage   `json:"head"`
+		Lang       *string           `json:"lang"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -121,6 +131,19 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		}
 		m.CSS = *raw.CSS
 	}
+	if raw.Lang != nil {
+		if *raw.Lang == "" {
+			return nil, fmt.Errorf("host: manifest: \"lang\": empty (leave the key out for none)")
+		}
+		m.Lang = *raw.Lang
+	}
+	if len(raw.Head) > 0 && !isNull(raw.Head) {
+		t, err := decodeTree(raw.Head, "head")
+		if err != nil {
+			return nil, fmt.Errorf("host: manifest: %v", err)
+		}
+		m.Head = t
+	}
 	for i, rc := range raw.Components {
 		var c struct {
 			Name   string                `json:"name"`
@@ -128,6 +151,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			State  map[string]StateField `json:"state"`
 			Events []string              `json:"events"`
 			Key    json.RawMessage       `json:"key"`
+			Title  json.RawMessage       `json:"title"`
+			Crumbs json.RawMessage       `json:"crumbs"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -151,6 +176,16 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 				return nil, fmt.Errorf("host: manifest: %v", err)
 			}
 			comp.Key = k
+		}
+		if len(c.Title) > 0 && !isNull(c.Title) {
+			if comp.Title, err = decodeText(c.Title, at+".title"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
+		}
+		if len(c.Crumbs) > 0 && !isNull(c.Crumbs) {
+			if comp.Crumbs, err = decodeCrumbs(c.Crumbs, at+".crumbs"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
 		}
 		m.Components = append(m.Components, comp)
 	}
@@ -259,6 +294,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkHead(); err != nil {
+		return fail("%v", err)
+	}
 	return m.checkLayouts()
 }
 
@@ -303,6 +341,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 				return fmt.Errorf("%s.key.path: the state declares no field %q", at, c.Key.Path[0])
 			}
 		}
+	}
+	if err := c.checkPage(at); err != nil {
+		return err
 	}
 	state := c.State
 	if state == nil {

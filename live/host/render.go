@@ -480,14 +480,23 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	page    any       // what ["$page", …] reads (page.go); nil: nothing
 }
 
 func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+	st := n.state
+	if n.page != nil {
+		st = make(map[string]any, len(n.state)+1)
+		for k, v := range n.state {
+			st[k] = v
+		}
+		st[PageRoot] = n.page
+	}
+	t, err := Render(n.t, st, n.id)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(n.layouts, t, st, n.id)
 }
 
 func (n *node) RootTag() int {
