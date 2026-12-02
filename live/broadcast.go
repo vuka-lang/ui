@@ -1,11 +1,13 @@
 package live
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/vuka-lang/ui/v2"
@@ -55,6 +57,34 @@ import (
 // With Verify on, a session of the group renders on its own and fails the
 // batch when its trees aren't the ones the group's render made: what a
 // broken promise does in tests.
+//
+// State a component holds that no exported field shows — a host
+// component's JSON object (KeyScoper) — is in the key too, hashed by value
+// as props are: two sessions in one group hold the same state in every
+// instance, shown or not.
+//
+// Shared calls (GroupCall). A session's Update methods run on its own
+// components, but a TopicReceiver whose work is a function of its scope and
+// the message — a host component's info call, a round trip to another
+// process — can make it once per group: before an instance of the batch
+// calls, its session's key is taken as above (once per batch, at the first
+// GroupCall: what the batch's Update methods ran before it changed is in
+// it), and the call is claimed in the group by that key, the instance's id,
+// the delivery's place in the batch and the hash of the instance's scope as
+// it stands. The first session to claim it runs it; the others wait for it
+// and take its result, or its error, as their own call's — a failing call
+// fails every taker's delivery, each keeping its previous state, as its own
+// failing call would have. The scope in the claim makes each call sound by
+// itself: sessions whose instances diverged within a batch (another
+// subscription, an earlier delivery taken differently) claim different
+// calls. A session whose page has no key, or a component whose sessions
+// never share one (a host component without a manifest key), makes its own
+// calls. The call runs with the ctx of the session making it; when that
+// ended before the call returned (its connection went), the others claim it
+// again, the next of them making it. What it returns is shared, so each
+// taker copies what it keeps (a host component canonicalises the state it
+// accepts). Verify doesn't call again: the calls a host is asked are the
+// point, and the key holds the state that decides them.
 
 // BroadcastKeyer is a page component taking part in shared broadcast renders
 // (Session.InfoBatchShared): sessions whose pages return the same key render
@@ -76,6 +106,7 @@ type BroadcastGroup struct {
 	mu     sync.Mutex
 	closed bool
 	m      map[string]*shareEntry
+	calls  map[string]*callEntry // GroupCall's, by claim; made at the first
 }
 
 // NewBroadcastGroup is an empty group, for one batch.
@@ -83,12 +114,12 @@ func NewBroadcastGroup() *BroadcastGroup {
 	return &BroadcastGroup{m: map[string]*shareEntry{}}
 }
 
-// Close lets go of the trees the group holds. A delivery handed the group
-// after it closed renders on its own.
+// Close lets go of the trees and results the group holds. A delivery
+// handed the group after it closed renders and calls on its own.
 func (g *BroadcastGroup) Close() {
 	g.mu.Lock()
 	es := g.m
-	g.m, g.closed = nil, true
+	g.m, g.calls, g.closed = nil, nil, true
 	g.mu.Unlock()
 	for _, e := range es {
 		<-e.ready
@@ -179,12 +210,21 @@ func (s *Session) broadcastKey() (group, key string, ok bool) {
 		return "", "", false
 	}
 	ord := s.order()
-	var typ reflect.Type
-	keyer := -1
-	for i, in := range ord {
+	for _, in := range ord {
 		if in.private || in.temps || len(in.shared) > 0 {
 			return "", "", false
 		}
+	}
+	return s.groupKey(ord)
+}
+
+// groupKey is broadcastKey's key for the instances ord, whatever the
+// session renders: what GroupCall claims a call by, which no render
+// follows.
+func (s *Session) groupKey(ord []*instance) (group, key string, ok bool) {
+	var typ reflect.Type
+	keyer := -1
+	for i, in := range ord {
 		if k, ok := in.comp.(BroadcastKeyer); ok && typ == nil {
 			key, typ, keyer = k.BroadcastKey(), in.typ, i
 		}
@@ -200,6 +240,11 @@ func (s *Session) broadcastKey() (group, key string, ok bool) {
 	h, budget := newKeyHash(), keyBudget
 	for i, in := range ord {
 		h.str(in.id)
+		// The scope is the instance's own state, never a parent's render:
+		// every instance's is written, the keyer's subtree's too.
+		if in.scoper && !h.scope(in.comp.(KeyScoper), &budget) {
+			return "", "", false
+		}
 		if i > keyer && i < under {
 			continue
 		}
@@ -300,6 +345,14 @@ func (h *keyHash) props(c ui.Stateful, budget *int) bool {
 		}
 	}
 	return true
+}
+
+// scope writes the state a KeyScoper holds outside its props, by value,
+// after a mark no prop's id writes: an instance's scope can't hash as
+// another's props. false when budget ran out.
+func (h *keyHash) scope(ks KeyScoper, budget *int) bool {
+	h.byte(0xff)
+	return h.value(reflect.ValueOf(ks.KeyScope()), 0, budget)
 }
 
 // value writes v by value, as sameValue compares it, and further: what a
@@ -556,13 +609,126 @@ func (s *Session) catchUp() error {
 	return nil
 }
 
+// callEntry is a GroupCall's result, for the group's sessions making it.
+type callEntry struct {
+	ready chan struct{} // closed once the call returned
+	res   any
+	err   error
+	gone  bool // the running session's ctx ended first: its result is no one else's
+}
+
+// errGroupCallPanicked is what the takers of a call that panicked get; the
+// session running it panics on.
+var errGroupCallPanicked = errors.New("live: a shared call panicked")
+
+// claimCall is the entry of claim, and whether the caller is to run it.
+// nil when the group is closed.
+func (g *BroadcastGroup) claimCall(claim string) (e *callEntry, mine bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return nil, false
+	}
+	if e = g.calls[claim]; e != nil {
+		return e, false
+	}
+	if g.calls == nil {
+		g.calls = map[string]*callEntry{}
+	}
+	e = &callEntry{ready: make(chan struct{})}
+	g.calls[claim] = e
+	return e, true
+}
+
+// run runs the call of claim for every taker of e. A call whose ctx ended
+// first leaves the group: its takers claim it again.
+func (g *BroadcastGroup) run(ctx context.Context, e *callEntry, claim string, call func(context.Context) (any, error)) (any, error) {
+	done := false
+	defer func() {
+		if !done {
+			e.err = errGroupCallPanicked
+		}
+		if e.gone {
+			g.mu.Lock()
+			if g.calls[claim] == e {
+				delete(g.calls, claim)
+			}
+			g.mu.Unlock()
+		}
+		close(e.ready)
+	}()
+	e.res, e.err = call(ctx)
+	e.gone = ctx.Err() != nil
+	done = true
+	return e.res, e.err
+}
+
+// batchCalls is a shared batch's GroupCall state in one session: the
+// session's key, taken at the first call.
+type batchCalls struct {
+	s     *Session
+	g     *BroadcastGroup
+	ord   []*instance
+	group string
+	keyed int8 // 0 not taken yet, 1 keyed, -1 shares nothing
+}
+
+func (b *batchCalls) key() (string, bool) {
+	if b.keyed == 0 {
+		b.keyed = -1
+		if group, _, ok := b.s.groupKey(b.ord); ok {
+			b.group, b.keyed = group, 1
+		}
+	}
+	return b.group, b.keyed > 0
+}
+
+// groupStep is the place of a TopicReceiver's call in a shared batch: its
+// instance and delivery, in ReceiveTopic's ctx.
+type groupStep struct {
+	b    *batchCalls
+	step string
+}
+
+type groupStepKey struct{}
+
+func groupCall(ctx context.Context, scope any, call func(context.Context) (any, error)) (any, error) {
+	st, _ := ctx.Value(groupStepKey{}).(*groupStep)
+	if st == nil {
+		return call(ctx)
+	}
+	group, ok := st.b.key()
+	if !ok {
+		return call(ctx)
+	}
+	h, budget := newKeyHash(), keyBudget
+	if !h.value(reflect.ValueOf(scope), 0, &budget) {
+		return call(ctx)
+	}
+	g, claim := st.b.g, fmt.Sprintf("%s\x00%s\x00%x", group, st.step, uint64(h))
+	for {
+		e, mine := g.claimCall(claim)
+		switch {
+		case e == nil:
+			return call(ctx)
+		case mine:
+			return g.run(ctx, e, claim, call)
+		}
+		<-e.ready
+		if !e.gone {
+			return e.res, e.err
+		}
+	}
+}
+
 // infoBatch is InfoBatch, with g: InfoBatchShared's.
 func (s *Session) infoBatch(ds []Delivery, g *BroadcastGroup) (Patch, error) {
 	var herr error
 	called := false
 	ctx, edit := s.beginURL(s.ctx)
 	order := s.order()
-	for _, d := range ds {
+	var calls *batchCalls // at the first TopicReceiver of a shared batch
+	for di, d := range ds {
 		for _, in := range order {
 			if in.comp == nil || d.Topic != "" && !slices.Contains(in.subscribed(), d.Topic) {
 				continue
@@ -570,7 +736,14 @@ func (s *Session) infoBatch(ds []Delivery, g *BroadcastGroup) (Patch, error) {
 			var ok bool
 			var err error
 			if tr, isTopic := in.comp.(TopicReceiver); isTopic {
-				ok, err = tr.ReceiveTopic(ctx, d.Topic, d.Msg)
+				cctx := ctx
+				if g != nil {
+					if calls == nil {
+						calls = &batchCalls{s: s, g: g, ord: order}
+					}
+					cctx = context.WithValue(ctx, groupStepKey{}, &groupStep{b: calls, step: in.id + "\x00" + strconv.Itoa(di)})
+				}
+				ok, err = tr.ReceiveTopic(cctx, d.Topic, d.Msg)
 			} else {
 				ok, err = callUpdate(ctx, in.comp, d.Msg)
 			}
