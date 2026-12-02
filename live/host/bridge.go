@@ -115,6 +115,11 @@ type InfoRequest struct {
 type StateResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitzero"`
+	// Errors are field errors an event's handler found (formerrors.go):
+	// by the submitted field's name, "" for the form's own; only an
+	// event submitting a form carries them. Absent (or empty), the
+	// submit succeeded and its form's errors go.
+	Errors map[string][]string `json:"errors,omitempty"`
 }
 
 // UnmountRequest is unmount's params.

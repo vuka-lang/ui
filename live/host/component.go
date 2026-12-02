@@ -50,6 +50,8 @@ type HostComponent struct {
 	newTopics bool     // topics changed since the session last read them (TopicSetter)
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
+
+	forms map[string]*formErrs // by submit event: the errors its form shows (formerrors.go)
 }
 
 var (
@@ -118,6 +120,9 @@ func (h *HostComponent) mount(ctx context.Context) error {
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
 func (h *HostComponent) took(res StateResult) error {
+	if len(res.Errors) > 0 {
+		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
+	}
 	st, err := h.accept(res.State)
 	if err != nil {
 		return err
@@ -222,7 +227,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts, comp: h.def.Name, forms: h.forms}
 }
 
 // EventByName is the handler of the event name, which the host runs: nil
@@ -243,6 +248,9 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 		}
 		args = append(args, v)
 	}
+	if h.resetForm(name, ev) {
+		return nil
+	}
 	if len(ev.Args) == 0 && (ev.Type == "submit" || ev.Form != nil) {
 		args = append(args, formObject(ev.Form))
 	}
@@ -250,7 +258,16 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	fe, err := h.formErrors(name, ev, res.Errors)
+	if err != nil {
+		return err
+	}
+	res.Errors = nil
+	if err := h.took(res); err != nil {
+		return err
+	}
+	h.setFormErrors(name, ev, fe)
+	return nil
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -319,12 +336,13 @@ func (h *HostComponent) KeyScope() any {
 	if h.def == nil {
 		return nil
 	}
-	return hostScope{Component: h.def.Name, State: h.state}
+	return hostScope{Component: h.def.Name, State: h.state, Forms: h.forms}
 }
 
 type hostScope struct {
 	Component string
 	State     map[string]any
+	Forms     map[string]*formErrs // an instance's forms' errors are its own: none shares their render
 }
 
 // Unmount tells the host the instance is gone.

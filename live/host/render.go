@@ -480,10 +480,16 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+
+	comp  string               // the component's name
+	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	t, err := Render(n.t, n.state, n.id)
+	if err == nil && len(n.forms) > 0 {
+		showFormErrors(ctx, t, n.id, n.comp, n.forms)
+	}
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
