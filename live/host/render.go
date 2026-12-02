@@ -32,13 +32,31 @@ func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
 	return r.tree(t)
 }
 
+// RenderComponent executes c's tree against state, as the instance id
+// renders it: Render, with c's signals at their initial values.
+func RenderComponent(ctx context.Context, c *Component, state map[string]any, id string) (*ui.Tree, error) {
+	r := &renderer{id: id, state: state, sigs: c.signals, ctx: ctx}
+	return r.tree(c.IR)
+}
+
 type renderer struct {
 	id    string
-	state map[string]any // a template's: its args
-	vars  []loopVar      // the loops around, innermost last
-	depth int            // the template calls around
-	slot  *slot          // a template's: its call's content
-	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+	state map[string]any        // a template's: its args
+	vars  []loopVar             // the loops around, innermost last
+	depth int                   // the template calls around
+	slot  *slot                 // a template's: its call's content
+	page  *ui.Tree              // what a layout's slot renders (layout.go); nil outside a layout
+	sigs  map[string]StateField // the component's signals, by field (signal.go)
+
+	// the render's, whose engine variables a path reads (messages.go) and
+	// whose words a confirm takes; nil for none
+	ctx     context.Context
+	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
+	// the instance's streams, and the batch each stream node rendered,
+	// with the rows it read, for the rows node after it (streams.go)
+	streams   map[string]*ui.Stream[any]
+	blocks    map[string]*ui.StreamBlock
+	blockRows map[string][]any
 }
 
 type loopVar struct {
@@ -111,11 +129,23 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TUpload:
+		return r.upload(d), nil
+	case TStream:
+		return r.streamAttrs(d)
+	case TRows:
+		return r.streamRows(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
 		}
 		return r.page, nil
+	case TJS:
+		return r.js(d)
+	case TBind:
+		return r.bind(d)
+	case TBindAttr:
+		return r.battr(d)
 	case TSubmit:
 		if r.id == "" {
 			return "", nil
@@ -242,6 +272,9 @@ func (r *renderer) path(p Path) any {
 		if r.vars[i].name == p[0] {
 			return lookup(r.vars[i].item, p[1:])
 		}
+	}
+	if _, ok := r.state[p[0]]; !ok && r.ctx != nil && isEngineVar(p[0]) {
+		return lookup(engineVar(r.ctx, p[0]), p[1:])
 	}
 	return lookup(r.state, p)
 }
@@ -477,17 +510,24 @@ func Canon(v any) (any, error) {
 // state, a ui.TreeNode the tree builder takes as is.
 type node struct {
 	t       *Tree
+	def     *Component
 	state   map[string]any
 	id      string
-	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	layouts []*Layout                  // the route's layouts, outermost first (layout.go)
+	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
+	uploads map[string]uploadCtl
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads}
+	if n.def != nil {
+		r.sigs = n.def.signals
+	}
+	t, err := r.tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, n.state, n.id)
 }
 
 func (n *node) RootTag() int {

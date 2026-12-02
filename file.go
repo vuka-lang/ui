@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vuka-lang/ui/v2/forms"
+	"github.com/vuka-lang/ui/v2/internal/filetype"
 )
 
 // File is a form field holding a file the visitor sends:
@@ -290,28 +290,7 @@ func orList(items []string) string {
 // accepts reports whether a file of name and types (declared, sniffed)
 // is one accept lists; an empty list takes any.
 func accepts(accept, name string, types ...string) bool {
-	if strings.TrimSpace(accept) == "" {
-		return true
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	for _, a := range strings.Split(accept, ",") {
-		a = strings.TrimSpace(strings.ToLower(a))
-		for _, t := range types {
-			t, _, _ = mime.ParseMediaType(t)
-			switch {
-			case a == "":
-			case strings.HasPrefix(a, "."):
-			case strings.HasSuffix(a, "/*") && strings.HasPrefix(t, strings.TrimSuffix(a, "*")):
-				return true
-			case a == t:
-				return true
-			}
-		}
-		if strings.HasPrefix(a, ".") && a == ext {
-			return true
-		}
-	}
-	return false
+	return filetype.Accepts(accept, name, types...)
 }
 
 // seal signs payload's parts for purpose: the parts base64url-encoded, a

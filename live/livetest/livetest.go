@@ -73,6 +73,7 @@ type Client struct {
 	frames  []*openFrame            // the components Calls opened, still open (call.go)
 	result  json.RawMessage         // the settled push's result, while its hooks run (ui.Result)
 	calls   int                     // the Calls opened so far, naming them
+	states  map[string]any          // the client states the page keeps, by key (states.go)
 }
 
 type frame struct {
