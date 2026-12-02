@@ -31,6 +31,11 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Context is the host's template variables, which every tree reads
+	// by name beside the built-ins (context.go).
+	Context []*ContextVar `json:"context,omitempty"`
+
+	vars map[string]*ContextVar // Builtins and Context, once checked
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -44,6 +49,9 @@ type Route struct {
 	// Guards are the host's guards the route's page passes before it
 	// mounts, in order, by name (guard.go).
 	Guards []string `json:"guards,omitempty"`
+	// Title is the page's title: its document's, and the template
+	// variable page.title. "": the app's name.
+	Title string `json:"title,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -59,7 +67,8 @@ type Component struct {
 	Key *Key `json:"key,omitempty"`
 
 	events map[string]bool
-	urls   []urlField // the fields bound from the URL, by name
+	urls   []urlField             // the fields bound from the URL, by name
+	vars   map[string]*ContextVar // the manifest's (Manifest.Vars)
 }
 
 // Kind is a state field's kind.
@@ -107,6 +116,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Context    []*ContextVar     `json:"context"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -114,7 +124,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, Context: raw.Context}
 	if raw.CSS != nil {
 		if *raw.CSS == "" {
 			return nil, fmt.Errorf("host: manifest: \"css\": an empty path (leave the key out for no stylesheet)")
@@ -220,6 +230,9 @@ func (m *Manifest) Check() error {
 	if m.Name == "" {
 		return fail("missing \"name\"")
 	}
+	if err := m.checkContext(); err != nil {
+		return fail("%v", err)
+	}
 	tpls, err := m.checkTemplates()
 	if err != nil {
 		return fail("%v", err)
@@ -238,6 +251,7 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second component named %s", at, c.Name)
 		}
 		names[c.Name] = true
+		c.vars = m.vars
 		if err := c.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
@@ -308,7 +322,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
+	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars})
 }
 
 // checkState checks a state a host returned against the component's

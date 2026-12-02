@@ -115,6 +115,10 @@ type InfoRequest struct {
 type StateResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitzero"`
+	// Refresh names template variables of the manifest whose processors
+	// run again on their next read (context.go): the render after the
+	// call shows their new values.
+	Refresh []string `json:"refresh,omitempty"`
 }
 
 // UnmountRequest is unmount's params.

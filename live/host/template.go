@@ -208,7 +208,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 		for n := range t.params {
 			fields[n] = StateField{Kind: KindAny}
 		}
-		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t}); err != nil {
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t, cvars: m.vars}); err != nil {
 			return nil, err
 		}
 	}
@@ -333,8 +333,8 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	for name, o := range d.Bind {
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page}
-	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, ctx: r.ctx, cvars: r.cvars, got: r.got}
+	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, cvars: r.cvars, got: r.got}
 	return inner.tree(d.tpl.IR)
 }
 

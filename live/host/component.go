@@ -194,7 +194,10 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	if err := h.took(res); err != nil {
+		return err
+	}
+	return refreshVars(ctx, h.def.vars, res.Refresh)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -222,7 +225,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts, cvars: h.def.vars}
 }
 
 // EventByName is the handler of the event name, which the host runs: nil
@@ -250,7 +253,10 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	if err := h.took(res); err != nil {
+		return err
+	}
+	return refreshVars(ctx, h.def.vars, res.Refresh)
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -309,7 +315,11 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(res.(StateResult))
+	sr := res.(StateResult)
+	if err := h.took(sr); err != nil {
+		return true, err
+	}
+	return true, refreshVars(ctx, h.def.vars, sr.Refresh)
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding

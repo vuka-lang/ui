@@ -39,6 +39,11 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	ctx context.Context // the render's, whose template variables a path reads (context.go); nil for none
+
+	cvars map[string]*ContextVar // the template variables a path may read (context.go)
+	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
 }
 
 type loopVar struct {
@@ -241,6 +246,11 @@ func (r *renderer) path(p Path) any {
 	for i := len(r.vars) - 1; i >= 0; i-- {
 		if r.vars[i].name == p[0] {
 			return lookup(r.vars[i].item, p[1:])
+		}
+	}
+	if v := r.cvars[p[0]]; v != nil && r.ctx != nil {
+		if _, inState := r.state[p[0]]; !inState || r.page != nil {
+			return lookup(r.contextVar(v), p[1:])
 		}
 	}
 	return lookup(r.state, p)
@@ -480,14 +490,16 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	cvars   map[string]*ContextVar
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	got := map[string]any{} // the render's variables, read once
+	t, err := (&renderer{id: n.id, state: n.state, ctx: ctx, cvars: n.cvars, got: got}).tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, n.state, n.id, got)
 }
 
 func (n *node) RootTag() int {
