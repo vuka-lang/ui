@@ -58,8 +58,9 @@ type Component struct {
 	// never shared.
 	Key *Key `json:"key,omitempty"`
 
-	events map[string]bool
-	urls   []urlField // the fields bound from the URL, by name
+	events  map[string]bool
+	urls    []urlField            // the fields bound from the URL, by name
+	signals map[string]StateField // the fields of kind signal
 }
 
 // Kind is a state field's kind.
@@ -71,6 +72,10 @@ const (
 	KindFloat  Kind = "float"
 	KindBool   Kind = "bool"
 	KindAny    Kind = "any"
+	// KindSignal is a browser signal: the browser keeps it, from Initial,
+	// and the host never sees it — it is in no state the engine sends or
+	// takes (signal.go).
+	KindSignal Kind = "signal"
 )
 
 // StateField is a field of a component's state: its kind, and URL, the
@@ -78,6 +83,9 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// Initial is a signal's value before the browser writes it: any JSON
+	// (null when absent).
+	Initial any `json:"initial,omitempty"`
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -278,11 +286,27 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	}
 	params := map[string]string{}
 	c.urls = nil
+	c.signals = map[string]StateField{}
 	for name, f := range c.State {
 		switch f.Kind {
 		case KindString, KindInt, KindFloat, KindBool, KindAny:
+			if f.Initial != nil {
+				return fmt.Errorf("%s.state.%s: initial is a signal's; a %s field's value is the host's", at, name, f.Kind)
+			}
+		case KindSignal:
+			if f.URL != "" {
+				return fmt.Errorf("%s.state.%s: a signal binds from no URL: the browser keeps it", at, name)
+			}
+			v, err := Canon(f.Initial)
+			if err != nil {
+				return fmt.Errorf("%s.state.%s.initial: %v", at, name, err)
+			}
+			f.Initial = v
+			c.State[name] = f
+			c.signals[name] = f
+			continue
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool or any", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any or signal", at, name, f.Kind)
 		}
 		if f.URL == "" {
 			continue
@@ -299,8 +323,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			return fmt.Errorf("%s.key: a key has const or path, one of them", at)
 		}
 		if c.Key.Path != nil {
-			if _, ok := c.State[c.Key.Path[0]]; !ok {
+			f, ok := c.State[c.Key.Path[0]]
+			if !ok {
 				return fmt.Errorf("%s.key.path: the state declares no field %q", at, c.Key.Path[0])
+			}
+			if f.Kind == KindSignal {
+				return fmt.Errorf("%s.key.path: %s is a signal, which the browser keeps: a key is the host's state", at, c.Key.Path[0])
 			}
 		}
 	}
@@ -324,6 +352,9 @@ func (c *Component) checkState(st map[string]any) error {
 		f, ok := c.State[k]
 		if !ok {
 			return fmt.Errorf("host: %s's state has %q, a field its manifest doesn't declare", c.Name, k)
+		}
+		if f.Kind == KindSignal {
+			return fmt.Errorf("host: %s's state has %q, a signal: the browser keeps it, and the host never returns it", c.Name, k)
 		}
 		v := st[k]
 		if v == nil || f.Kind == KindAny {

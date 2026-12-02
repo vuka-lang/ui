@@ -34,6 +34,7 @@ func (c *Client) page() *node {
 	if c.dom == nil || c.domOf != c.html {
 		c.dom, c.domOf = parse(c.html), c.html
 		c.takeRemoved(c.dom)
+		c.bindStates(c.dom)
 	}
 	return c.dom
 }
@@ -45,6 +46,9 @@ func (c *Client) get(e *node, name string) (string, bool) {
 	}
 	if name == textAttr {
 		return c.text(e), true
+	}
+	if v, has, ok := c.bound(e, name); ok {
+		return v, has
 	}
 	return e.attr(name)
 }
@@ -100,6 +104,9 @@ func (c *Client) text(e *node) string {
 	}
 	if o, ok := c.over[e.path][textAttr]; ok {
 		return o.val
+	}
+	if v, _, ok := c.bound(e, textAttr); ok {
+		return v
 	}
 	var b strings.Builder
 	for _, k := range e.kids {
@@ -776,6 +783,11 @@ func (c *Client) runWaiting(this *node, data []byte, ev ui.Event, acc *[]change,
 			}
 			continue
 		case "pop_focus", "debounce", "throttle":
+			continue
+		case "state_set", "state_toggle", "state_inc":
+			if err := c.stateOp(o.name, o.raw); err != nil {
+				return err
+			}
 			continue
 		case "close":
 			if f := frameOf(this); f != nil {
