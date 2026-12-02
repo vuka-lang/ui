@@ -178,6 +178,10 @@ func (c *Component) checkBinds(at string) error {
 		if f.Bind == nil {
 			continue
 		}
+		switch f.Kind {
+		case KindSignal, KindStream, KindPresence, KindUpload:
+			return fmt.Errorf("%s.state.%s.bind: a %s field isn't one an input writes", at, name, f.Kind)
+		}
 		if f.Bind.Debounce < 0 {
 			return fmt.Errorf("%s.state.%s.bind.debounce: %d isn't a number of milliseconds", at, name, f.Bind.Debounce)
 		}
@@ -275,7 +279,13 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	if err := h.took(ctx, res); err != nil {
+		return err
+	}
+	if err := AddFlash(ctx, res.Flash); err != nil {
+		return err
+	}
+	return refreshVars(ctx, h.def.vars, res.Refresh)
 }
 
 // boundValue is what the browser sent for a bound field, as its kind

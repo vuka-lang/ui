@@ -51,12 +51,22 @@ type MountRequest struct {
 	Session   string         `json:"session"`
 	URL       string         `json:"url"`
 	State     map[string]any `json:"state"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 }
 
 // MountResult is mount's result.
 type MountResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitempty"`
+	Session   *SessionWrite  `json:"session,omitempty"` // the "session" capability
+
+	// Flash are messages for the visitor, added as web.Flash adds them
+	// (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
+	// Streams, Track and Untrack are as a StateResult's.
+	Streams map[string][]StreamOp `json:"streams,omitempty"`
+	Track   []Track               `json:"track,omitempty"`
+	Untrack []string              `json:"untrack,omitempty"`
 }
 
 // EventRequest is event's params. Args are the event's arguments as JSON
@@ -67,6 +77,11 @@ type EventRequest struct {
 	State     map[string]any `json:"state"`
 	Event     string         `json:"event"`
 	Args      []any          `json:"args"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
+	// Uploads are the completed files of the component's upload fields,
+	// by field, which the host reads with read_upload while the event
+	// runs (upload.go); absent when it holds none.
+	Uploads map[string][]UploadEntry `json:"uploads,omitempty"`
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a
@@ -95,15 +110,20 @@ type UpdateRequest struct {
 	State     map[string]any    `json:"state"`
 	URL       string            `json:"url"`
 	Params    map[string]string `json:"params"`
+	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability
 }
 
-// InfoRequest is info's params.
+// InfoRequest is info's params. A presence diff on a topic the instance
+// subscribes to (presence.go) is an info call too: Presence set, Data
+// null.
 type InfoRequest struct {
 	Component string         `json:"component"`
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
 	Topic     string         `json:"topic"`
 	Data      any            `json:"data"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
+	Presence  *PresenceDiff  `json:"presence,omitempty"`
 }
 
 // StateResult is the result of event, info and update. Subscribe, when
@@ -112,9 +132,28 @@ type InfoRequest struct {
 // from those it no longer lists, an empty list from every one. Absent
 // (nil), the topics stay as they are, which is all a host that didn't
 // declare the resubscribe capability may send.
+//
+// Streams are operations on the instance's streams (streams.go), by
+// field, in the order they apply; Track and Untrack change the instance's
+// presence on topics (presence.go). All three are optional, and none of
+// them is state: the engine applies them once the state is accepted.
 type StateResult struct {
-	State     map[string]any `json:"state"`
-	Subscribe []string       `json:"subscribe,omitzero"`
+	State     map[string]any        `json:"state"`
+	Subscribe []string              `json:"subscribe,omitzero"`
+	Streams   map[string][]StreamOp `json:"streams,omitempty"`
+	Track     []Track               `json:"track,omitempty"`
+	Untrack   []string              `json:"untrack,omitempty"`
+	// Session is the visitor's session's changes (SessionWrite): an
+	// event's and an update's; an info's is refused.
+	Session *SessionWrite `json:"session,omitempty"`
+	// Refresh names template variables of the manifest whose processors
+	// run again on their next read (context.go): the render after the
+	// call shows their new values.
+	Refresh []string `json:"refresh,omitempty"`
+
+	// Flash are messages for the visitor, added as web.Flash adds them
+	// (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // UnmountRequest is unmount's params.
