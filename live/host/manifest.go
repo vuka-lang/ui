@@ -24,6 +24,10 @@ type Manifest struct {
 	Layouts []*Layout `json:"layouts,omitempty"`
 	// Endpoints are the routes the host answers itself (endpoint.go).
 	Endpoints []*Endpoint `json:"endpoints,omitempty"`
+	// CSS is the app's stylesheet: the path of a file the host keeps built,
+	// absolute or relative to the engine's working directory. Every page
+	// links it as a Go app's pages link theirs. "": none.
+	CSS string `json:"css,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -98,6 +102,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Components []json.RawMessage `json:"components"`
 		Layouts    []json.RawMessage `json:"layouts"`
 		Endpoints  []*Endpoint       `json:"endpoints"`
+		CSS        *string           `json:"css"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -106,6 +111,12 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
 	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints}
+	if raw.CSS != nil {
+		if *raw.CSS == "" {
+			return nil, fmt.Errorf("host: manifest: \"css\": an empty path (leave the key out for no stylesheet)")
+		}
+		m.CSS = *raw.CSS
+	}
 	for i, rc := range raw.Components {
 		var c struct {
 			Name   string                `json:"name"`
