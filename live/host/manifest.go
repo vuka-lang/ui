@@ -31,6 +31,9 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Islands are the browser components its trees place, built into a
+	// directory the engine serves (island.go). Nil: none.
+	Islands *Islands `json:"islands,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -107,6 +110,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Islands    json.RawMessage   `json:"islands"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -121,6 +125,11 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		}
 		m.CSS = *raw.CSS
 	}
+	islands, err := decodeIslands(raw.Islands)
+	if err != nil {
+		return nil, err
+	}
+	m.Islands = islands
 	for i, rc := range raw.Components {
 		var c struct {
 			Name   string                `json:"name"`
@@ -259,6 +268,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
 	return m.checkLayouts()
 }
 
@@ -308,7 +320,11 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
+	if err := c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls}); err != nil {
+		return err
+	}
+	placeIslands(c.IR, c.Name)
+	return nil
 }
 
 // checkState checks a state a host returned against the component's

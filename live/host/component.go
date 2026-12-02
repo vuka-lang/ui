@@ -243,7 +243,15 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 		}
 		args = append(args, v)
 	}
-	if len(ev.Args) == 0 && (ev.Type == "submit" || ev.Form != nil) {
+	switch {
+	case len(ev.Args) == 0 && len(ev.Data) > 0:
+		// an island's function prop: the call's first argument (island.go)
+		var v any
+		if err := json.Unmarshal(ev.Data, &v); err != nil {
+			return fmt.Errorf("host: %s.%s: the island's argument isn't JSON: %v", h.def.Name, name, err)
+		}
+		args = append(args, v)
+	case len(ev.Args) == 0 && (ev.Type == "submit" || ev.Form != nil):
 		args = append(args, formObject(ev.Form))
 	}
 	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.state, Event: name, Args: args})

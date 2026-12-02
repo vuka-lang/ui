@@ -111,6 +111,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TIsland:
+		return r.island(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
