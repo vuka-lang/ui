@@ -56,8 +56,11 @@ type HostComponent struct {
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
 
-	forms map[string]*formErrs // by submit event: the errors its form shows (formerrors.go)
-	ups   *Uploads             // its app's, for its upload fields (upload.go); nil: none kept
+	page any // its title and crumbs as ["$page", …] reads them, from the URL (page.go)
+
+	pushed *pushed              // what the last event's result pushes (push.go)
+	forms  map[string]*formErrs // by submit event: the errors its form shows (formerrors.go)
+	ups    *Uploads             // its app's, for its upload fields (upload.go); nil: none kept
 }
 
 var (
@@ -147,9 +150,15 @@ func (h *HostComponent) keepsUploads() bool { return h.ups != nil && h.def.hasUp
 
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
-func (h *HostComponent) took(ctx context.Context, res StateResult) error {
+// Its pushes (push.go) are checked first, and run once the state is
+// taken; an event's result is kept for its handler to return.
+func (h *HostComponent) took(ctx context.Context, res StateResult, what string) error {
 	if len(res.Errors) > 0 {
 		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
+	}
+	p, err := h.checkPushes(res.Pushes, what == "event", what)
+	if err != nil {
+		return err
 	}
 	st, err := h.accept(res.State)
 	if err != nil {
@@ -171,6 +180,10 @@ func (h *HostComponent) took(ctx context.Context, res StateResult) error {
 	}
 	if live := h.liveTopics(); !sameTopics(h.live, live) {
 		h.live, h.newTopics = live, true
+	}
+	h.apply(p)
+	if what == "event" {
+		h.pushed = p
 	}
 	return nil
 }
@@ -243,7 +256,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	if err := h.took(ctx, res); err != nil {
+	if err := h.took(ctx, res, "update"); err != nil {
 		return err
 	}
 	if err := AddFlash(ctx, res.Flash); err != nil {
@@ -289,7 +302,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, page: h.pageValue()}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -321,6 +334,7 @@ func (h *HostComponent) EventByName(name string) live.EventFunc {
 }
 
 func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) error {
+	h.pushed = nil
 	args := make([]any, 0, len(ev.Args)+1)
 	for i, raw := range ev.Args {
 		var v any
@@ -378,7 +392,7 @@ func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, e
 		res.Errors = nil
 	}
 	if err == nil {
-		err = h.took(ctx, res)
+		err = h.took(ctx, res, "event")
 	}
 	if err == nil {
 		err = AddFlash(ctx, res.Flash)
@@ -469,7 +483,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		return true, err
 	}
 	sr := res.(StateResult)
-	if err := h.took(ctx, sr); err != nil {
+	if err := h.took(ctx, sr, "info"); err != nil {
 		return true, err
 	}
 	if err := AddFlash(ctx, sr.Flash); err != nil {
@@ -593,6 +607,10 @@ const absent = "\x01" // a parameter the URL doesn't have
 // last fill (every one the first time), and reports whether that changed
 // the state.
 func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
+	if h.def != nil && (h.def.Title != nil || len(h.def.Crumbs) > 0) {
+		st := h.def.URLState(ctx, q)
+		h.page = pageValue(h.def.PageTitle(st), h.def.PageCrumbs(st))
+	}
 	if h.def == nil || len(h.def.urls) == 0 {
 		return false
 	}

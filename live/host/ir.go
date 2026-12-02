@@ -616,6 +616,9 @@ type scope struct {
 }
 
 func (sc *scope) check(p Path, at string) error {
+	if p[0] == PageRoot {
+		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
+	}
 	if v := sc.contextRead(p); v != nil {
 		return v.checkRead(p, at)
 	}

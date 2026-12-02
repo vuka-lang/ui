@@ -445,6 +445,11 @@ func (s *Session) handler(target string) any {
 	} else if p, ok := strings.CutSuffix(n, "p"); ok && isNumber(p) {
 		fn = in.pushes[n]
 	} else if h, err := strconv.Atoi(n); err != nil {
+		if re, ok := in.comp.(ResultEvents); ok {
+			if f := re.EventResultByName(n); f != nil {
+				return f
+			}
+		}
 		if ne, ok := in.comp.(NamedEvents); ok {
 			if f := ne.EventByName(n); f != nil {
 				return f

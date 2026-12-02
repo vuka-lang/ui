@@ -565,14 +565,23 @@ type node struct {
 	uploads map[string]uploadCtl
 	cvars   map[string]*ContextVar
 	events  func(ctx context.Context, name string, args []any) error
+	page    any // what ["$page", …] reads (page.go); nil: nothing
 
 	comp  string               // the component's name
 	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	st := n.state
+	if n.page != nil {
+		st = make(map[string]any, len(n.state)+1)
+		for k, v := range n.state {
+			st[k] = v
+		}
+		st[PageRoot] = n.page
+	}
 	got := map[string]any{} // the render's variables, read once
-	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
+	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
 	if n.def != nil {
 		r.sigs = n.def.signals
 	}
@@ -583,7 +592,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(ctx, n.layouts, t, n.state, n.id, got)
+	return wrapLayouts(ctx, n.layouts, t, st, n.id, got)
 }
 
 func (n *node) RootTag() int {

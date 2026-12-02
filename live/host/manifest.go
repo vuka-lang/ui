@@ -31,6 +31,10 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Head is markup every page's <head> holds, and Lang its <html>'s
+	// lang (page.go).
+	Head *Tree  `json:"head,omitempty"`
+	Lang string `json:"lang,omitempty"`
 	// Config are the tables of vuka.toml the app reads (config.go), which
 	// the engine resolves; ConfigFile is the project's vuka.toml, absolute
 	// or relative to the engine's working directory. "": none.
@@ -75,6 +79,10 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// Title and Crumbs are the page's title and breadcrumbs, read from
+	// its URL fields (page.go).
+	Title  *Text      `json:"title,omitempty"`
+	Crumbs []CrumbDef `json:"crumbs,omitempty"`
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
@@ -166,6 +174,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Head       json.RawMessage   `json:"head"`
+		Lang       *string           `json:"lang"`
 		Config     []json.RawMessage `json:"config"`
 		ConfigFile string            `json:"config_file"`
 		Errors     []json.RawMessage `json:"errors"`
@@ -190,6 +200,19 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		}
 		m.CSS = *raw.CSS
 	}
+	if raw.Lang != nil {
+		if *raw.Lang == "" {
+			return nil, fmt.Errorf("host: manifest: \"lang\": empty (leave the key out for none)")
+		}
+		m.Lang = *raw.Lang
+	}
+	if len(raw.Head) > 0 && !isNull(raw.Head) {
+		t, err := decodeTree(raw.Head, "head")
+		if err != nil {
+			return nil, fmt.Errorf("host: manifest: %v", err)
+		}
+		m.Head = t
+	}
 	islands, err := decodeIslands(raw.Islands)
 	if err != nil {
 		return nil, err
@@ -202,6 +225,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			State  map[string]StateField `json:"state"`
 			Events []string              `json:"events"`
 			Key    json.RawMessage       `json:"key"`
+			Title  json.RawMessage       `json:"title"`
+			Crumbs json.RawMessage       `json:"crumbs"`
 			// bind.go
 			OnChange bool `json:"on_change"`
 		}
@@ -227,6 +252,16 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 				return nil, fmt.Errorf("host: manifest: %v", err)
 			}
 			comp.Key = k
+		}
+		if len(c.Title) > 0 && !isNull(c.Title) {
+			if comp.Title, err = decodeText(c.Title, at+".title"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
+		}
+		if len(c.Crumbs) > 0 && !isNull(c.Crumbs) {
+			if comp.Crumbs, err = decodeCrumbs(c.Crumbs, at+".crumbs"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
 		}
 		m.Components = append(m.Components, comp)
 	}
@@ -345,6 +380,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkHead(); err != nil {
+		return fail("%v", err)
+	}
 	if err := m.checkIslands(); err != nil {
 		return fail("%v", err)
 	}
@@ -437,6 +475,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 				return fmt.Errorf("%s.key.path: %s is a signal, which the browser keeps: a key is the host's state", at, c.Key.Path[0])
 			}
 		}
+	}
+	if err := c.checkPage(at); err != nil {
+		return err
 	}
 	state := c.State
 	if state == nil {

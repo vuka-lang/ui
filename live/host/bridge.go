@@ -158,7 +158,8 @@ type StateResult struct {
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).
-	Flash []Flash `json:"flash,omitempty"`
+	Flash  []Flash `json:"flash,omitempty"`
+	Pushes         // the "push" cap's navigate, patch, js, events and result (push.go)
 }
 
 // UnmountRequest is unmount's params.

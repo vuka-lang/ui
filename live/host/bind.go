@@ -279,7 +279,7 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	if err != nil {
 		return err
 	}
-	if err := h.took(ctx, res); err != nil {
+	if err := h.took(ctx, res, "change"); err != nil {
 		return err
 	}
 	if err := AddFlash(ctx, res.Flash); err != nil {

@@ -31,6 +31,12 @@ type Behavior struct {
 	// expands its subscribe templates: every result of event, info and
 	// update lists them (the engine resubscribes when they changed).
 	Topics func(state map[string]any) []string
+	// Results by event name, asked before Events: a handler returning
+	// its whole result — its pushes (host.Pushes) and value besides the
+	// state.
+	Results map[string]func(state map[string]any, args []any) (host.StateResult, error)
+	// InfoResult, when set, is asked in place of Info: a whole result.
+	InfoResult func(state map[string]any, topic string, data any) (host.StateResult, error)
 	// Uploads are events that read the event's files (uploads.go), by
 	// name, beside Events.
 	Uploads map[string]func(state map[string]any, args []any, files Files) (map[string]any, error)
@@ -141,6 +147,13 @@ func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult
 	if err != nil {
 		return host.StateResult{}, err
 	}
+	if r := b.Results[req.Event]; r != nil {
+		res, err := r(copyState(req.State), req.Args)
+		if err != nil {
+			return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+		}
+		return res, nil
+	}
 	if uh := b.Uploads[req.Event]; uh != nil {
 		st, err := uh(copyState(req.State), req.Args, Files{Entries: req.Uploads, read: f.ReadUpload})
 		if err != nil {
@@ -180,6 +193,13 @@ func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, 
 	b, err := f.behavior(req.Component)
 	if err != nil {
 		return host.StateResult{}, err
+	}
+	if b.InfoResult != nil {
+		res, err := b.InfoResult(copyState(req.State), req.Topic, req.Data)
+		if err != nil {
+			return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+		}
+		return res, nil
 	}
 	if b.Info == nil {
 		return host.StateResult{}, &host.Error{Code: "no_info", Message: req.Component + " takes no messages"}
