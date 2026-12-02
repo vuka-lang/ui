@@ -153,6 +153,9 @@ func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult
 		return host.StateResult{}, &host.Error{Code: "unknown_event", Message: "no handler " + req.Event}
 	}
 	st, err := h(copyState(req.State), req.Args)
+	if inv, ok := err.(*Invalid); ok {
+		return invalid(req.State, inv), nil
+	}
 	if err != nil {
 		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
 	}

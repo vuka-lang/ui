@@ -150,6 +150,11 @@ type StateResult struct {
 	// run again on their next read (context.go): the render after the
 	// call shows their new values.
 	Refresh []string `json:"refresh,omitempty"`
+	// Errors are field errors an event's handler found (formerrors.go):
+	// by the submitted field's name, "" for the form's own; only an
+	// event submitting a form carries them. Absent (or empty), the
+	// submit succeeded and its form's errors go.
+	Errors map[string][]string `json:"errors,omitempty"`
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).

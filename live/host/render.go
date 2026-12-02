@@ -537,6 +537,9 @@ type node struct {
 	uploads map[string]uploadCtl
 	cvars   map[string]*ContextVar
 	events  func(ctx context.Context, name string, args []any) error
+
+	comp  string               // the component's name
+	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
@@ -546,6 +549,9 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		r.sigs = n.def.signals
 	}
 	t, err := r.tree(n.t)
+	if err == nil && len(n.forms) > 0 {
+		showFormErrors(ctx, t, n.id, n.comp, n.forms)
+	}
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}

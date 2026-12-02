@@ -56,7 +56,8 @@ type HostComponent struct {
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
 
-	ups *Uploads // its app's, for its upload fields (upload.go); nil: none kept
+	forms map[string]*formErrs // by submit event: the errors its form shows (formerrors.go)
+	ups   *Uploads             // its app's, for its upload fields (upload.go); nil: none kept
 }
 
 var (
@@ -147,6 +148,9 @@ func (h *HostComponent) keepsUploads() bool { return h.ups != nil && h.def.hasUp
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
 func (h *HostComponent) took(ctx context.Context, res StateResult) error {
+	if len(res.Errors) > 0 {
+		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
+	}
 	st, err := h.accept(res.State)
 	if err != nil {
 		return err
@@ -285,7 +289,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -325,6 +329,9 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 		}
 		args = append(args, v)
 	}
+	if h.resetForm(name, ev) {
+		return nil
+	}
 	switch {
 	case len(ev.Args) == 0 && len(ev.Data) > 0:
 		// an island's function prop: the call's first argument (island.go)
@@ -342,12 +349,19 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 		}
 		args = append(args, form)
 	}
-	return h.callEvent(ctx, name, args)
+	return h.runEvent(ctx, name, args, &ev)
 }
 
-// callEvent runs the host's event name with args: what an event binding
-// and a kit component's callback (kit.go) both do.
+// callEvent runs the host's event name with args: what a kit component's
+// callback (kit.go) does.
 func (h *HostComponent) callEvent(ctx context.Context, name string, args []any) error {
+	return h.runEvent(ctx, name, args, nil)
+}
+
+// runEvent runs the host's event name with args: what an event binding
+// (ev, the browser's event) and a kit component's callback (ev nil) both
+// do.
+func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, ev *ui.Event) error {
 	if args == nil {
 		args = []any{}
 	}
@@ -356,6 +370,13 @@ func (h *HostComponent) callEvent(ctx context.Context, name string, args []any) 
 		req.Uploads = h.ups.lend(h.session)
 	}
 	res, err := h.bridge.Event(ctx, req)
+	var fe *formErrs
+	if err == nil && ev != nil {
+		// a submit's field errors (formerrors.go): the form shows them,
+		// and the state stays as it was
+		fe, err = h.formErrors(name, *ev, res.Errors)
+		res.Errors = nil
+	}
 	if err == nil {
 		err = h.took(ctx, res)
 	}
@@ -365,8 +386,11 @@ func (h *HostComponent) callEvent(ctx context.Context, name string, args []any) 
 	if err == nil {
 		err = refreshVars(ctx, h.def.vars, res.Refresh)
 	}
+	if err == nil && ev != nil {
+		h.setFormErrors(name, *ev, fe)
+	}
 	if h.keepsUploads() {
-		h.ups.settle(h.session, err == nil)
+		h.ups.settle(h.session, err == nil && fe == nil)
 	}
 	return err
 }
@@ -461,7 +485,7 @@ func (h *HostComponent) KeyScope() any {
 	if h.def == nil {
 		return nil
 	}
-	sc := hostScope{Component: h.def.Name, State: h.state}
+	sc := hostScope{Component: h.def.Name, State: h.state, Forms: h.forms}
 	if h.keepsUploads() {
 		sc.Session = h.session // its uploads are its own, and their controls
 	}
@@ -471,6 +495,7 @@ func (h *HostComponent) KeyScope() any {
 type hostScope struct {
 	Component string
 	State     map[string]any
+	Forms     map[string]*formErrs // an instance's forms' errors are its own: none shares their render
 	Session   string
 }
 
