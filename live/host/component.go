@@ -137,7 +137,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 		h.ups.open(h.session, h.def)
 		h.Subscribe(UploadTopic(h.session))
 	}
-	return nil
+	return AddFlash(ctx, res.Flash)
 }
 
 // keepsUploads reports whether the instance's upload fields are kept: its
@@ -239,7 +239,10 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	return h.took(ctx, res)
+	if err := h.took(ctx, res); err != nil {
+		return err
+	}
+	return AddFlash(ctx, res.Flash)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -333,6 +336,9 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err == nil {
 		err = h.took(ctx, res)
 	}
+	if err == nil {
+		err = AddFlash(ctx, res.Flash)
+	}
 	if h.keepsUploads() {
 		h.ups.settle(h.session, err == nil)
 	}
@@ -412,7 +418,11 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(ctx, res.(StateResult))
+	sr := res.(StateResult)
+	if err := h.took(ctx, sr); err != nil {
+		return true, err
+	}
+	return true, AddFlash(ctx, sr.Flash)
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding

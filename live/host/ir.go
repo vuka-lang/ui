@@ -496,6 +496,7 @@ type scope struct {
 	reads map[string]bool
 	inArm bool
 
+	noVars bool // an error page's tree (errorpage.go): no engine variables
 	// the streams whose containers the component's tree renders
 	// (streams.go), shared by the scopes nested in it
 	streams map[string]bool
@@ -512,6 +513,12 @@ func (sc *scope) check(p Path, at string) error {
 		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
 	}
 	if _, ok := sc.fields[p[0]]; !ok {
+		if !sc.noVars && isEngineVar(p[0]) {
+			return nil
+		}
+		if sc.noVars {
+			return fmt.Errorf("%s: path %s: an error page reads status, statusText and message, not %q", at, strings.Join(p, "."), p[0])
+		}
 		if sc.tpl != nil {
 			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
 		}

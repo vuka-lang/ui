@@ -57,6 +57,10 @@ type MountRequest struct {
 type MountResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitempty"`
+
+	// Flash are messages for the visitor, added as web.Flash adds them
+	// (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 	// Streams, Track and Untrack are as a StateResult's.
 	Streams map[string][]StreamOp `json:"streams,omitempty"`
 	Track   []Track               `json:"track,omitempty"`
@@ -134,6 +138,10 @@ type StateResult struct {
 	Streams   map[string][]StreamOp `json:"streams,omitempty"`
 	Track     []Track               `json:"track,omitempty"`
 	Untrack   []string              `json:"untrack,omitempty"`
+
+	// Flash are messages for the visitor, added as web.Flash adds them
+	// (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // UnmountRequest is unmount's params.
