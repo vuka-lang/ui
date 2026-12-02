@@ -272,7 +272,7 @@ func (a *App) Tag(routePath string) *HostComponent {
 	if r == nil {
 		return nil
 	}
-	return a.newTag(a.comps[r.Component], r.layouts)
+	return a.tag(a.comps[r.Component], r.layouts)
 }
 
 // layoutsOf is r's chain, its layouts by name.
