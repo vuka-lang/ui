@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -241,10 +242,10 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 
 // wrapLayouts renders page in ls, innermost first: each layout's tree,
 // its slot the tree inside it.
-func wrapLayouts(ls []*Layout, page *ui.Tree, state map[string]any, id string) (*ui.Tree, error) {
+func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
-		r := &renderer{id: id, state: state, page: t}
+		r := &renderer{id: id, state: state, page: t, ctx: ctx}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
 			return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)

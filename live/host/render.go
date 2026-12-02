@@ -39,6 +39,11 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	// the render's context and its component's events by name, which a
+	// kit node renders its Go component with (kit.go); nil outside a session
+	ctx    context.Context
+	events func(ctx context.Context, name string, args []any) error
 }
 
 type loopVar struct {
@@ -109,6 +114,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.send(d)
 	case TCall:
 		return r.call(d)
+	case TKit:
+		return r.kit(d)
 	case TChildren:
 		return r.children()
 	case TSlot:
@@ -480,14 +487,16 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	events  func(ctx context.Context, name string, args []any) error
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	r := &renderer{id: n.id, state: n.state, ctx: ctx, events: n.events}
+	t, err := r.tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, n.state, n.id)
 }
 
 func (n *node) RootTag() int {

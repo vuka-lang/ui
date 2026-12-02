@@ -85,6 +85,9 @@ type Dyn struct {
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
 
+	// Kit is a kit node's content (kit.go)
+	Kit *KitNode `json:"-"`
+
 	hc  htmlCtx   // where in the markup it renders
 	tpl *Template // a call's template, once checked against a manifest's
 }
@@ -332,6 +335,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TKit:
+		return d.decodeKit(m, at)
 	}
 	return nil
 }
@@ -622,6 +627,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TKit:
+		return d.checkKit(at, tk, sc)
 	}
 	return nil
 }

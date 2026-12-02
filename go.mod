@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/a-h/templ v0.3.1020
 	github.com/vuka-lang/orm/v2 v2.18.0
-	github.com/vuka-lang/vuka/v2 v2.26.0
+	github.com/vuka-lang/vuka/v2 v2.26.1-0.20261202211437-f5d5dba1fd9f
 	golang.org/x/net v0.61.0
 )
 
