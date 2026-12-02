@@ -1,0 +1,48 @@
+<script lang="go">
+package kitpage
+
+import "github.com/vuka-lang/ui/v2"
+
+// Kit is the Go page of the kit parity fixture: the markup below its
+// header is a host page's too.
+type Kit struct {
+	ui.Live
+	status   string
+	title    string
+	count    int
+	note     string
+	email    string
+	ageError string
+	editing  bool
+	page     ui.Page[row]
+}
+
+type row struct{ name, role string }
+
+func (p *Kit) save()   {}
+func (p *Kit) open()   { p.editing = true }
+func (p *Kit) cancel() { p.editing = false }
+func (p *Kit) goTo(n int) { p.page.Set(goPage(n)) }
+</script>
+
+<main>
+  <ui.Button variant="primary" on={save}>Save</ui.Button>
+  <ui.Button variant="danger" size="sm">Delete</ui.Button>
+  <ui.Button variant="ghost" href="/back" nav>Back</ui.Button>
+  <ui.Badge variant="success" soft>{status}</ui.Badge>
+  <ui.Card>
+    <slot:title>{title}</slot:title>
+    <slot:header><ui.Badge>{count}</ui.Badge></slot:header>
+    <p>{note}</p>
+  </ui.Card>
+  <ui.Input name="email" label="Email" type="email" value={email} required/>
+  <ui.Field name="age" label="Age" type="number" error={ageError}/>
+  <ui.Button id="edit" on={open}>Edit</ui.Button>
+  <ui.Modal ref="edit" title="Edit" open={editing} onClose={cancel}>
+    <p>Editing {title}</p>
+  </ui.Modal>
+  <ui.DataTable[row] page={page} onPage={goTo}>
+    <slot:column header="Name" let={r}>{r.name}</slot:column>
+    <slot:column header="Role" let={r}>{r.role}</slot:column>
+  </ui.DataTable>
+</main>

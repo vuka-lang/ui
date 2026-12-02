@@ -42,69 +42,10 @@ const EscHTML = "html"
 // Go component writes a ui.RawHTML.
 const KindHTML Kind = "html"
 
-// Expr is a binding's expression: a literal, a state path (its value at
-// render), a signal's read, or an operation of the runtime's.
-type Expr struct {
-	Lit   any
-	IsLit bool
-	P     Path
-	Sig   Path
-	Op    string
-	Args  []Expr
-}
+// Expr, exprOps and decodeExpr — the expression and its operations — are
+// signal.go's: a binding's expression and these are one form.
 
-// exprOps are an Expr's operations by their operand count; the runtime's
-// own (live.js ev), less those only client components use.
-var exprOps = map[string]int{"!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2}
-
-func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args")
-	if err != nil {
-		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"} or {\"op\",\"args\"})", err)
-	}
-	x := &Expr{}
-	switch {
-	case m["op"] != nil:
-		if len(m) != 2 || m["args"] == nil {
-			return nil, fmt.Errorf("%s: an operation has op and args", at)
-		}
-		if err := json.Unmarshal(m["op"], &x.Op); err != nil {
-			return nil, fmt.Errorf("%s.op: want a string", at)
-		}
-		n, ok := exprOps[x.Op]
-		if !ok {
-			return nil, fmt.Errorf("%s.op: %q isn't one of the runtime's operations", at, x.Op)
-		}
-		var args []json.RawMessage
-		if err := json.Unmarshal(m["args"], &args); err != nil || len(args) != n {
-			return nil, fmt.Errorf("%s.args: %s takes %d operands", at, x.Op, n)
-		}
-		for i, a := range args {
-			e, err := decodeExpr(a, fmt.Sprintf("%s.args[%d]", at, i))
-			if err != nil {
-				return nil, err
-			}
-			x.Args = append(x.Args, *e)
-		}
-	case len(m) != 1:
-		return nil, fmt.Errorf("%s: an expression has one of lit, p, sig, op", at)
-	case m["sig"] != nil:
-		if x.Sig, err = decodePath(m["sig"], at+".sig"); err != nil {
-			return nil, err
-		}
-	case m["p"] != nil:
-		if x.P, err = decodePath(m["p"], at+".p"); err != nil {
-			return nil, err
-		}
-	default:
-		if err := json.Unmarshal(m["lit"], &x.Lit); err != nil {
-			return nil, fmt.Errorf("%s.lit: %v", at, err)
-		}
-		x.IsLit = true
-	}
-	return x, nil
-}
-
+// MarshalJSON writes an expression as the IR holds it.
 func (x Expr) MarshalJSON() ([]byte, error) {
 	switch {
 	case x.Op != "":

@@ -337,6 +337,46 @@ func streamFP(tag string, attrs int) uint64 {
 // the container, the element it is the only content of. The compiler
 // writes it; Go writes List.
 func (s *Stream[T]) Block(rows []Node) *StreamBlock {
+	b := s.newBlock()
+	if want := len(s.Rows()); len(rows) != want {
+		b.err = fmt.Errorf("ui: stream %s rendered %d rows for the %d queued: its loop renders one element per row of Rows()", s.name, len(rows), want)
+		return b
+	}
+	keys := make([]string, len(rows))
+	frames := make([]*Frame, len(rows))
+	for i, n := range rows {
+		key, f, err := rowKey(n)
+		if err != nil {
+			b.err = fmt.Errorf("stream %s: %w", s.name, err)
+			return b
+		}
+		keys[i], frames[i] = key, f
+	}
+	s.plan(b, keys)
+	for i, op := range b.ops {
+		if op.row >= 0 {
+			b.ops[i].node, b.ops[i].frame = rows[op.row], frames[op.row]
+		}
+	}
+	return b
+}
+
+// KeyedBlock is Block for rows a renderer draws itself, outside Nodes (a
+// host component's IR): keys are the keys of the rows of Rows, one each,
+// in its order, as the row's element renders them in data-vk-row. The
+// block's Inserts say which rows its batch sends, in order; the renderer
+// draws those, calls Shown, and puts AttrHTML on the container.
+func (s *Stream[T]) KeyedBlock(keys []string) *StreamBlock {
+	b := s.newBlock()
+	if want := len(s.Rows()); len(keys) != want {
+		b.err = fmt.Errorf("ui: stream %s has %d keys for the %d rows queued", s.name, len(keys), want)
+		return b
+	}
+	s.plan(b, keys)
+	return b
+}
+
+func (s *Stream[T]) newBlock() *StreamBlock {
 	s.begin()
 	b := &StreamBlock{name: s.name, limit: s.limit, trim: s.trim, shown: &s.shown, rendered: &s.rendered}
 	batch := s.n
@@ -344,10 +384,14 @@ func (s *Stream[T]) Block(rows []Node) *StreamBlock {
 		batch++
 	}
 	b.batch = s.gen + "." + strconv.Itoa(batch)
-	if want := len(s.Rows()); len(rows) != want {
-		b.err = fmt.Errorf("ui: stream %s rendered %d rows for the %d queued: its loop renders one element per row of Rows()", s.name, len(rows), want)
-		return b
-	}
+	return b
+}
+
+// plan fills b with the batch the queued operations make, rows by their
+// keys (one per row of Rows): a reset drops what came before it, a delete
+// undoes an insert of its key, and a second insert of a key replaces the
+// first's row, in its place.
+func (s *Stream[T]) plan(b *StreamBlock, keys []string) {
 	at := map[string]int{} // a key's last op in b.ops
 	i := 0
 	for _, op := range s.ops {
@@ -355,7 +399,7 @@ func (s *Stream[T]) Block(rows []Node) *StreamBlock {
 		case opReset:
 			b.ops = b.ops[:0]
 			clear(at)
-			b.ops = append(b.ops, blockOp{kind: opReset})
+			b.ops = append(b.ops, blockOp{kind: opReset, row: -1})
 		case opDelete:
 			if j, ok := at[op.key]; ok {
 				if b.ops[j].kind == opDelete {
@@ -364,21 +408,17 @@ func (s *Stream[T]) Block(rows []Node) *StreamBlock {
 				b.ops[j].kind = 0 // an insert the delete undoes
 			}
 			at[op.key] = len(b.ops)
-			b.ops = append(b.ops, blockOp{kind: opDelete, key: op.key})
+			b.ops = append(b.ops, blockOp{kind: opDelete, key: op.key, row: -1})
 		default:
-			n := rows[i]
-			i++
-			key, f, err := rowKey(n)
-			if err != nil {
-				b.err = fmt.Errorf("stream %s: %w", s.name, err)
-				return b
-			}
+			key := keys[i]
 			if j, ok := at[key]; ok && b.ops[j].kind != opDelete {
-				b.ops[j].node, b.ops[j].frame = n, f // a second insert of a key replaces the first's row, in its place
+				b.ops[j].row = i
+				i++
 				continue
 			}
 			at[key] = len(b.ops)
-			b.ops = append(b.ops, blockOp{kind: op.kind, key: key, at: op.at, node: n, frame: f})
+			b.ops = append(b.ops, blockOp{kind: op.kind, key: key, at: op.at, row: i})
+			i++
 		}
 	}
 	kept := b.ops[:0]
@@ -389,7 +429,6 @@ func (s *Stream[T]) Block(rows []Node) *StreamBlock {
 	}
 	b.ops = kept
 	s.last = b.info()
-	return b
 }
 
 // StreamBlock is a stream's rows in one render (Stream.Block): the batch of
@@ -410,11 +449,49 @@ type blockOp struct {
 	kind  byte
 	key   string
 	at    int    // an InsertAt's position
+	row   int    // an insert's row, its index in Rows(); -1 for a reset or a delete
 	node  Node   // an insert's row
 	frame *Frame // its frame, when rowKey built it
 }
 
 func (b *StreamBlock) Render(ctx context.Context, w io.Writer) error { return renderHTML(ctx, w, b) }
+
+// StreamRow is a row a batch inserts: its index in the stream's Rows and
+// its key.
+type StreamRow struct {
+	Index int
+	Key   string
+}
+
+// Inserts are the rows the block's batch inserts, in the order its
+// operations apply: the rows a KeyedBlock's renderer draws.
+func (b *StreamBlock) Inserts() []StreamRow {
+	var out []StreamRow
+	for _, op := range b.ops {
+		if op.row >= 0 {
+			out = append(out, StreamRow{Index: op.row, Key: op.key})
+		}
+	}
+	return out
+}
+
+// Err is what is wrong with the block's rows: a renderer drawing a
+// KeyedBlock fails its render with it.
+func (b *StreamBlock) Err() error { return b.err }
+
+// Shown records that a render drew the block's container and rows: once
+// the reply carrying them is written, the session ends the batch.
+func (b *StreamBlock) Shown() { *b.shown, *b.rendered = true, true }
+
+// AttrHTML is the container's stream attributes (Attrs) as markup, each
+// " name=…" as an element writes it: the one dynamic of a render tree a
+// renderer drawing a KeyedBlock puts in the container's start tag.
+func (b *StreamBlock) AttrHTML() string {
+	var w strings.Builder
+	renderHTML(context.Background(), &w, El("i", b.Attrs()))
+	s := strings.TrimPrefix(w.String(), "<i")
+	return strings.TrimSuffix(s, "></i>")
+}
 
 // Attrs is the container's stream attributes: data-vk-stream (the field's
 // name), data-vk-batch (generation.number), data-vk-limit, and, when the
@@ -742,9 +819,34 @@ func (s *Stream[T]) deferMerge(from any) {
 
 var streamerType = reflect.TypeFor[streamer]()
 
-// streamsOf calls each with c's stream fields and their names; c is a
-// pointer to a struct.
+// AnyStream is a *Stream of any row type.
+type AnyStream interface{ streamer }
+
+// StreamOwner is a component whose streams aren't fields of its struct: a
+// host component's, which its manifest declares. EachStream calls each
+// with every stream it holds and its name; the session flushes and checks
+// them as it does a struct's ui.Stream fields.
+type StreamOwner interface {
+	EachStream(each func(name string, s AnyStream))
+}
+
+// NewStream is a stream named name, as a component's stream field is named
+// after the field: the name its container's data-vk-stream carries. Its
+// generation starts, so its first batch resets what a browser holds.
+func NewStream[T any](name string) *Stream[T] {
+	s := &Stream[T]{}
+	s.streamInit(name)
+	return s
+}
+
+// streamsOf calls each with c's stream fields and their names (a
+// StreamOwner's streams first); c is a pointer to a struct.
 func streamsOf(v reflect.Value, each func(name string, s streamer)) {
+	if v.IsValid() && v.CanInterface() {
+		if o, ok := v.Interface().(StreamOwner); ok {
+			o.EachStream(func(name string, s AnyStream) { each(name, s) })
+		}
+	}
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
 		return
 	}
@@ -790,6 +892,13 @@ func FlushStreams(c Stateful) []StreamBatch {
 
 // HasStreams reports whether c has a stream field.
 func HasStreams(c Stateful) bool {
+	if o, ok := c.(StreamOwner); ok {
+		has := false
+		o.EachStream(func(string, AnyStream) { has = true })
+		if has {
+			return true
+		}
+	}
 	v := reflect.ValueOf(c)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
 		return false

@@ -71,6 +71,12 @@ func (d Dyn) MarshalJSON() ([]byte, error) {
 	if b, ok, err := d.marshalExprNode(); ok {
 		return b, err
 	}
+	if d.T == TKit && d.Kit != nil {
+		return d.Kit.marshal()
+	}
+	if d.T == TIsland && d.Island != nil {
+		return d.Island.marshal(d.Children)
+	}
 	if d.T != TCall {
 		return json.Marshal(dynJSON(d))
 	}
@@ -214,9 +220,10 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 		for n := range t.params {
 			fields[n] = StateField{Kind: KindAny}
 		}
-		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t}); err != nil {
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t, cvars: m.vars}); err != nil {
 			return nil, err
 		}
+		placeIslands(t.IR, t.Name)
 	}
 	for _, t := range m.Templates {
 		t.events = templateEvents(t, map[*Template]bool{})
@@ -236,8 +243,20 @@ func templateEvents(t *Template, seen map[*Template]bool) []string {
 		switch d.T {
 		case TSend, TSubmit:
 			set[d.Event] = true
+		case TJS:
+			for _, e := range pushEvents(d.Ops) {
+				set[e] = true
+			}
 		case TCall:
 			for _, e := range templateEvents(d.tpl, seen) {
+				set[e] = true
+			}
+		case TKit:
+			for _, e := range d.Kit.kitEvents() {
+				set[e] = true
+			}
+		case TIsland:
+			for _, e := range d.Island.Events {
 				set[e] = true
 			}
 		}
@@ -258,8 +277,13 @@ func walk(t *Tree, fn func(*Dyn)) {
 	for i := range t.D {
 		d := &t.D[i]
 		fn(d)
-		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children} {
+		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Island.fallback()} {
 			walk(sub, fn)
+		}
+		if d.T == TKit {
+			for _, sub := range d.Kit.kitTrees() {
+				walk(sub, fn)
+			}
 		}
 	}
 }
@@ -339,8 +363,8 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	for name, o := range d.Bind {
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page}
-	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
+	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
 	return inner.tree(d.tpl.IR)
 }
 
