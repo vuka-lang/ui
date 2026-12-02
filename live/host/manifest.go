@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/vuka-lang/ui/v2"
 )
 
 // The component manifest (vuka-lang/vuka docs/design/host-engine.md, "The
@@ -57,9 +59,14 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// Deferred are its deferred groups, by name: fields of its state
+	// loaded after its first render (deferred.go).
+	Deferred map[string]*DeferredGroup `json:"deferred,omitempty"`
 
-	events map[string]bool
-	urls   []urlField // the fields bound from the URL, by name
+	events      map[string]bool
+	urls        []urlField        // the fields bound from the URL, by name
+	deferredOf  map[string]string // its deferred fields, by the group each loads in
+	deferGroups []ui.DeferGroup   // its groups, by name
 }
 
 // Kind is a state field's kind.
@@ -123,11 +130,12 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	}
 	for i, rc := range raw.Components {
 		var c struct {
-			Name   string                `json:"name"`
-			IR     json.RawMessage       `json:"ir"`
-			State  map[string]StateField `json:"state"`
-			Events []string              `json:"events"`
-			Key    json.RawMessage       `json:"key"`
+			Name     string                    `json:"name"`
+			IR       json.RawMessage           `json:"ir"`
+			State    map[string]StateField     `json:"state"`
+			Events   []string                  `json:"events"`
+			Key      json.RawMessage           `json:"key"`
+			Deferred map[string]*DeferredGroup `json:"deferred"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -136,7 +144,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -304,11 +312,21 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			}
 		}
 	}
+	if err := c.checkDeferred(at); err != nil {
+		return err
+	}
 	state := c.State
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
+	sc := &scope{fields: state, events: c.events, tpls: tpls, deferred: c.deferredOf, groups: map[string]bool{}}
+	if sc.deferred == nil {
+		sc.deferred = map[string]string{}
+	}
+	for g := range c.Deferred {
+		sc.groups[g] = true
+	}
+	return c.IR.compile(at+".ir", sc)
 }
 
 // checkState checks a state a host returned against the component's

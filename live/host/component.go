@@ -222,7 +222,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts, of: h}
 }
 
 // EventByName is the handler of the event name, which the host runs: nil

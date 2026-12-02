@@ -24,6 +24,7 @@ type Tree struct {
 
 	key     uint64 // the statics' fingerprint: the rendered tree's Key
 	rootTag int    // the root tree's ui.RootTagNode offset; 0 when not one element
+	armRoot int    // an await's fallback's root element offset (await.go)
 }
 
 // Dynamic node types (Dyn.T).
@@ -41,6 +42,8 @@ const (
 	// TSlot is a layout's slot: where the page, or the next layout of a
 	// route's chain, renders (layout.go).
 	TSlot = "slot"
+	// TAwait is a section showing deferred groups (await.go).
+	TAwait = "await"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -60,6 +63,7 @@ const (
 //	call    {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>}, "children":<tree-or-null>}
 //	children {"t":"children"}
 //	slot    {"t":"slot"}  (a layout's alone: Layout)
+//	await   {"t":"await", "groups":["orders"], "then":<tree>, "fallback":<tree-or-null>, …}  (await.go)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -84,9 +88,21 @@ type Dyn struct {
 	Component string             `json:"component,omitempty"`
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
+	// an await's (await.go): the groups or deferred fields it waits for,
+	// what it shows meanwhile and on a failure, the error's name in that,
+	// and its timings in milliseconds
+	Groups   []string `json:"groups,omitempty"`
+	Fields   []string `json:"fields,omitempty"`
+	Fallback *Tree    `json:"fallback,omitempty"`
+	Error    *Tree    `json:"error,omitempty"`
+	Let      string   `json:"let,omitempty"`
+	Wait     *int64   `json:"wait,omitempty"`
+	Delay    *int64   `json:"delay,omitempty"`
+	MinShow  *int64   `json:"minShow,omitempty"`
 
-	hc  htmlCtx   // where in the markup it renders
-	tpl *Template // a call's template, once checked against a manifest's
+	hc     htmlCtx   // where in the markup it renders
+	tpl    *Template // a call's template, once checked against a manifest's
+	groups []string  // an await's groups, once checked against its component
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -244,7 +260,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, await, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -332,6 +348,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TAwait:
+		return d.decodeAwait(m, at)
 	}
 	return nil
 }
@@ -471,6 +489,11 @@ type scope struct {
 	slots *int
 	reads map[string]bool
 	inArm bool
+
+	// a component's deferred fields, by the group each loads in, and its
+	// groups (await.go); nil outside a component's tree
+	deferred map[string]string
+	groups   map[string]bool
 }
 
 func (sc *scope) check(p Path, at string) error {
@@ -622,6 +645,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TAwait:
+		return d.checkAwait(at, tk, sc)
 	}
 	return nil
 }

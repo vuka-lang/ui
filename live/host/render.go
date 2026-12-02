@@ -28,7 +28,7 @@ import (
 // encoding/json decodes it (map[string]any, []any, float64, string, bool,
 // nil); other Go values are read as their JSON.
 func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
-	r := &renderer{id: id, state: state}
+	r := &renderer{id: id, state: state, ctx: context.Background()}
 	return r.tree(t)
 }
 
@@ -39,6 +39,10 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	ctx context.Context // the render's
+	of  ui.Deferring    // the instance whose groups an await shows (await.go); nil outside one
+	def *Component      // its component
 }
 
 type loopVar struct {
@@ -111,6 +115,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TAwait:
+		return r.await(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
@@ -480,10 +486,15 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	of      *HostComponent
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	r := &renderer{id: n.id, state: n.state, ctx: ctx}
+	if n.of != nil {
+		r.of, r.def = n.of, n.of.def
+	}
+	t, err := r.tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
