@@ -23,6 +23,7 @@ type App struct {
 
 	comps    map[string]*Component
 	routes   []appRoute
+	uploads  *Uploads
 	presence *Presence
 }
 
@@ -38,7 +39,7 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 	if m == nil || b == nil {
 		return nil, fmt.Errorf("host: NewApp takes a manifest and a bridge")
 	}
-	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}}
+	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}, uploads: NewUploads(nil)}
 	a.presence = &Presence{app: a}
 	for _, c := range m.Components {
 		if c.events == nil {
@@ -60,13 +61,19 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 	return a, nil
 }
 
+// Uploads is the app's upload fields' files (upload.go): what a serving
+// engine's upload route stores them through and read_upload reads.
+func (a *App) Uploads() *Uploads { return a.uploads }
+
 // Presence is the app's memberships: what its instances track.
 func (a *App) Presence() *Presence { return a.presence }
 
-// tag is a tag of c in the route's layouts, with the app's presence.
+// tag is a tag of c in the route's layouts, with the app's presence and
+// uploads.
 func (a *App) tag(c *Component, ls []*Layout) *HostComponent {
 	h := New(c, a.Bridge).InLayouts(ls...)
 	h.pres = a.presence
+	h.ups = a.uploads
 	return h
 }
 

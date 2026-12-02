@@ -120,7 +120,7 @@ func (c *Component) checkField(at string, f StateField) error {
 			if slices.Contains(f.Topic.Path, "") {
 				return fmt.Errorf("%s.topic.path: a path's segment is empty", at)
 			}
-			if k, ok := c.State[f.Topic.Path[0]]; !ok || engineField(k) {
+			if k, ok := c.State[f.Topic.Path[0]]; !ok || engineField(k) || k.Kind == KindUpload {
 				return fmt.Errorf("%s.topic.path: the state declares no field %q to read the topic from", at, f.Topic.Path[0])
 			}
 		}

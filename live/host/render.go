@@ -40,6 +40,7 @@ type renderer struct {
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
 
+	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 	// the instance's streams, and the batch each stream node rendered,
 	// with the rows it read, for the rows node after it (streams.go)
 	streams   map[string]*ui.Stream[any]
@@ -117,6 +118,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TUpload:
+		return r.upload(d), nil
 	case TStream:
 		return r.streamAttrs(d)
 	case TRows:
@@ -491,10 +494,11 @@ type node struct {
 	id      string
 	layouts []*Layout                  // the route's layouts, outermost first (layout.go)
 	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
+	uploads map[string]uploadCtl
 }
 
 func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	r := &renderer{id: n.id, state: n.state, streams: n.streams}
+	r := &renderer{id: n.id, state: n.state, streams: n.streams, uploads: n.uploads}
 	t, err := r.tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
