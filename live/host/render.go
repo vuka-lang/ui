@@ -48,9 +48,13 @@ type renderer struct {
 	page  *ui.Tree              // what a layout's slot renders (layout.go); nil outside a layout
 	sigs  map[string]StateField // the component's signals, by field (signal.go)
 
-	// the render's, whose template variables a path reads (context.go)
-	// and whose words a confirm takes; nil for none
+	// the render's, whose template variables a path reads (context.go),
+	// whose words a confirm takes and which a kit node renders its Go
+	// component with (kit.go); nil for none
 	ctx context.Context
+	// its component's events by name, which a kit node's callbacks run
+	// (kit.go); nil outside a session
+	events func(ctx context.Context, name string, args []any) error
 
 	cvars map[string]*ContextVar // the template variables a path may read (context.go)
 	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
@@ -133,6 +137,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.bindValue(d) // bind.go
 	case TCall:
 		return r.call(d)
+	case TKit:
+		return r.kit(d)
 	case TChildren:
 		return r.children()
 	case TUpload:
@@ -530,11 +536,12 @@ type node struct {
 	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
 	uploads map[string]uploadCtl
 	cvars   map[string]*ContextVar
+	events  func(ctx context.Context, name string, args []any) error
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	got := map[string]any{} // the render's variables, read once
-	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got}
+	r := &renderer{id: n.id, state: n.state, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
 	if n.def != nil {
 		r.sigs = n.def.signals
 	}

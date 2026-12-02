@@ -68,6 +68,9 @@ type dynJSON Dyn
 
 // MarshalJSON is the node as the IR writes it: a call's args an object.
 func (d Dyn) MarshalJSON() ([]byte, error) {
+	if d.T == TKit && d.Kit != nil {
+		return d.Kit.marshal()
+	}
 	if d.T == TIsland && d.Island != nil {
 		return d.Island.marshal(d.Children)
 	}
@@ -242,6 +245,10 @@ func templateEvents(t *Template, seen map[*Template]bool) []string {
 			for _, e := range templateEvents(d.tpl, seen) {
 				set[e] = true
 			}
+		case TKit:
+			for _, e := range d.Kit.kitEvents() {
+				set[e] = true
+			}
 		case TIsland:
 			for _, e := range d.Island.Events {
 				set[e] = true
@@ -266,6 +273,11 @@ func walk(t *Tree, fn func(*Dyn)) {
 		fn(d)
 		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Island.fallback()} {
 			walk(sub, fn)
+		}
+		if d.T == TKit {
+			for _, sub := range d.Kit.kitTrees() {
+				walk(sub, fn)
+			}
 		}
 	}
 }
@@ -345,8 +357,8 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	for name, o := range d.Bind {
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, cvars: r.cvars, got: r.got}
-	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, cvars: r.cvars, got: r.got}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
+	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
 	return inner.tree(d.tpl.IR)
 }
 

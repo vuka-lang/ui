@@ -85,15 +85,15 @@ func decodeElRead(raw json.RawMessage, at string) (*ElRead, error) {
 		return nil, fmt.Errorf("%s (an element read is \"value\", \"checked\" or {\"attr\": name})", err)
 	}
 	var name string
-	if err := json.Unmarshal(m["attr"], &name); err != nil || !isAttrName(name) {
+	if err := json.Unmarshal(m["attr"], &name); err != nil || !isReadAttrName(name) {
 		return nil, fmt.Errorf("%s.attr: %s isn't an attribute's name", at, short(m["attr"]))
 	}
 	return &ElRead{Attr: name}, nil
 }
 
-// isAttrName reports whether s may name an attribute an element read
+// isReadAttrName reports whether s may name an attribute an element read
 // reads: lower-case letters, digits, - and _, from a letter.
-func isAttrName(s string) bool { return isDOMEvent(s) }
+func isReadAttrName(s string) bool { return isDOMEvent(s) }
 
 // Pace times a bound field's writes: Kind "debounce" or "throttle".
 type Pace struct {

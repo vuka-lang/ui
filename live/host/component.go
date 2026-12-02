@@ -285,7 +285,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -341,6 +341,15 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 			}
 		}
 		args = append(args, form)
+	}
+	return h.callEvent(ctx, name, args)
+}
+
+// callEvent runs the host's event name with args: what an event binding
+// and a kit component's callback (kit.go) both do.
+func (h *HostComponent) callEvent(ctx context.Context, name string, args []any) error {
+	if args == nil {
+		args = []any{}
 	}
 	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.state, Event: name, Args: args}
 	if h.keepsUploads() {

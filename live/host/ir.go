@@ -108,6 +108,9 @@ type Dyn struct {
 	// an island's members but its content, Children (island.go)
 	Island *Island `json:"-"`
 
+	// Kit is a kit node's content (kit.go)
+	Kit *KitNode `json:"-"`
+
 	bind *bindSpec // a bindvalue's field and pace (bind.go)
 
 	hc   htmlCtx   // where in the markup it renders
@@ -283,7 +286,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, kit, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -391,6 +394,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeIsland(m, at)
 	case TBindValue:
 		return d.decodeBindValue(m, at)
+	case TKit:
+		return d.decodeKit(m, at)
 	}
 	return nil
 }
@@ -709,6 +714,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkIsland(at, tk, sc)
 	case TBindValue:
 		return d.checkBindValue(at, tk, sc)
+	case TKit:
+		return d.checkKit(at, tk, sc)
 	}
 	return nil
 }
