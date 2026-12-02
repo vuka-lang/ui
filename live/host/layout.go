@@ -244,7 +244,7 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 func wrapLayouts(ls []*Layout, page *ui.Tree, state map[string]any, id string) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
-		r := &renderer{id: id, state: state, slot: t}
+		r := &renderer{id: id, state: state, page: t}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
 			return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)

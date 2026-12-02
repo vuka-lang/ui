@@ -34,9 +34,11 @@ func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
 
 type renderer struct {
 	id    string
-	state map[string]any
-	vars  []loopVar // the loops around, innermost last
-	slot  *ui.Tree  // what a layout's slot renders (layout.go); nil outside a layout
+	state map[string]any // a template's: its args
+	vars  []loopVar      // the loops around, innermost last
+	depth int            // the template calls around
+	slot  *slot          // a template's: its call's content
+	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
 }
 
 type loopVar struct {
@@ -105,11 +107,15 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.loop(d)
 	case TSend:
 		return r.send(d)
+	case TCall:
+		return r.call(d)
+	case TChildren:
+		return r.children()
 	case TSlot:
-		if r.slot == nil {
+		if r.page == nil {
 			return "", nil
 		}
-		return r.slot, nil
+		return r.page, nil
 	case TSubmit:
 		if r.id == "" {
 			return "", nil
