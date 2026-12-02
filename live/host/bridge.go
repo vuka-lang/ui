@@ -51,12 +51,14 @@ type MountRequest struct {
 	Session   string         `json:"session"`
 	URL       string         `json:"url"`
 	State     map[string]any `json:"state"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 }
 
 // MountResult is mount's result.
 type MountResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitempty"`
+	Session   *SessionWrite  `json:"session,omitempty"` // the "session" capability
 }
 
 // EventRequest is event's params. Args are the event's arguments as JSON
@@ -67,6 +69,7 @@ type EventRequest struct {
 	State     map[string]any `json:"state"`
 	Event     string         `json:"event"`
 	Args      []any          `json:"args"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a
@@ -95,6 +98,7 @@ type UpdateRequest struct {
 	State     map[string]any    `json:"state"`
 	URL       string            `json:"url"`
 	Params    map[string]string `json:"params"`
+	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability
 }
 
 // InfoRequest is info's params.
@@ -104,6 +108,7 @@ type InfoRequest struct {
 	State     map[string]any `json:"state"`
 	Topic     string         `json:"topic"`
 	Data      any            `json:"data"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 }
 
 // StateResult is the result of event, info and update. Subscribe, when
@@ -115,6 +120,9 @@ type InfoRequest struct {
 type StateResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitzero"`
+	// Session is the visitor's session's changes (SessionWrite): an
+	// event's and an update's; an info's is refused.
+	Session *SessionWrite `json:"session,omitempty"`
 }
 
 // UnmountRequest is unmount's params.

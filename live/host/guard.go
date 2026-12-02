@@ -32,8 +32,10 @@ type GuardBridge interface {
 // GuardRequest is guard's params: the guard, the route and its
 // component, the page's URL, the path parameters the route takes from
 // it, and the state its URL binds (the manifest's url fields, converted,
-// as mount would get it). There is no session: a guard runs before an
-// instance exists.
+// as mount would get it). There is no instance session: a guard runs
+// before an instance exists. Visitor is the browser asking (the "session"
+// capability): its session's id and values and its user, for a guard to
+// decide by; a guard's result writes no session.
 type GuardRequest struct {
 	Guard     string            `json:"guard"`
 	Component string            `json:"component"`
@@ -41,6 +43,7 @@ type GuardRequest struct {
 	URL       string            `json:"url"`
 	Params    map[string]string `json:"params"`
 	State     map[string]any    `json:"state"`
+	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability: who asks, read-only
 }
 
 // GuardResult is guard's result, one of: {"ok": true}, the page may
