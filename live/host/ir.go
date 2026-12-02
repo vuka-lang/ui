@@ -105,6 +105,8 @@ type Dyn struct {
 	// its box adds
 	Field string `json:"field,omitempty"`
 	Class string `json:"class,omitempty"`
+	// an island's members but its content, Children (island.go)
+	Island *Island `json:"-"`
 
 	hc   htmlCtx   // where in the markup it renders
 	tpl  *Template // a call's template, once checked against a manifest's
@@ -270,7 +272,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, island, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -374,6 +376,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TStream, TRows:
 		return d.decodeStream(m, at)
+	case TIsland:
+		return d.decodeIsland(m, at)
 	}
 	return nil
 }
@@ -688,6 +692,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkUpload(at, tk, sc)
 	case TStream, TRows:
 		return d.checkStream(at, tk, sc)
+	case TIsland:
+		return d.checkIsland(at, tk, sc)
 	}
 	return nil
 }

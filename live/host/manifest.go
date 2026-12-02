@@ -43,6 +43,9 @@ type Manifest struct {
 	Context []*ContextVar `json:"context,omitempty"`
 
 	vars map[string]*ContextVar // Builtins and Context, once checked
+	// Islands are the browser components its trees place, built into a
+	// directory the engine serves (island.go). Nil: none.
+	Islands *Islands `json:"islands,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -162,6 +165,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		ConfigFile string            `json:"config_file"`
 		Errors     []json.RawMessage `json:"errors"`
 		Context    []*ContextVar     `json:"context"`
+		Islands    json.RawMessage   `json:"islands"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -181,6 +185,11 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		}
 		m.CSS = *raw.CSS
 	}
+	islands, err := decodeIslands(raw.Islands)
+	if err != nil {
+		return nil, err
+	}
+	m.Islands = islands
 	for i, rc := range raw.Components {
 		var c struct {
 			Name   string                `json:"name"`
@@ -329,6 +338,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
 	if err := m.checkLayouts(); err != nil {
 		return err
 	}
@@ -417,7 +429,11 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars})
+	if err := c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars}); err != nil {
+		return err
+	}
+	placeIslands(c.IR, c.Name)
+	return nil
 }
 
 // hasUploads reports whether the component has an upload field.

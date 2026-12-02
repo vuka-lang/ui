@@ -139,6 +139,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.streamAttrs(d)
 	case TRows:
 		return r.streamRows(d)
+	case TIsland:
+		return r.island(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
