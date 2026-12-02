@@ -39,6 +39,12 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	// the instance's streams, and the batch each stream node rendered,
+	// with the rows it read, for the rows node after it (streams.go)
+	streams   map[string]*ui.Stream[any]
+	blocks    map[string]*ui.StreamBlock
+	blockRows map[string][]any
 }
 
 type loopVar struct {
@@ -111,6 +117,10 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TStream:
+		return r.streamAttrs(d)
+	case TRows:
+		return r.streamRows(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
@@ -479,11 +489,13 @@ type node struct {
 	t       *Tree
 	state   map[string]any
 	id      string
-	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	layouts []*Layout                  // the route's layouts, outermost first (layout.go)
+	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
 }
 
 func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+	r := &renderer{id: n.id, state: n.state, streams: n.streams}
+	t, err := r.tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}

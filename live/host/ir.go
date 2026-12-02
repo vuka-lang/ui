@@ -85,8 +85,9 @@ type Dyn struct {
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
 
-	hc  htmlCtx   // where in the markup it renders
-	tpl *Template // a call's template, once checked against a manifest's
+	hc   htmlCtx   // where in the markup it renders
+	tpl  *Template // a call's template, once checked against a manifest's
+	skey Path      // a stream node's: its rows' key, the manifest's (streams.go)
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -244,7 +245,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, stream, rows, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -332,6 +333,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TStream, TRows:
+		return d.decodeStream(m, at)
 	}
 	return nil
 }
@@ -471,6 +474,10 @@ type scope struct {
 	slots *int
 	reads map[string]bool
 	inArm bool
+
+	// the streams whose containers the component's tree renders
+	// (streams.go), shared by the scopes nested in it
+	streams map[string]bool
 }
 
 func (sc *scope) check(p Path, at string) error {
@@ -479,6 +486,9 @@ func (sc *scope) check(p Path, at string) error {
 	}
 	if sc == nil || sc.fields == nil || slices.Contains(sc.loops, p[0]) {
 		return nil
+	}
+	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindStream {
+		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
 	}
 	if _, ok := sc.fields[p[0]]; !ok {
 		if sc.tpl != nil {
@@ -531,7 +541,7 @@ func (t *Tree) analyze(at string, tk *tokenizer, sc *scope) error {
 		}
 	}
 	t.key = h.Sum64()
-	return nil
+	return t.checkStreams(at)
 }
 
 func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
@@ -622,6 +632,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TStream, TRows:
+		return d.checkStream(at, tk, sc)
 	}
 	return nil
 }
