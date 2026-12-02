@@ -61,6 +61,10 @@ type MountResult struct {
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).
 	Flash []Flash `json:"flash,omitempty"`
+	// Streams, Track and Untrack are as a StateResult's.
+	Streams map[string][]StreamOp `json:"streams,omitempty"`
+	Track   []Track               `json:"track,omitempty"`
+	Untrack []string              `json:"untrack,omitempty"`
 }
 
 // EventRequest is event's params. Args are the event's arguments as JSON
@@ -71,6 +75,10 @@ type EventRequest struct {
 	State     map[string]any `json:"state"`
 	Event     string         `json:"event"`
 	Args      []any          `json:"args"`
+	// Uploads are the completed files of the component's upload fields,
+	// by field, which the host reads with read_upload while the event
+	// runs (upload.go); absent when it holds none.
+	Uploads map[string][]UploadEntry `json:"uploads,omitempty"`
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a
@@ -101,13 +109,16 @@ type UpdateRequest struct {
 	Params    map[string]string `json:"params"`
 }
 
-// InfoRequest is info's params.
+// InfoRequest is info's params. A presence diff on a topic the instance
+// subscribes to (presence.go) is an info call too: Presence set, Data
+// null.
 type InfoRequest struct {
 	Component string         `json:"component"`
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
 	Topic     string         `json:"topic"`
 	Data      any            `json:"data"`
+	Presence  *PresenceDiff  `json:"presence,omitempty"`
 }
 
 // StateResult is the result of event, info and update. Subscribe, when
@@ -116,9 +127,17 @@ type InfoRequest struct {
 // from those it no longer lists, an empty list from every one. Absent
 // (nil), the topics stay as they are, which is all a host that didn't
 // declare the resubscribe capability may send.
+//
+// Streams are operations on the instance's streams (streams.go), by
+// field, in the order they apply; Track and Untrack change the instance's
+// presence on topics (presence.go). All three are optional, and none of
+// them is state: the engine applies them once the state is accepted.
 type StateResult struct {
-	State     map[string]any `json:"state"`
-	Subscribe []string       `json:"subscribe,omitzero"`
+	State     map[string]any        `json:"state"`
+	Subscribe []string              `json:"subscribe,omitzero"`
+	Streams   map[string][]StreamOp `json:"streams,omitempty"`
+	Track     []Track               `json:"track,omitempty"`
+	Untrack   []string              `json:"untrack,omitempty"`
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).

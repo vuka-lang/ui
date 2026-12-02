@@ -47,9 +47,16 @@ type HostComponent struct {
 	mounted bool
 
 	topics    []string // what the host's last result listed
-	newTopics bool     // topics changed since the session last read them (TopicSetter)
+	live      []string // what the session subscribes it to: topics, and presence topics (presence.go)
+	newTopics bool     // live changed since the session last read it (TopicSetter)
+
+	streams map[string]*ui.Stream[any] // its stream fields' streams (streams.go)
+	tracks  map[string]Track           // its memberships, by topic (presence.go)
+	pres    *Presence                  // its app's presence
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
+
+	ups *Uploads // its app's, for its upload fields (upload.go); nil: none kept
 }
 
 var (
@@ -104,27 +111,62 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if h.state, err = h.accept(res.State); err != nil {
+	state, err := h.accept(res.State)
+	if err != nil {
 		return err
 	}
+	ops, err := h.def.parseStreams(res.Streams)
+	if err != nil {
+		return err
+	}
+	tracks, err := h.def.parseTracks(res.Track, res.Untrack)
+	if err != nil {
+		return err
+	}
+	h.state = state
 	h.mounted = true
+	h.newStreams()
+	h.applyStreams(ops)
+	h.applyTracks(ctx, tracks, res.Untrack)
 	h.topics = slices.Clone(res.Subscribe)
-	if len(res.Subscribe) > 0 {
-		h.Subscribe(res.Subscribe...)
+	h.live = h.liveTopics()
+	if len(h.live) > 0 {
+		h.Subscribe(h.live...)
+	}
+	if h.keepsUploads() {
+		h.ups.open(h.session, h.def)
+		h.Subscribe(UploadTopic(h.session))
 	}
 	return AddFlash(ctx, res.Flash)
 }
 
+// keepsUploads reports whether the instance's upload fields are kept: its
+// component has some, and its app keeps them.
+func (h *HostComponent) keepsUploads() bool { return h.ups != nil && h.def.hasUploads() }
+
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
-func (h *HostComponent) took(res StateResult) error {
+func (h *HostComponent) took(ctx context.Context, res StateResult) error {
 	st, err := h.accept(res.State)
 	if err != nil {
 		return err
 	}
+	ops, err := h.def.parseStreams(res.Streams)
+	if err != nil {
+		return err
+	}
+	tracks, err := h.def.parseTracks(res.Track, res.Untrack)
+	if err != nil {
+		return err
+	}
 	h.state = st
-	if res.Subscribe != nil && !sameTopics(h.topics, res.Subscribe) {
-		h.topics, h.newTopics = slices.Clone(res.Subscribe), true
+	h.applyStreams(ops)
+	h.applyTracks(ctx, tracks, res.Untrack)
+	if res.Subscribe != nil {
+		h.topics = slices.Clone(res.Subscribe)
+	}
+	if live := h.liveTopics(); !sameTopics(h.live, live) {
+		h.live, h.newTopics = live, true
 	}
 	return nil
 }
@@ -143,7 +185,10 @@ func (h *HostComponent) NewTopics() ([]string, bool) {
 		return nil, false
 	}
 	h.newTopics = false
-	return slices.Clone(h.topics), true
+	if h.keepsUploads() {
+		return append(slices.Clone(h.live), UploadTopic(h.session)), true
+	}
+	return slices.Clone(h.live), true
 }
 
 // URLPatch is the message a navigation to another URL of an instance's
@@ -194,7 +239,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	if err := h.took(res); err != nil {
+	if err := h.took(ctx, res); err != nil {
 		return err
 	}
 	return AddFlash(ctx, res.Flash)
@@ -211,6 +256,18 @@ func (h *HostComponent) accept(st map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("host: %s's state: %w", h.def.Name, err)
 	}
 	m := c.(map[string]any)
+	for k, v := range m {
+		if f, ok := h.def.State[k]; ok && engineField(f) {
+			if v != nil {
+				what, by := "rows", "streams operations"
+				if f.Kind == KindPresence {
+					what, by = "members", "track and untrack"
+				}
+				return nil, fmt.Errorf("host: %s's state has %s, a %s: its %s are the engine's, which a result changes by %s", h.def.Name, k, f.Kind, what, by)
+			}
+			delete(m, k)
+		}
+	}
 	if err := h.def.checkState(m); err != nil {
 		return nil, err
 	}
@@ -225,7 +282,23 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	n := &node{t: h.def.IR, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams}
+	if h.keepsUploads() {
+		// the upload fields' values are the engine's, shown beside the
+		// host's state
+		vals, ctls := h.ups.view(h.session)
+		if len(vals) > 0 {
+			st := make(map[string]any, len(n.state)+len(vals))
+			for k, v := range n.state {
+				st[k] = v
+			}
+			for k, v := range vals {
+				st[k] = v
+			}
+			n.state, n.uploads = st, ctls
+		}
+	}
+	return n
 }
 
 // EventByName is the handler of the event name, which the host runs: nil
@@ -247,16 +320,29 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 		args = append(args, v)
 	}
 	if len(ev.Args) == 0 && (ev.Type == "submit" || ev.Form != nil) {
-		args = append(args, formObject(ev.Form))
+		form := formObject(ev.Form)
+		for k, f := range h.def.State {
+			if f.Kind == KindUpload {
+				delete(form, k) // the control's own input: the files are Uploads
+			}
+		}
+		args = append(args, form)
 	}
-	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.state, Event: name, Args: args})
-	if err != nil {
-		return err
+	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.state, Event: name, Args: args}
+	if h.keepsUploads() {
+		req.Uploads = h.ups.lend(h.session)
 	}
-	if err := h.took(res); err != nil {
-		return err
+	res, err := h.bridge.Event(ctx, req)
+	if err == nil {
+		err = h.took(ctx, res)
 	}
-	return AddFlash(ctx, res.Flash)
+	if err == nil {
+		err = AddFlash(ctx, res.Flash)
+	}
+	if h.keepsUploads() {
+		h.ups.settle(h.session, err == nil)
+	}
+	return err
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -285,16 +371,33 @@ func formObject(f url.Values) map[string]any {
 // returns the new state. msg is the published data (any JSON value, or a
 // json.RawMessage of one).
 func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any) (called bool, err error) {
+	if h.keepsUploads() && topic == UploadTopic(h.session) {
+		return true, nil // the engine's: its uploads changed, which a render shows
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			called, err = true, fmt.Errorf("host: %s's info panicked: %v", h.def.Name, r)
 		}
 	}()
-	data, err := Canon(msg)
-	if err != nil {
-		return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
+	var req InfoRequest
+	if of, ok := isPresenceTopic(topic); ok {
+		// a presence diff: the list it changed renders again, and a host
+		// subscribing to the topic is told
+		if !slices.Contains(h.topics, of) {
+			return true, nil
+		}
+		diff, err := presenceDiff(msg)
+		if err != nil {
+			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
+		}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: of, Presence: diff}
+	} else {
+		data, err := Canon(msg)
+		if err != nil {
+			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
+		}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data}
 	}
-	req := InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -316,7 +419,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		return true, err
 	}
 	sr := res.(StateResult)
-	if err := h.took(sr); err != nil {
+	if err := h.took(ctx, sr); err != nil {
 		return true, err
 	}
 	return true, AddFlash(ctx, sr.Flash)
@@ -329,12 +432,17 @@ func (h *HostComponent) KeyScope() any {
 	if h.def == nil {
 		return nil
 	}
-	return hostScope{Component: h.def.Name, State: h.state}
+	sc := hostScope{Component: h.def.Name, State: h.state}
+	if h.keepsUploads() {
+		sc.Session = h.session // its uploads are its own, and their controls
+	}
+	return sc
 }
 
 type hostScope struct {
 	Component string
 	State     map[string]any
+	Session   string
 }
 
 // Unmount tells the host the instance is gone.
@@ -343,6 +451,10 @@ func (h *HostComponent) Unmount() {
 		return
 	}
 	h.mounted = false
+	h.untrackAll(context.Background())
+	if h.keepsUploads() {
+		h.ups.close(h.session)
+	}
 	h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session})
 }
 
@@ -352,7 +464,9 @@ func (h *HostComponent) Unmount() {
 func (h *HostComponent) BroadcastKey() string {
 	k := h.def.Key
 	switch {
-	case k == nil:
+	case k == nil, h.keepsUploads():
+		// an instance with upload fields renders its own controls and
+		// files: it shares no render
 		return "\x00" + h.session
 	case k.Const != nil:
 		return h.def.Name + "\x00" + *k.Const

@@ -273,7 +273,7 @@ func (a *App) Tag(routePath string) *HostComponent {
 	if r == nil {
 		return nil
 	}
-	return New(a.comps[r.Component], a.Bridge).InLayouts(r.layouts...)
+	return a.tag(a.comps[r.Component], r.layouts)
 }
 
 // layoutsOf is r's chain, its layouts by name.
