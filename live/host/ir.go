@@ -46,6 +46,9 @@ const (
 	TJS       = "js"
 	TBind     = "bind"
 	TBindAttr = "battr"
+	// TUpload is an upload field's control: the file input the runtime
+	// sends a chosen file from (upload.go).
+	TUpload = "upload"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -68,6 +71,7 @@ const (
 //	js      {"t":"js", "on":"click", "ops":[["toggle_class",{…}], ["push",{"event":"Save"}]…]}
 //	bind    {"t":"bind", "x":<expr>}
 //	battr   {"t":"battr", "name":"hidden", "x":<expr>}
+//	upload  {"t":"upload", "field":"avatar", "class":"photo"}  (class optional)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -97,9 +101,14 @@ type Dyn struct {
 	Ops  []Op   `json:"-"`
 	X    *Expr  `json:"-"`
 	Name string `json:"-"`
+	// an upload's: the upload field it is the control of, and the classes
+	// its box adds
+	Field string `json:"field,omitempty"`
+	Class string `json:"class,omitempty"`
 
-	hc  htmlCtx   // where in the markup it renders
-	tpl *Template // a call's template, once checked against a manifest's
+	hc   htmlCtx   // where in the markup it renders
+	tpl  *Template // a call's template, once checked against a manifest's
+	skey Path      // a stream node's: its rows' key, the manifest's (streams.go)
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -249,6 +258,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TJS:       {[]string{"t", "on", "ops"}, nil},
 	TBind:     {[]string{"t", "x"}, nil},
 	TBindAttr: {[]string{"t", "name", "x"}, nil},
+	TUpload:   {[]string{"t", "field"}, []string{"class"}},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -260,7 +270,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -350,6 +360,20 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeCall(m, at)
 	case TJS, TBind, TBindAttr:
 		return d.decodeChain(m, at)
+	case TUpload:
+		if err := str("field", &d.Field); err != nil {
+			return err
+		}
+		if !isIdent(d.Field) {
+			return fmt.Errorf("%s.field: %q isn't a state field's name", at, d.Field)
+		}
+		if _, ok := m["class"]; ok {
+			if err := str("class", &d.Class); err != nil {
+				return err
+			}
+		}
+	case TStream, TRows:
+		return d.decodeStream(m, at)
 	}
 	return nil
 }
@@ -489,6 +513,11 @@ type scope struct {
 	slots *int
 	reads map[string]bool
 	inArm bool
+
+	noVars bool // an error page's tree (errorpage.go): no engine variables
+	// the streams whose containers the component's tree renders
+	// (streams.go), shared by the scopes nested in it
+	streams map[string]bool
 }
 
 func (sc *scope) check(p Path, at string) error {
@@ -500,7 +529,17 @@ func (sc *scope) check(p Path, at string) error {
 	}
 	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindSignal {
 		return fmt.Errorf("%s: path %s: %s is a signal, which the browser keeps: read it with a bind or battr node, write it with a js node's state ops", at, strings.Join(p, "."), p[0])
-	} else if !ok {
+	}
+	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindStream {
+		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
+	}
+	if _, ok := sc.fields[p[0]]; !ok {
+		if !sc.noVars && isEngineVar(p[0]) {
+			return nil
+		}
+		if sc.noVars {
+			return fmt.Errorf("%s: path %s: an error page reads status, statusText and message, not %q", at, strings.Join(p, "."), p[0])
+		}
 		if sc.tpl != nil {
 			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
 		}
@@ -551,7 +590,7 @@ func (t *Tree) analyze(at string, tk *tokenizer, sc *scope) error {
 		}
 	}
 	t.key = h.Sum64()
-	return nil
+	return t.checkStreams(at)
 }
 
 func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
@@ -644,6 +683,10 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkChildren(at, tk, sc)
 	case TJS, TBind, TBindAttr:
 		return d.checkChain(at, tk, sc)
+	case TUpload:
+		return d.checkUpload(at, tk, sc)
+	case TStream, TRows:
+		return d.checkStream(at, tk, sc)
 	}
 	return nil
 }
