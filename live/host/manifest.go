@@ -71,6 +71,13 @@ const (
 	KindFloat  Kind = "float"
 	KindBool   Kind = "bool"
 	KindAny    Kind = "any"
+	// KindStream is a stream (streams.go): rows the engine sends once and
+	// forgets, which the host changes by operations in its results, never
+	// in its state.
+	KindStream Kind = "stream"
+	// KindPresence is a presence list (presence.go): the members of a
+	// topic, which the engine puts in the state it renders.
+	KindPresence Kind = "presence"
 )
 
 // StateField is a field of a component's state: its kind, and URL, the
@@ -78,6 +85,17 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// A stream's: Key, the path in a row of its key, which its row's
+	// element renders in data-vk-row; Limit, the most rows the browser
+	// keeps (0: no limit), and Trim, the end the limit trims ("start",
+	// "end"; "": the end away from where rows go in), as the stream starts
+	// at each mount.
+	Key   Path   `json:"key,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	Trim  string `json:"trim,omitempty"`
+	// A presence list's: the topic whose members it holds, a const or the
+	// text of the state at a path.
+	Topic *Key `json:"topic,omitempty"`
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -280,9 +298,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	c.urls = nil
 	for name, f := range c.State {
 		switch f.Kind {
-		case KindString, KindInt, KindFloat, KindBool, KindAny:
+		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence:
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool or any", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, stream or presence", at, name, f.Kind)
+		}
+		if err := c.checkField(at+".state."+name, f); err != nil {
+			return err
 		}
 		if f.URL == "" {
 			continue

@@ -47,7 +47,12 @@ type HostComponent struct {
 	mounted bool
 
 	topics    []string // what the host's last result listed
-	newTopics bool     // topics changed since the session last read them (TopicSetter)
+	live      []string // what the session subscribes it to: topics, and presence topics (presence.go)
+	newTopics bool     // live changed since the session last read it (TopicSetter)
+
+	streams map[string]*ui.Stream[any] // its stream fields' streams (streams.go)
+	tracks  map[string]Track           // its memberships, by topic (presence.go)
+	pres    *Presence                  // its app's presence
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
 }
@@ -104,27 +109,54 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if h.state, err = h.accept(res.State); err != nil {
+	state, err := h.accept(res.State)
+	if err != nil {
 		return err
 	}
+	ops, err := h.def.parseStreams(res.Streams)
+	if err != nil {
+		return err
+	}
+	tracks, err := h.def.parseTracks(res.Track, res.Untrack)
+	if err != nil {
+		return err
+	}
+	h.state = state
 	h.mounted = true
+	h.newStreams()
+	h.applyStreams(ops)
+	h.applyTracks(ctx, tracks, res.Untrack)
 	h.topics = slices.Clone(res.Subscribe)
-	if len(res.Subscribe) > 0 {
-		h.Subscribe(res.Subscribe...)
+	h.live = h.liveTopics()
+	if len(h.live) > 0 {
+		h.Subscribe(h.live...)
 	}
 	return nil
 }
 
 // took takes a result of event, info or update: its state, and its
 // topics when it lists them.
-func (h *HostComponent) took(res StateResult) error {
+func (h *HostComponent) took(ctx context.Context, res StateResult) error {
 	st, err := h.accept(res.State)
 	if err != nil {
 		return err
 	}
+	ops, err := h.def.parseStreams(res.Streams)
+	if err != nil {
+		return err
+	}
+	tracks, err := h.def.parseTracks(res.Track, res.Untrack)
+	if err != nil {
+		return err
+	}
 	h.state = st
-	if res.Subscribe != nil && !sameTopics(h.topics, res.Subscribe) {
-		h.topics, h.newTopics = slices.Clone(res.Subscribe), true
+	h.applyStreams(ops)
+	h.applyTracks(ctx, tracks, res.Untrack)
+	if res.Subscribe != nil {
+		h.topics = slices.Clone(res.Subscribe)
+	}
+	if live := h.liveTopics(); !sameTopics(h.live, live) {
+		h.live, h.newTopics = live, true
 	}
 	return nil
 }
@@ -143,7 +175,7 @@ func (h *HostComponent) NewTopics() ([]string, bool) {
 		return nil, false
 	}
 	h.newTopics = false
-	return slices.Clone(h.topics), true
+	return slices.Clone(h.live), true
 }
 
 // URLPatch is the message a navigation to another URL of an instance's
@@ -194,7 +226,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	return h.took(ctx, res)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -208,6 +240,18 @@ func (h *HostComponent) accept(st map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("host: %s's state: %w", h.def.Name, err)
 	}
 	m := c.(map[string]any)
+	for k, v := range m {
+		if f, ok := h.def.State[k]; ok && engineField(f) {
+			if v != nil {
+				what, by := "rows", "streams operations"
+				if f.Kind == KindPresence {
+					what, by = "members", "track and untrack"
+				}
+				return nil, fmt.Errorf("host: %s's state has %s, a %s: its %s are the engine's, which a result changes by %s", h.def.Name, k, f.Kind, what, by)
+			}
+			delete(m, k)
+		}
+	}
 	if err := h.def.checkState(m); err != nil {
 		return nil, err
 	}
@@ -222,7 +266,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	return &node{t: h.def.IR, state: h.state, id: h.ID(), layouts: h.layouts}
+	return &node{t: h.def.IR, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams}
 }
 
 // EventByName is the handler of the event name, which the host runs: nil
@@ -250,7 +294,7 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	return h.took(ctx, res)
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -284,11 +328,25 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 			called, err = true, fmt.Errorf("host: %s's info panicked: %v", h.def.Name, r)
 		}
 	}()
-	data, err := Canon(msg)
-	if err != nil {
-		return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
+	var req InfoRequest
+	if of, ok := isPresenceTopic(topic); ok {
+		// a presence diff: the list it changed renders again, and a host
+		// subscribing to the topic is told
+		if !slices.Contains(h.topics, of) {
+			return true, nil
+		}
+		diff, err := presenceDiff(msg)
+		if err != nil {
+			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
+		}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: of, Presence: diff}
+	} else {
+		data, err := Canon(msg)
+		if err != nil {
+			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
+		}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data}
 	}
-	req := InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -309,7 +367,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(res.(StateResult))
+	return true, h.took(ctx, res.(StateResult))
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding
@@ -333,6 +391,7 @@ func (h *HostComponent) Unmount() {
 		return
 	}
 	h.mounted = false
+	h.untrackAll(context.Background())
 	h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session})
 }
 
