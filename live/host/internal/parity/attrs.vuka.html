@@ -1,0 +1,17 @@
+<script lang="go">
+package parity
+
+// Attrs is the Go page of the host parity case attrs: its markup is
+// testdata/parity/parity_attrs.vuka.html's, its fields capitalized.
+type Attrs struct {
+	Busy  bool
+	N     int
+	Name  string
+	Open  bool
+	Note  string
+	Items []string
+	Link  string
+}
+</script>
+
+<form><button disabled={Busy} aria-busy={Busy} aria-current={N == 1} title?={Name} data-n={N + 1} hidden={!Open}>Save</button><input value={Name} placeholder={Note} maxlength?={N} required={len(Items) > 0}/><a href={Link} data-x={N - 1}>go</a></form>

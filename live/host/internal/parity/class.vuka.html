@@ -1,0 +1,14 @@
+<script lang="go">
+package parity
+
+// Class is the Go page of the host parity case class: its markup is
+// testdata/parity/parity_class.vuka.html's, its fields capitalized.
+type Class struct {
+	On   bool
+	N    int
+	Tone string
+	Busy bool
+}
+</script>
+
+<div><p class="b a" class:on={On} class:off={!On && N > 2} class:x>1</p><p class={Tone} class:pinned>2</p><p class="row {Tone}" class:on={On} class:row={!Busy}>3</p><p class="z" class:on={On}>4</p></div>

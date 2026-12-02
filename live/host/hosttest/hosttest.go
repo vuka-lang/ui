@@ -37,6 +37,9 @@ type Behavior struct {
 	Results map[string]func(state map[string]any, args []any) (host.StateResult, error)
 	// InfoResult, when set, is asked in place of Info: a whole result.
 	InfoResult func(state map[string]any, topic string, data any) (host.StateResult, error)
+	// Uploads are events that read the event's files (uploads.go), by
+	// name, beside Events.
+	Uploads map[string]func(state map[string]any, args []any, files Files) (map[string]any, error)
 }
 
 // Call is one call the engine made.
@@ -51,6 +54,7 @@ type Call struct {
 	Topic     string
 	Data      any
 	Params    map[string]string
+	Uploads   map[string][]host.UploadEntry // an event's
 }
 
 // Fake is the in-memory host: a HostBridge running Behaviors by component
@@ -58,6 +62,10 @@ type Call struct {
 // not.
 type Fake struct {
 	Behaviors map[string]Behavior
+	// ReadUpload is the engine's read_upload, which the Uploads events
+	// read their files with: the app's Uploads().Read in memory, the call
+	// over a socket.
+	ReadUpload func(host.ReadUploadRequest) (host.ReadUploadResult, error)
 
 	mu    sync.Mutex
 	calls []Call
@@ -134,7 +142,7 @@ func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult
 }
 
 func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult, error) {
-	f.record(Call{Method: "event", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Event, Args: req.Args})
+	f.record(Call{Method: "event", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Event, Args: req.Args, Uploads: req.Uploads})
 	b, err := f.behavior(req.Component)
 	if err != nil {
 		return host.StateResult{}, err
@@ -146,11 +154,21 @@ func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult
 		}
 		return res, nil
 	}
+	if uh := b.Uploads[req.Event]; uh != nil {
+		st, err := uh(copyState(req.State), req.Args, Files{Entries: req.Uploads, read: f.ReadUpload})
+		if err != nil {
+			return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+		}
+		return f.result(b, st), nil
+	}
 	h := b.Events[req.Event]
 	if h == nil {
 		return host.StateResult{}, &host.Error{Code: "unknown_event", Message: "no handler " + req.Event}
 	}
 	st, err := h(copyState(req.State), req.Args)
+	if inv, ok := err.(*Invalid); ok {
+		return invalid(req.State, inv), nil
+	}
 	if err != nil {
 		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
 	}

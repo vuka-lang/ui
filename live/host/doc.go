@@ -14,7 +14,10 @@
 // A manifest's templates are the host build's stateless template
 // components: a tree's call node renders one as a tree of its own, its
 // statics the template's whatever calls it, its args and children read in
-// the caller's scope (template.go).
+// the caller's scope (template.go). An island node places a browser
+// component the host build's islands directory holds, rendering the host
+// element ui.MountIsland renders for a Go page's island; the manifest's
+// islands name the directory they are built into (island.go).
 //
 // The package is transport-free: the protocol client speaking HostBridge
 // over a socket belongs to the serving binary, and tests use

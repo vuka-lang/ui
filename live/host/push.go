@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"unicode"
 
@@ -20,9 +23,11 @@ import (
 // the engine runs them in the browser once the reply is applied, as a Go
 // handler's pushed commands run, in this order: the commands, the events,
 // then the move (patch or navigate). They are checked before the result's
-// state is taken: a result pushing what the engine refuses — a URL a
-// script mustn't load (javascript:, data:, …), an op the runtime hasn't —
-// fails the call as an error reply, the instance keeping its state.
+// state is taken: a result pushing what the engine refuses — an op the
+// runtime hasn't, an event handler's attribute — fails the call as an
+// error reply, the instance keeping its state. A move (navigate, patch) to
+// a URL a script mustn't load (javascript:, data:, …) is dropped and the
+// call goes on, as a Go handler's redirect to one is; development logs it.
 
 // Pushes are a result's pushes. All are optional.
 type Pushes struct {
@@ -112,11 +117,15 @@ func (h *HostComponent) checkPushes(p Pushes, event bool, what string) (*pushed,
 			return nil, fail("js: want a list of ops, [name, {args}]: %v", err)
 		}
 		for i, r := range raw {
-			if err := checkOp(r); err != nil {
+			if err := checkPushedOp(r); err != nil {
+				if errors.Is(err, errUnsafeMove) {
+					devDropped("host: %s's %s result: js[%d]: %v: dropped, as a Go handler's is", h.def.Name, what, i, err)
+					continue
+				}
 				return nil, fail("js[%d]: %v", i, err)
 			}
+			ops = append(ops, r)
 		}
-		ops = append(ops, raw...)
 	}
 	for i, e := range p.Events {
 		if err := eventName(e.Name); err != nil {
@@ -137,8 +146,14 @@ func (h *HostComponent) checkPushes(p Pushes, event bool, what string) (*pushed,
 		if m.mv == nil {
 			continue
 		}
-		if m.mv.URL == "" || !ui.LoadableURL(m.mv.URL) {
-			return nil, fail("%s to %q: a URL a script mustn't load; a path or an http or https URL", m.name, m.mv.URL)
+		if m.mv.URL == "" {
+			return nil, fail("%s: a move names its URL (url)", m.name)
+		}
+		if !ui.LoadableURL(m.mv.URL) {
+			// dropped, as a Go handler's redirect to such a URL is
+			// (live.Session) and the runtime refuses a sanitized one
+			devDropped("host: %s's %s result: %s to %q dropped: a URL a script mustn't load; a path or an http or https URL", h.def.Name, what, m.name, m.mv.URL)
+			continue
 		}
 		args := map[string]any{"href": m.mv.URL}
 		if m.mv.Replace {
@@ -166,10 +181,23 @@ func op(name string, args map[string]any) json.RawMessage {
 	return j
 }
 
-// checkOp checks one op of a result's js: [name, {args}], an op the
+// errUnsafeMove is a pushed move (navigate, patch) to a URL a script
+// mustn't load: the move is dropped, as a Go handler's redirect to one is,
+// and the call goes on.
+var errUnsafeMove = errors.New("a URL a script mustn't load")
+
+// devDropped logs, in development (VUKA_ENV=development, VUKA_DEV=1,
+// under vuka run), what a result pushed and the engine dropped.
+func devDropped(format string, args ...any) {
+	if os.Getenv("VUKA_ENV") == "development" || os.Getenv("VUKA_DEV") == "1" || os.Getenv("VUKA_DEV_DIR") != "" {
+		log.Printf(format, args...)
+	}
+}
+
+// checkPushedOp checks one op of a result's js: [name, {args}], an op the
 // runtime has and a host's pushes take, its URLs ones a script may load
 // and its attributes none an event handler or srcdoc is.
-func checkOp(raw json.RawMessage) error {
+func checkPushedOp(raw json.RawMessage) error {
 	var parts []json.RawMessage
 	if err := json.Unmarshal(raw, &parts); err != nil || len(parts) != 2 {
 		return fmt.Errorf("an op is [name, {args}], not %s", short(raw))
@@ -193,7 +221,7 @@ func checkOp(raw json.RawMessage) error {
 	switch name {
 	case "navigate", "patch":
 		if h := str("href"); !ui.LoadableURL(h) {
-			return fmt.Errorf("%s to %q: a URL a script mustn't load", name, h)
+			return fmt.Errorf("%s to %q: %w", name, h, errUnsafeMove)
 		}
 	case "set_attr", "remove_attr", "toggle_attr":
 		n := strings.ToLower(str("name"))
@@ -213,14 +241,6 @@ func checkOp(raw json.RawMessage) error {
 		}
 	}
 	return nil
-}
-
-func urlAttrName(n string) bool {
-	switch n {
-	case "href", "src", "action", "formaction", "xlink:href", "poster", "data":
-		return true
-	}
-	return false
 }
 
 // eventName checks a pushed event's name: what a CustomEvent may be

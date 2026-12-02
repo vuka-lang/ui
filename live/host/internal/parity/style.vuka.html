@@ -1,0 +1,13 @@
+<script lang="go">
+package parity
+
+// Style is the Go page of the host parity case style: its markup is
+// testdata/parity/parity_style.vuka.html's, its fields capitalized.
+type Style struct {
+	W string
+	N int
+	C string
+}
+</script>
+
+<div><p style="color: red" title="t" style:--w={W} style:width="2em">1</p><p style:--n={N + 1} style:--c={C}>2</p><p data-a="a" style:--w={W + "px"}>3</p></div>

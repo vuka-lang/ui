@@ -15,8 +15,8 @@ import (
 // update moves the page, runs commands and fires events once the reply is
 // applied, as a Go handler's PushNavigate, PushPatch, PushJS and
 // PushEvent do; an event's result is the patch's, which a push's Success
-// reads. What a script mustn't load is refused, the instance keeping its
-// state.
+// reads. A move to a URL a script mustn't load is dropped, as a Go
+// handler's redirect to one is, and the call goes on.
 
 const pushManifest = `{
   "v": 0,
@@ -26,7 +26,7 @@ const pushManifest = `{
     "name": "Note",
     "ir": {"s": ["<main><p>", "</p></main>"], "d": [{"t": "v", "p": ["count"], "esc": "text"}]},
     "state": {"id": {"kind": "int", "url": "id"}, "count": {"kind": "int"}},
-    "events": ["Save", "Next", "Bad", "Ping", "Calc", "Obj", "Cmds", "BadCmd", "Both", "Sanitized"]
+    "events": ["Save", "Next", "Bad", "Ping", "Calc", "Obj", "Cmds", "BadCmd", "Both", "Sanitized", "BadNav"]
   }]
 }`
 
@@ -85,6 +85,7 @@ func TestHostPushes(t *testing.T) {
 		"BadCmd":    r(host.Pushes{JS: json.RawMessage(`[["push",{"event":"Save"}]]`)}),
 		"Both":      r(host.Pushes{Navigate: &host.Move{URL: "/a"}, Patch: &host.Move{URL: "/b"}}),
 		"Sanitized": r(host.Pushes{JS: json.RawMessage(`[["set_attr",{"name":"href","value":"data:text/html,x"}]]`)}),
+		"BadNav":    r(host.Pushes{JS: json.RawMessage(`[["navigate",{"href":"javascript:alert(1)"}],["hide",{}]]`)}),
 	})
 	c := hostClient(t, app, "/notes/7")
 	ev := func(name string) live.ServerMessage {
@@ -107,10 +108,14 @@ func TestHostPushes(t *testing.T) {
 		t.Fatalf("Next: %s", pushedOps(t, m))
 	}
 
-	// a URL a script mustn't load: an error reply, the state kept
+	// a URL a script mustn't load: the move dropped, as a Go handler's
+	// redirect to one is; the state taken
 	m = ev("Bad")
-	if m.Error == "" || len(m.JS) != 0 || !strings.Contains(c.HTML(), "<p>2</p>") {
+	if m.Error != "" || len(m.JS) != 0 || !strings.Contains(c.HTML(), "<p>3</p>") {
 		t.Fatalf("Bad: %+v %s", m, c.HTML())
+	}
+	if got := pushedOps(t, ev("BadNav")); got != `[["hide",{}]]` {
+		t.Fatalf("BadNav: %s", got)
 	}
 
 	// an event: PushEvent's vk:event, and the event itself, bubbling
@@ -164,12 +169,16 @@ func TestHostPushChecks(t *testing.T) {
 		{host.Pushes{JS: json.RawMessage(`{"x":1}`)}, "a list of ops"},
 		{host.Pushes{Events: []host.PushedEvent{{Name: "vk:error"}}}, "the runtime's"},
 		{host.Pushes{Events: []host.PushedEvent{{Name: "a b"}}}, "no spaces"},
-		{host.Pushes{Patch: &host.Move{URL: "data:text/html,x"}}, "mustn't load"},
+		{host.Pushes{Patch: &host.Move{URL: ""}}, "names its URL"},
 	} {
 		err := host.CheckPushes(tc.p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: %v, want %q", tc.p, err, tc.want)
 		}
+	}
+	// a move to a URL a script mustn't load is dropped, not refused
+	if err := host.CheckPushes(host.Pushes{Patch: &host.Move{URL: "data:text/html,x"}}); err != nil {
+		t.Errorf("an unsafe patch: %v, want it dropped", err)
 	}
 	if err := host.CheckPushes(host.Pushes{Result: json.RawMessage(`1`)}); err == nil || !strings.Contains(err.Error(), "an event's") {
 		t.Errorf("a result outside an event: %v", err)
