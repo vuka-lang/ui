@@ -160,7 +160,7 @@ func checkOp(o Op, at string) error {
 			switch a.K {
 			case "event":
 			case "args":
-				if _, err := decodeArgs(a.V, at+".args"); err != nil {
+				if _, err := decodeChainArgs(a.V, at+".args"); err != nil {
 					return err
 				}
 			case "before", "on_ok", "on_error", "after":
@@ -220,7 +220,7 @@ func checkOp(o Op, at string) error {
 		}
 	case "call":
 		if v, ok := o.get("args"); ok {
-			if _, err := decodeArgs(v, at+".args"); err != nil {
+			if _, err := decodeChainArgs(v, at+".args"); err != nil {
 				return err
 			}
 		}
@@ -244,7 +244,7 @@ type arg struct {
 	read json.RawMessage // {"$read": …} as it is
 }
 
-func decodeArgs(raw json.RawMessage, at string) ([]arg, error) {
+func decodeChainArgs(raw json.RawMessage, at string) ([]arg, error) {
 	var list []json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, fmt.Errorf("%s: want a list: %v", at, err)
@@ -392,7 +392,7 @@ func checkOps(ops []Op, at string, sc *scope) error {
 				return fmt.Errorf("%s: event %q isn't one the component declares (events)", oat, name)
 			}
 			if v, ok := o.get("args"); ok {
-				args, _ := decodeArgs(v, oat)
+				args, _ := decodeChainArgs(v, oat)
 				for j, a := range args {
 					if a.read == nil && !a.op.IsLit {
 						if err := sc.check(a.op.P, fmt.Sprintf("%s.args[%d]", oat, j)); err != nil {
@@ -431,7 +431,7 @@ func checkOps(ops []Op, at string, sc *scope) error {
 			}
 			var args []arg
 			if o.Name == "call" {
-				args, _ = decodeArgs(v, oat)
+				args, _ = decodeChainArgs(v, oat)
 			} else {
 				a, _ := decodeArg(v, oat)
 				args = []arg{a}
@@ -809,7 +809,7 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 			switch a.K {
 			case "event":
 			case "args":
-				args, _ := decodeArgs(a.V, "args")
+				args, _ := decodeChainArgs(a.V, "args")
 				vals, err := r.args(args)
 				if err != nil {
 					return nil, err
@@ -869,7 +869,7 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 				return nil, err
 			}
 		case o.Name == "call" && a.K == "args":
-			args, _ := decodeArgs(a.V, "args")
+			args, _ := decodeChainArgs(a.V, "args")
 			vals, err := r.args(args)
 			if err != nil {
 				return nil, err

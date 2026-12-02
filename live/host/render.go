@@ -129,6 +129,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.loop(d)
 	case TSend:
 		return r.send(d)
+	case TBindValue:
+		return r.bindValue(d) // bind.go
 	case TCall:
 		return r.call(d)
 	case TChildren:
@@ -265,6 +267,9 @@ func (r *renderer) send(d *Dyn) (any, error) {
 }
 
 func (r *renderer) operand(o Operand) any {
+	if o.El != nil {
+		return o.El.marker() // bind.go: the browser reads it as the event fires
+	}
 	if o.IsLit {
 		return o.Lit
 	}
