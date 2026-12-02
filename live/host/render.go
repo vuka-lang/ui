@@ -28,7 +28,7 @@ import (
 // encoding/json decodes it (map[string]any, []any, float64, string, bool,
 // nil); other Go values are read as their JSON.
 func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
-	r := &renderer{id: id, state: state}
+	r := &renderer{id: id, state: state, ctx: context.Background()}
 	return r.tree(t)
 }
 
@@ -55,6 +55,9 @@ type renderer struct {
 	// its component's events by name, which a kit node's callbacks run
 	// (kit.go); nil outside a session
 	events func(ctx context.Context, name string, args []any) error
+
+	of  ui.Deferring // the instance whose groups an await shows (await.go); nil outside one
+	def *Component   // its component
 
 	cvars map[string]*ContextVar // the template variables a path may read (context.go)
 	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
@@ -155,6 +158,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.kit(d)
 	case TChildren:
 		return r.children()
+	case TAwait:
+		return r.await(d)
 	case TExpr, TAttr, TStyle:
 		return r.exprNode(d)
 	case TUpload:
@@ -566,6 +571,7 @@ type node struct {
 	cvars   map[string]*ContextVar
 	events  func(ctx context.Context, name string, args []any) error
 	page    any // what ["$page", …] reads (page.go); nil: nothing
+	of      *HostComponent
 
 	comp  string               // the component's name
 	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
@@ -584,6 +590,9 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
 	if n.def != nil {
 		r.sigs = n.def.signals
+	}
+	if n.of != nil {
+		r.of, r.def = n.of, n.of.def
 	}
 	t, err := r.tree(n.t)
 	if err == nil && len(n.forms) > 0 {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/vuka-lang/ui/v2"
 )
 
 // The component manifest (vuka-lang/vuka docs/design/host-engine.md, "The
@@ -79,6 +81,9 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// Deferred are its deferred groups, by name: fields of its state
+	// loaded after its first render (deferred.go).
+	Deferred map[string]*DeferredGroup `json:"deferred,omitempty"`
 	// Title and Crumbs are the page's title and breadcrumbs, read from
 	// its URL fields (page.go).
 	Title  *Text      `json:"title,omitempty"`
@@ -87,10 +92,12 @@ type Component struct {
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
 
-	events  map[string]bool
-	urls    []urlField             // the fields bound from the URL, by name
-	signals map[string]StateField  // the fields of kind signal
-	vars    map[string]*ContextVar // the manifest's (Manifest.Vars)
+	events      map[string]bool
+	urls        []urlField             // the fields bound from the URL, by name
+	signals     map[string]StateField  // the fields of kind signal
+	vars        map[string]*ContextVar // the manifest's (Manifest.Vars)
+	deferredOf  map[string]string      // its deferred fields, by the group each loads in
+	deferGroups []ui.DeferGroup        // its groups, by name
 }
 
 // Kind is a state field's kind.
@@ -220,13 +227,14 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	m.Islands = islands
 	for i, rc := range raw.Components {
 		var c struct {
-			Name   string                `json:"name"`
-			IR     json.RawMessage       `json:"ir"`
-			State  map[string]StateField `json:"state"`
-			Events []string              `json:"events"`
-			Key    json.RawMessage       `json:"key"`
-			Title  json.RawMessage       `json:"title"`
-			Crumbs json.RawMessage       `json:"crumbs"`
+			Name     string                    `json:"name"`
+			IR       json.RawMessage           `json:"ir"`
+			State    map[string]StateField     `json:"state"`
+			Events   []string                  `json:"events"`
+			Key      json.RawMessage           `json:"key"`
+			Deferred map[string]*DeferredGroup `json:"deferred"`
+			Title    json.RawMessage           `json:"title"`
+			Crumbs   json.RawMessage           `json:"crumbs"`
 			// bind.go
 			OnChange bool `json:"on_change"`
 		}
@@ -237,7 +245,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, OnChange: c.OnChange}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -476,6 +484,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			}
 		}
 	}
+	if err := c.checkDeferred(at); err != nil {
+		return err
+	}
 	if err := c.checkPage(at); err != nil {
 		return err
 	}
@@ -483,7 +494,14 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	if err := c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars}); err != nil {
+	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}}
+	if sc.deferred == nil {
+		sc.deferred = map[string]string{}
+	}
+	for g := range c.Deferred {
+		sc.groups[g] = true
+	}
+	if err := c.IR.compile(at+".ir", sc); err != nil {
 		return err
 	}
 	placeIslands(c.IR, c.Name)
