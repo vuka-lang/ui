@@ -41,6 +41,11 @@ const (
 	// TSlot is a layout's slot: where the page, or the next layout of a
 	// route's chain, renders (layout.go).
 	TSlot = "slot"
+	// a chain of JS commands, a binding of signals between tags, and an
+	// attribute binding them (signal.go)
+	TJS       = "js"
+	TBind     = "bind"
+	TBindAttr = "battr"
 	// TUpload is an upload field's control: the file input the runtime
 	// sends a chosen file from (upload.go).
 	TUpload = "upload"
@@ -63,6 +68,9 @@ const (
 //	call    {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>}, "children":<tree-or-null>}
 //	children {"t":"children"}
 //	slot    {"t":"slot"}  (a layout's alone: Layout)
+//	js      {"t":"js", "on":"click", "ops":[["toggle_class",{…}], ["push",{"event":"Save"}]…]}
+//	bind    {"t":"bind", "x":<expr>}
+//	battr   {"t":"battr", "name":"hidden", "x":<expr>}
 //	upload  {"t":"upload", "field":"avatar", "class":"photo"}  (class optional)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
@@ -88,6 +96,11 @@ type Dyn struct {
 	Component string             `json:"component,omitempty"`
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
+	// a js node's commands; a bind's or a battr's expression, and a
+	// battr's attribute (signal.go)
+	Ops  []Op   `json:"-"`
+	X    *Expr  `json:"-"`
+	Name string `json:"-"`
 	// an upload's: the upload field it is the control of, and the classes
 	// its box adds
 	Field string `json:"field,omitempty"`
@@ -235,14 +248,17 @@ func decodeTree(data []byte, at string) (*Tree, error) {
 
 // nodeFields are each node type's fields, the required first.
 var nodeFields = map[string]struct{ required, optional []string }{
-	TValue:  {[]string{"t", "p", "esc"}, nil},
-	TCat:    {[]string{"t", "parts"}, nil},
-	TIf:     {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:    {[]string{"t", "over", "as", "tree"}, []string{"key"}},
-	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
-	TSubmit: {[]string{"t", "event"}, []string{"on"}},
-	TSlot:   {[]string{"t"}, nil},
-	TUpload: {[]string{"t", "field"}, []string{"class"}},
+	TValue:    {[]string{"t", "p", "esc"}, nil},
+	TCat:      {[]string{"t", "parts"}, nil},
+	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
+	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key"}},
+	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
+	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
+	TSlot:     {[]string{"t"}, nil},
+	TJS:       {[]string{"t", "on", "ops"}, nil},
+	TBind:     {[]string{"t", "x"}, nil},
+	TBindAttr: {[]string{"t", "name", "x"}, nil},
+	TUpload:   {[]string{"t", "field"}, []string{"class"}},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -254,7 +270,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, upload, stream, rows, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, js, bind, battr, call, children, upload, stream, rows, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -342,6 +358,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TJS, TBind, TBindAttr:
+		return d.decodeChain(m, at)
 	case TUpload:
 		if err := str("field", &d.Field); err != nil {
 			return err
@@ -509,6 +527,9 @@ func (sc *scope) check(p Path, at string) error {
 	if sc == nil || sc.fields == nil || slices.Contains(sc.loops, p[0]) {
 		return nil
 	}
+	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindSignal {
+		return fmt.Errorf("%s: path %s: %s is a signal, which the browser keeps: read it with a bind or battr node, write it with a js node's state ops", at, strings.Join(p, "."), p[0])
+	}
 	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindStream {
 		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
 	}
@@ -660,6 +681,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TJS, TBind, TBindAttr:
+		return d.checkChain(at, tk, sc)
 	case TUpload:
 		return d.checkUpload(at, tk, sc)
 	case TStream, TRows:

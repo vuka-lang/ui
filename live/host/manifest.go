@@ -60,8 +60,9 @@ type Component struct {
 	// never shared.
 	Key *Key `json:"key,omitempty"`
 
-	events map[string]bool
-	urls   []urlField // the fields bound from the URL, by name
+	events  map[string]bool
+	urls    []urlField            // the fields bound from the URL, by name
+	signals map[string]StateField // the fields of kind signal
 }
 
 // Kind is a state field's kind.
@@ -73,6 +74,10 @@ const (
 	KindFloat  Kind = "float"
 	KindBool   Kind = "bool"
 	KindAny    Kind = "any"
+	// KindSignal is a browser signal: the browser keeps it, from Initial,
+	// and the host never sees it — it is in no state the engine sends or
+	// takes (signal.go).
+	KindSignal Kind = "signal"
 	// KindUpload is an upload field: files a visitor sends, which the
 	// engine keeps and shows, and the host reads in its events (upload.go).
 	KindUpload Kind = "upload"
@@ -90,6 +95,9 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// Initial is a signal's value before the browser writes it: any JSON
+	// (null when absent).
+	Initial any `json:"initial,omitempty"`
 	// An upload field's (KindUpload): what it accepts, as the HTML
 	// attribute lists it; the largest file in bytes (DefaultUploadMax when
 	// 0); how many files it holds at once (1 when 0).
@@ -314,18 +322,40 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	}
 	params := map[string]string{}
 	c.urls = nil
+	c.signals = map[string]StateField{}
 	for name, f := range c.State {
 		switch f.Kind {
 		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence:
 			if f.Accept != "" || f.MaxSize != 0 || f.MaxEntries != 0 {
 				return fmt.Errorf("%s.state.%s: accept, max_size and max_entries are an upload field's, and this one is %s", at, name, f.Kind)
 			}
+			if f.Initial != nil {
+				return fmt.Errorf("%s.state.%s: initial is a signal's; a %s field's value is the host's", at, name, f.Kind)
+			}
 		case KindUpload:
 			if err := f.checkUpload(); err != nil {
 				return fmt.Errorf("%s.state.%s: %v", at, name, err)
 			}
+			if f.Initial != nil {
+				return fmt.Errorf("%s.state.%s: initial is a signal's; a %s field's value is the host's", at, name, f.Kind)
+			}
+		case KindSignal:
+			if f.URL != "" {
+				return fmt.Errorf("%s.state.%s: a signal binds from no URL: the browser keeps it", at, name)
+			}
+			if err := c.checkField(at+".state."+name, f); err != nil {
+				return err
+			}
+			v, err := Canon(f.Initial)
+			if err != nil {
+				return fmt.Errorf("%s.state.%s.initial: %v", at, name, err)
+			}
+			f.Initial = v
+			c.State[name] = f
+			c.signals[name] = f
+			continue
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, stream, presence or upload", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, signal, stream, presence or upload", at, name, f.Kind)
 		}
 		if err := c.checkField(at+".state."+name, f); err != nil {
 			return err
@@ -345,8 +375,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			return fmt.Errorf("%s.key: a key has const or path, one of them", at)
 		}
 		if c.Key.Path != nil {
-			if _, ok := c.State[c.Key.Path[0]]; !ok {
+			f, ok := c.State[c.Key.Path[0]]
+			if !ok {
 				return fmt.Errorf("%s.key.path: the state declares no field %q", at, c.Key.Path[0])
+			}
+			if f.Kind == KindSignal {
+				return fmt.Errorf("%s.key.path: %s is a signal, which the browser keeps: a key is the host's state", at, c.Key.Path[0])
 			}
 		}
 	}
@@ -380,6 +414,9 @@ func (c *Component) checkState(st map[string]any) error {
 		f, ok := c.State[k]
 		if !ok {
 			return fmt.Errorf("host: %s's state has %q, a field its manifest doesn't declare", c.Name, k)
+		}
+		if f.Kind == KindSignal {
+			return fmt.Errorf("host: %s's state has %q, a signal: the browser keeps it, and the host never returns it", c.Name, k)
 		}
 		if f.Kind == KindUpload {
 			return fmt.Errorf("host: %s's state has %q, an upload field: the engine keeps it, and a host returns none", c.Name, k)
