@@ -57,6 +57,9 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// OnChange: the host takes the change call after a write of a bound
+	// field (bind.go); without it the engine applies writes alone.
+	OnChange bool `json:"on_change,omitempty"`
 
 	events map[string]bool
 	urls   []urlField // the fields bound from the URL, by name
@@ -78,6 +81,8 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// Bind, when set, makes the field one a bindvalue writes (bind.go).
+	Bind *Bind `json:"bind,omitempty"`
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -128,6 +133,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			State  map[string]StateField `json:"state"`
 			Events []string              `json:"events"`
 			Key    json.RawMessage       `json:"key"`
+			// bind.go
+			OnChange bool `json:"on_change"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -136,7 +143,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, OnChange: c.OnChange}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -294,6 +301,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		c.urls = append(c.urls, urlField{field: name, param: f.URL, kind: f.Kind})
 	}
 	sort.Slice(c.urls, func(i, j int) bool { return c.urls[i].field < c.urls[j].field })
+	if err := c.checkBinds(at); err != nil {
+		return err
+	}
 	if c.Key != nil {
 		if (c.Key.Const == nil) == (c.Key.Path == nil) {
 			return fmt.Errorf("%s.key: a key has const or path, one of them", at)

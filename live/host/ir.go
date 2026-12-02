@@ -85,6 +85,8 @@ type Dyn struct {
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
 
+	bind *bindSpec // a bindvalue's field and pace (bind.go)
+
 	hc  htmlCtx   // where in the markup it renders
 	tpl *Template // a call's template, once checked against a manifest's
 }
@@ -95,14 +97,21 @@ type Dyn struct {
 type Path []string
 
 // Operand is a value-or-literal: {"p":[…]}, a path, or {"lit":<json>}.
+// An event's argument may instead be an element read, {"el":…} (bind.go).
 type Operand struct {
 	P   Path
 	Lit any // the literal, decoded (numbers as float64)
 	// IsLit is set for {"lit":…}, whose value may be null.
 	IsLit bool
+	El    *ElRead
 }
 
 func (o Operand) MarshalJSON() ([]byte, error) {
+	if o.El != nil {
+		return json.Marshal(struct {
+			El *ElRead `json:"el"`
+		}{o.El})
+	}
 	if o.IsLit {
 		lit, err := json.Marshal(o.Lit)
 		if err != nil {
@@ -233,6 +242,8 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit: {[]string{"t", "event"}, []string{"on"}},
 	TSlot:   {[]string{"t"}, nil},
+	// bind.go
+	TBindValue: {[]string{"t", "field"}, []string{"pace"}},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -318,7 +329,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			return fmt.Errorf("%s.event: %q isn't an event's name", at, d.Event)
 		}
 		if a, ok := m["args"]; ok && !isNull(a) {
-			if d.Args, err = decodeOperands(a, at+".args"); err != nil {
+			if d.Args, err = decodeArgs(a, at+".args"); err != nil {
 				return err
 			}
 		}
@@ -332,6 +343,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TBindValue:
+		return d.decodeBindValue(m, at)
 	}
 	return nil
 }
@@ -562,7 +575,7 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			return fmt.Errorf("%s: event %q isn't one the component declares (events)", at, d.Event)
 		}
 		for i, o := range d.Args {
-			if !o.IsLit {
+			if !o.IsLit && o.El == nil {
 				if err := sc.check(o.P, fmt.Sprintf("%s.args[%d]", at, i)); err != nil {
 					return err
 				}
@@ -622,6 +635,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TBindValue:
+		return d.checkBindValue(at, tk, sc)
 	}
 	return nil
 }

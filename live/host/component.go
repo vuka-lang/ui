@@ -228,6 +228,9 @@ func (h *HostComponent) Render() ui.Node {
 // EventByName is the handler of the event name, which the host runs: nil
 // for a name the manifest's events don't list.
 func (h *HostComponent) EventByName(name string) live.EventFunc {
+	if f := h.bindHandler(name); f != nil { // a bound field's write (bind.go)
+		return f
+	}
 	if h.def == nil || !h.def.events[name] {
 		return nil
 	}
