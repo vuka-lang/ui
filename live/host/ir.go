@@ -34,6 +34,10 @@ const (
 	TFor    = "for"
 	TSend   = "send"
 	TSubmit = "submit"
+	// a template component's call, and the place a template renders its
+	// caller's content (template.go)
+	TCall     = "call"
+	TChildren = "children"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -50,6 +54,8 @@ const (
 //	for     {"t":"for", "over":["items"], "as":"it", "key":["id"], "tree":<tree>}
 //	send    {"t":"send", "event":"Add", "args":[<value-or-literal>…], "on":"click"}
 //	submit  {"t":"submit", "event":"Save", "on":"submit"}
+//	call    {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>}, "children":<tree-or-null>}
+//	children {"t":"children"}
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -69,8 +75,14 @@ type Dyn struct {
 	Event string    `json:"event,omitempty"`
 	Args  []Operand `json:"args,omitempty"`
 	On    string    `json:"on,omitempty"`
+	// a call's: the template it renders, its args by param, and the
+	// caller's content
+	Component string             `json:"component,omitempty"`
+	Bind      map[string]Operand `json:"-"`
+	Children  *Tree              `json:"children,omitempty"`
 
-	hc htmlCtx // where in the markup it renders
+	hc  htmlCtx   // where in the markup it renders
+	tpl *Template // a call's template, once checked against a manifest's
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -227,7 +239,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -313,6 +325,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 				return fmt.Errorf("%s.on: %q isn't a DOM event's name", at, d.On)
 			}
 		}
+	case TCall:
+		return d.decodeCall(m, at)
 	}
 	return nil
 }
@@ -436,12 +450,16 @@ func isDOMEvent(s string) bool {
 	return true
 }
 
-// scope is what a tree's paths may start with: state fields (nil: any)
-// and the as names of the loops around it.
+// scope is what a tree's paths may start with: state fields (nil: any),
+// or a template's params, and the as names of the loops around it; the
+// manifest's templates its calls name, and the template whose tree it is
+// (nil: a component's).
 type scope struct {
 	fields map[string]StateField
 	events map[string]bool
 	loops  []string
+	tpls   map[string]*Template
+	tpl    *Template
 }
 
 func (sc *scope) check(p Path, at string) error {
@@ -449,6 +467,9 @@ func (sc *scope) check(p Path, at string) error {
 		return nil
 	}
 	if _, ok := sc.fields[p[0]]; !ok {
+		if sc.tpl != nil {
+			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
+		}
 		return fmt.Errorf("%s: path %s: the component's state declares no field %q", at, strings.Join(p, "."), p[0])
 	}
 	return nil
@@ -567,9 +588,13 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		}
 		inner := sc
 		if sc != nil {
-			inner = &scope{fields: sc.fields, events: sc.events, loops: append(slices.Clip(sc.loops), d.As)}
+			inner = &scope{fields: sc.fields, events: sc.events, loops: append(slices.Clip(sc.loops), d.As), tpls: sc.tpls, tpl: sc.tpl}
 		}
 		return armBalanced(d.Tree, at+".tree", *tk, inner)
+	case TCall:
+		return d.checkCall(at, tk, sc)
+	case TChildren:
+		return d.checkChildren(at, tk, sc)
 	}
 	return nil
 }

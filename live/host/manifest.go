@@ -20,6 +20,9 @@ type Manifest struct {
 	Name       string       `json:"name"`
 	Routes     []Route      `json:"routes"`
 	Components []*Component `json:"components"`
+	// Templates are the host build's template components, which trees
+	// render with call nodes (template.go).
+	Templates []*Template `json:"templates,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -86,6 +89,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Name       string            `json:"name"`
 		Routes     []Route           `json:"routes"`
 		Components []json.RawMessage `json:"components"`
+		Templates  []json.RawMessage `json:"templates"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -126,6 +130,13 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			comp.Key = k
 		}
 		m.Components = append(m.Components, comp)
+	}
+	for i, rt := range raw.Templates {
+		t, err := decodeTemplate(rt, fmt.Sprintf("templates[%d]", i))
+		if err != nil {
+			return nil, fmt.Errorf("host: manifest: %v", err)
+		}
+		m.Templates = append(m.Templates, t)
 	}
 	if err := m.Check(); err != nil {
 		return nil, err
@@ -181,6 +192,10 @@ func (m *Manifest) Check() error {
 	if m.Name == "" {
 		return fail("missing \"name\"")
 	}
+	tpls, err := m.checkTemplates()
+	if err != nil {
+		return fail("%v", err)
+	}
 	names := map[string]bool{}
 	for i, c := range m.Components {
 		at := fmt.Sprintf("components[%d]", i)
@@ -195,7 +210,7 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second component named %s", at, c.Name)
 		}
 		names[c.Name] = true
-		if err := c.check(at); err != nil {
+		if err := c.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -216,7 +231,7 @@ func (m *Manifest) Check() error {
 	return nil
 }
 
-func (c *Component) check(at string) error {
+func (c *Component) check(at string, tpls map[string]*Template) error {
 	if c.IR == nil {
 		return fmt.Errorf("%s: missing \"ir\"", at)
 	}
@@ -262,7 +277,7 @@ func (c *Component) check(at string) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events})
+	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
 }
 
 // checkState checks a state a host returned against the component's

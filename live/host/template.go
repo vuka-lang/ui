@@ -1,0 +1,359 @@
+package host
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/vuka-lang/ui/v2"
+)
+
+// Template components (vuka-lang/vuka docs/design/host-engine.md,
+// "Template components"): the stateless templates of a host build's
+// components directory, which a tree renders with a call node:
+//
+//	call      {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>…}, "children":<tree-or-null>}
+//	children  {"t":"children"}
+//
+// A call renders the template's tree against its args, each read in the
+// caller's scope, as a *ui.Tree of its own: the template's statics and
+// fingerprint, whoever calls it and however often, so a session sends
+// them once. Children, the caller's content, renders in the caller's
+// scope — its state and loops as they were at the call — where the
+// template's tree holds a children node, a *ui.TreeList of it (empty
+// without content). The manifest declares the templates; every call is
+// checked against them when it is decoded.
+
+// MaxCallDepth is how deep template calls nest in one render: a call
+// beyond it fails the render, naming the template (a recursion that
+// doesn't stop at these values).
+const MaxCallDepth = 64
+
+// Template is a template component: its name, its params, whether its
+// tree renders its caller's content (children), and its tree.
+type Template struct {
+	Name     string  `json:"name"`
+	Params   []Param `json:"params"`
+	Children bool    `json:"children"`
+	IR       *Tree   `json:"ir"`
+
+	params map[string]ParamKind
+	events []string // the events its sends name, the templates it calls' too
+}
+
+// Param is a template's param: its name and its kind.
+type Param struct {
+	Name string    `json:"name"`
+	Kind ParamKind `json:"kind"`
+}
+
+// ParamKind is how a template reads a param: a list it ranges over, an
+// object whose member it reads, or any value.
+type ParamKind string
+
+const (
+	ParamAny    ParamKind = "any"
+	ParamObject ParamKind = "object"
+	ParamList   ParamKind = "list"
+)
+
+func init() {
+	nodeFields[TCall] = struct{ required, optional []string }{[]string{"t", "component", "args"}, []string{"children"}}
+	nodeFields[TChildren] = struct{ required, optional []string }{[]string{"t"}, nil}
+}
+
+type dynJSON Dyn
+
+// MarshalJSON is the node as the IR writes it: a call's args an object.
+func (d Dyn) MarshalJSON() ([]byte, error) {
+	if d.T != TCall {
+		return json.Marshal(dynJSON(d))
+	}
+	args := d.Bind
+	if args == nil {
+		args = map[string]Operand{}
+	}
+	return json.Marshal(struct {
+		T         string             `json:"t"`
+		Component string             `json:"component"`
+		Args      map[string]Operand `json:"args"`
+		Children  *Tree              `json:"children"`
+	}{d.T, d.Component, args, d.Children})
+}
+
+// decodeCall reads a call's members, m, into d.
+func (d *Dyn) decodeCall(m map[string]json.RawMessage, at string) error {
+	if err := json.Unmarshal(m["component"], &d.Component); err != nil {
+		return fmt.Errorf("%s.component: want a string: %v", at, err)
+	}
+	if !isComponentName(d.Component) {
+		return fmt.Errorf("%s.component: %q isn't a component's name", at, d.Component)
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(m["args"], &args); err != nil || args == nil {
+		return fmt.Errorf("%s.args: want an object of the params' values", at)
+	}
+	d.Bind = make(map[string]Operand, len(args))
+	for name, raw := range args {
+		if !isIdent(name) {
+			return fmt.Errorf("%s.args: %q isn't a param's name", at, name)
+		}
+		o, err := decodeOperand(raw, at+".args."+name)
+		if err != nil {
+			return err
+		}
+		d.Bind[name] = o
+	}
+	if c, ok := m["children"]; ok && !isNull(c) {
+		t, err := decodeTree(c, at+".children")
+		if err != nil {
+			return err
+		}
+		d.Children = t
+	}
+	return nil
+}
+
+// checkChildren checks a children node where it stands: in text, in a
+// template's tree that declares children.
+func (d *Dyn) checkChildren(at string, tk *tokenizer, sc *scope) error {
+	if d.hc.kind != stText {
+		return fmt.Errorf("%s: a template's children render in text, not %s", at, tk.where())
+	}
+	if sc != nil && sc.fields != nil && sc.tpl == nil {
+		return fmt.Errorf("%s: children render in a template's tree, and this is a component's", at)
+	}
+	if sc != nil && sc.tpl != nil && !sc.tpl.Children {
+		return fmt.Errorf("%s: %s renders its children, and declares none (\"children\": false)", at, sc.tpl.Name)
+	}
+	return nil
+}
+
+func decodeTemplate(raw json.RawMessage, at string) (*Template, error) {
+	var t struct {
+		Name     string          `json:"name"`
+		Params   []Param         `json:"params"`
+		Children bool            `json:"children"`
+		IR       json.RawMessage `json:"ir"`
+	}
+	if err := strict(raw, &t); err != nil {
+		return nil, fmt.Errorf("%s: %v", at, err)
+	}
+	if t.Name != "" {
+		at += " (" + t.Name + ")"
+	}
+	if len(t.IR) == 0 || isNull(t.IR) {
+		return nil, fmt.Errorf("%s: missing \"ir\"", at)
+	}
+	tr, err := decodeTree(t.IR, at+".ir")
+	if err != nil {
+		return nil, err
+	}
+	return &Template{Name: t.Name, Params: t.Params, Children: t.Children, IR: tr}, nil
+}
+
+// isComponentName reports whether s names a template: names joined by
+// dots, components.Card.
+func isComponentName(s string) bool {
+	for _, p := range strings.Split(s, ".") {
+		if !isIdent(p) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkTemplates checks the manifest's templates and analyzes their
+// trees, returning them by name.
+func (m *Manifest) checkTemplates() (map[string]*Template, error) {
+	tpls := map[string]*Template{}
+	for i, t := range m.Templates {
+		at := fmt.Sprintf("templates[%d]", i)
+		if t == nil {
+			return nil, fmt.Errorf("%s: null", at)
+		}
+		if !isComponentName(t.Name) {
+			return nil, fmt.Errorf("%s: name %q isn't a component's: names joined by dots, components.Card", at, t.Name)
+		}
+		at += " (" + t.Name + ")"
+		if tpls[t.Name] != nil {
+			return nil, fmt.Errorf("%s: a second template named %s", at, t.Name)
+		}
+		if t.IR == nil {
+			return nil, fmt.Errorf("%s: missing \"ir\"", at)
+		}
+		t.params = map[string]ParamKind{}
+		for j, p := range t.Params {
+			pat := fmt.Sprintf("%s.params[%d]", at, j)
+			switch {
+			case !isIdent(p.Name) || p.Name == "children":
+				return nil, fmt.Errorf("%s: %q isn't a param's name", pat, p.Name)
+			case t.params[p.Name] != "":
+				return nil, fmt.Errorf("%s: %s twice", pat, p.Name)
+			}
+			switch p.Kind {
+			case ParamAny, ParamObject, ParamList:
+			default:
+				return nil, fmt.Errorf("%s (%s): kind %q, not any, object or list", pat, p.Name, p.Kind)
+			}
+			t.params[p.Name] = p.Kind
+		}
+		tpls[t.Name] = t
+	}
+	for i, t := range m.Templates {
+		at := fmt.Sprintf("templates[%d] (%s)", i, t.Name)
+		fields := make(map[string]StateField, len(t.params))
+		for n := range t.params {
+			fields[n] = StateField{Kind: KindAny}
+		}
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t}); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range m.Templates {
+		t.events = templateEvents(t, map[*Template]bool{})
+	}
+	return tpls, nil
+}
+
+// templateEvents is the events t's tree sends, and the templates it calls
+// send, sorted.
+func templateEvents(t *Template, seen map[*Template]bool) []string {
+	if seen[t] {
+		return nil
+	}
+	seen[t] = true
+	set := map[string]bool{}
+	walk(t.IR, func(d *Dyn) {
+		switch d.T {
+		case TSend, TSubmit:
+			set[d.Event] = true
+		case TCall:
+			for _, e := range templateEvents(d.tpl, seen) {
+				set[e] = true
+			}
+		}
+	})
+	out := make([]string, 0, len(set))
+	for e := range set {
+		out = append(out, e)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// walk calls fn for every dynamic of t, the trees inside them included.
+func walk(t *Tree, fn func(*Dyn)) {
+	if t == nil {
+		return
+	}
+	for i := range t.D {
+		d := &t.D[i]
+		fn(d)
+		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children} {
+			walk(sub, fn)
+		}
+	}
+}
+
+// checkCall checks a call where it stands against the template it names,
+// resolving it: the args are its params exactly, each a path the scope
+// has or a literal of the param's kind; content only for a template with
+// children; and, in a live component's tree, the events the template
+// sends among the component's.
+func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
+	if d.hc.kind != stText {
+		return fmt.Errorf("%s: a call renders in text, not %s", at, tk.where())
+	}
+	names := make([]string, 0, len(d.Bind))
+	for n := range d.Bind {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if o := d.Bind[n]; !o.IsLit {
+			if err := sc.check(o.P, at+".args."+n); err != nil {
+				return err
+			}
+		}
+	}
+	if d.Children != nil {
+		if err := armBalanced(d.Children, at+".children", *tk, sc); err != nil {
+			return err
+		}
+	}
+	if sc == nil || sc.tpls == nil {
+		return nil // no manifest: Render reports the call
+	}
+	t := sc.tpls[d.Component]
+	if t == nil {
+		return fmt.Errorf("%s: template %q isn't one the manifest declares (templates)", at, d.Component)
+	}
+	for _, name := range names {
+		o := d.Bind[name]
+		kind, ok := t.params[name]
+		if !ok {
+			return fmt.Errorf("%s.args: %s has no param %q", at, t.Name, name)
+		}
+		if o.IsLit && o.Lit != nil && kind != ParamAny {
+			return fmt.Errorf("%s.args.%s: %s, and %s's %s is a %s param: a path or null", at, name, jsonType(o.Lit), t.Name, name, kind)
+		}
+	}
+	for _, p := range t.Params {
+		if _, ok := d.Bind[p.Name]; !ok {
+			return fmt.Errorf("%s.args: missing %s's param %q", at, t.Name, p.Name)
+		}
+	}
+	if d.Children != nil && !t.Children {
+		return fmt.Errorf("%s.children: %s renders no children", at, t.Name)
+	}
+	d.tpl = t
+	if sc.events != nil {
+		for _, e := range t.events {
+			if !sc.events[e] {
+				return fmt.Errorf("%s: %s sends event %q, which the component doesn't declare (events)", at, t.Name, e)
+			}
+		}
+	}
+	return nil
+}
+
+// call renders a call: the template's tree against its args, in a
+// renderer of its own, its children the caller's.
+func (r *renderer) call(d *Dyn) (any, error) {
+	if d.tpl == nil {
+		return nil, &RenderError{"call " + d.Component, fmt.Errorf("the call isn't resolved: decode its tree in a manifest declaring the template")}
+	}
+	if r.depth >= MaxCallDepth {
+		return nil, &RenderError{"call " + d.Component, fmt.Errorf("calls nest deeper than %d: %s renders itself, or templates render each other, without end at these values", MaxCallDepth, d.Component)}
+	}
+	args := make(map[string]any, len(d.Bind))
+	for name, o := range d.Bind {
+		args[name] = r.operand(o)
+	}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot}
+	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}}
+	return inner.tree(d.tpl.IR)
+}
+
+// slot is a call's content: its tree, and the caller's renderer it
+// renders in.
+type slot struct {
+	tree *Tree
+	r    *renderer
+}
+
+// children renders the content of the call being rendered, in its
+// caller's scope.
+func (r *renderer) children() (any, error) {
+	if r.slot == nil || r.slot.tree == nil {
+		return &ui.TreeList{}, nil
+	}
+	t, err := r.slot.r.tree(r.slot.tree)
+	if err != nil {
+		return nil, err
+	}
+	return &ui.TreeList{Items: []*ui.Tree{t}}, nil
+}

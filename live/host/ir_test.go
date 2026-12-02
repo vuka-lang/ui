@@ -320,6 +320,7 @@ func FuzzDecodeTree(f *testing.F) {
 	f.Add(`{"s":["<p class=\"","\">","</p>"],"d":[{"t":"v","p":["a"],"esc":"attr"},{"t":"for","over":["xs"],"as":"x","key":["id"],"tree":{"s":["<i","></i>"],"d":[{"t":"send","event":"Go","args":[{"p":["x"]}]}]}}]}`)
 	f.Add(`{"s":["<script>","</script>"],"d":[{"t":"v","p":["a"],"esc":"text"}]}`)
 	f.Add(`{"s":["",""],"d":[{"t":"if","c":{"op":"eq","l":{"lit":1},"r":{"p":["a"]}},"then":{"s":["<!--x-->"],"d":[]},"else":null}]}`)
+	f.Add(`{"s":["<main>","</main>"],"d":[{"t":"call","component":"components.Card","args":{"title":{"p":["a"]}},"children":{"s":["<i>","</i>"],"d":[{"t":"children"}]}}]}`)
 	f.Fuzz(func(t *testing.T, ir string) {
 		tr, err := host.DecodeTree([]byte(ir))
 		if err != nil {
