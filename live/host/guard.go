@@ -54,6 +54,10 @@ type GuardResult struct {
 	OK       bool   `json:"ok,omitempty"`
 	Redirect string `json:"redirect,omitempty"`
 	Error    *Error `json:"error,omitempty"`
+
+	// Flash are messages for the visitor, whatever the answer: a
+	// redirect's land on the page it goes to (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // GuardRedirect is a guard's redirect: RedirectLocation, as web.Redirect
@@ -161,6 +165,9 @@ func (a *App) GuardRoute(ctx context.Context, routePath, rawURL string) error {
 		res, err := gb.Guard(ctx, GuardRequest{Guard: g, Component: c.Name, Route: r.Path, URL: u.RequestURI(), Params: params, State: st})
 		if err != nil {
 			return err
+		}
+		if err := AddFlash(ctx, res.Flash); err != nil {
+			return fmt.Errorf("host: guard %s: %w", g, err)
 		}
 		switch {
 		case res.OK && res.Redirect == "" && res.Error == nil:

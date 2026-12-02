@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -111,7 +112,7 @@ func (m *Manifest) checkLayouts() error {
 			seen[name] = true
 			c := comps[r.Component]
 			for _, f := range l.reads {
-				if _, ok := c.State[f]; !ok {
+				if _, ok := c.State[f]; !ok && !isEngineVar(f) {
 					return fail("%s: layout %s reads %s, which component %s's state doesn't declare", at, name, f, c.Name)
 				}
 			}
@@ -241,10 +242,10 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 
 // wrapLayouts renders page in ls, innermost first: each layout's tree,
 // its slot the tree inside it.
-func wrapLayouts(ls []*Layout, page *ui.Tree, state map[string]any, id string) (*ui.Tree, error) {
+func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
-		r := &renderer{id: id, state: state, page: t}
+		r := &renderer{id: id, state: state, page: t, ctx: ctx}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
 			return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)
@@ -272,7 +273,7 @@ func (a *App) Tag(routePath string) *HostComponent {
 	if r == nil {
 		return nil
 	}
-	return New(a.comps[r.Component], a.Bridge).InLayouts(r.layouts...)
+	return a.tag(a.comps[r.Component], r.layouts)
 }
 
 // layoutsOf is r's chain, its layouts by name.

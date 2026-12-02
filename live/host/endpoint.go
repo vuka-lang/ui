@@ -196,6 +196,10 @@ type Response struct {
 	// Session is the visitor's session's changes (SessionWrite),
 	// cycling it among them: the cookie rides this response.
 	Session *SessionWrite `json:"session,omitempty"`
+
+	// Flash are messages for the visitor, set before the response is
+	// written: a redirect's land on the page it goes to (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // BodyKind is how a body travels in a frame.
