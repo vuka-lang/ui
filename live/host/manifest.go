@@ -31,6 +31,11 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Config are the tables of vuka.toml the app reads (config.go), which
+	// the engine resolves; ConfigFile is the project's vuka.toml, absolute
+	// or relative to the engine's working directory. "": none.
+	Config     []ConfigSection `json:"config,omitempty"`
+	ConfigFile string          `json:"config_file,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -107,6 +112,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Config     []json.RawMessage `json:"config"`
+		ConfigFile string            `json:"config_file"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -114,7 +121,12 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile}
+	cfg, err := decodeConfig(raw.Config)
+	if err != nil {
+		return nil, fmt.Errorf("host: manifest: %v", err)
+	}
+	m.Config = cfg
 	if raw.CSS != nil {
 		if *raw.CSS == "" {
 			return nil, fmt.Errorf("host: manifest: \"css\": an empty path (leave the key out for no stylesheet)")
@@ -255,6 +267,9 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second route for %s", at, r.Path)
 		}
 		paths[r.Path] = true
+	}
+	if err := m.checkConfig(); err != nil {
+		return fail("%v", err)
 	}
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
