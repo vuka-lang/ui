@@ -17,8 +17,9 @@ type App struct {
 	Manifest *Manifest
 	Bridge   HostBridge
 
-	comps  map[string]*Component
-	routes []appRoute
+	comps   map[string]*Component
+	routes  []appRoute
+	uploads *Uploads
 }
 
 type appRoute struct {
@@ -33,7 +34,7 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 	if m == nil || b == nil {
 		return nil, fmt.Errorf("host: NewApp takes a manifest and a bridge")
 	}
-	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}}
+	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}, uploads: NewUploads(nil)}
 	for _, c := range m.Components {
 		if c.events == nil {
 			return nil, fmt.Errorf("host: NewApp: the manifest isn't checked: decode it with DecodeManifest, or call its Check")
@@ -53,6 +54,10 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 	}
 	return a, nil
 }
+
+// Uploads is the app's upload fields' files (upload.go): what a serving
+// engine's upload route stores them through and read_upload reads.
+func (a *App) Uploads() *Uploads { return a.uploads }
 
 // Component is the component of that name; nil when there is none.
 func (a *App) Component(name string) *Component { return a.comps[name] }
@@ -106,8 +111,14 @@ func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.Com
 	}
 	c := a.comps[r.Component]
 	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
-	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: New(c, a.Bridge).InLayouts(r.layouts...), Routed: true}
+	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.newTag(c, r.layouts), Routed: true}
 	return ctx, tag, params, nil
+}
+
+func (a *App) newTag(c *Component, layouts []*Layout) *HostComponent {
+	h := New(c, a.Bridge).InLayouts(layouts...)
+	h.ups = a.uploads
+	return h
 }
 
 // Route is the live route of rawURL, what a session navigating to it

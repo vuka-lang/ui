@@ -67,6 +67,10 @@ type EventRequest struct {
 	State     map[string]any `json:"state"`
 	Event     string         `json:"event"`
 	Args      []any          `json:"args"`
+	// Uploads are the completed files of the component's upload fields,
+	// by field, which the host reads with read_upload while the event
+	// runs (upload.go); absent when it holds none.
+	Uploads map[string][]UploadEntry `json:"uploads,omitempty"`
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a

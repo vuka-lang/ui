@@ -39,6 +39,8 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 }
 
 type loopVar struct {
@@ -111,6 +113,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TUpload:
+		return r.upload(d), nil
 	case TSlot:
 		if r.page == nil {
 			return "", nil
@@ -480,10 +484,11 @@ type node struct {
 	state   map[string]any
 	id      string
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	uploads map[string]uploadCtl
 }
 
 func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+	t, err := (&renderer{id: n.id, state: n.state, uploads: n.uploads}).tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}

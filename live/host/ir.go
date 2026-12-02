@@ -41,6 +41,9 @@ const (
 	// TSlot is a layout's slot: where the page, or the next layout of a
 	// route's chain, renders (layout.go).
 	TSlot = "slot"
+	// TUpload is an upload field's control: the file input the runtime
+	// sends a chosen file from (upload.go).
+	TUpload = "upload"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -60,6 +63,7 @@ const (
 //	call    {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>}, "children":<tree-or-null>}
 //	children {"t":"children"}
 //	slot    {"t":"slot"}  (a layout's alone: Layout)
+//	upload  {"t":"upload", "field":"avatar", "class":"photo"}  (class optional)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -84,6 +88,10 @@ type Dyn struct {
 	Component string             `json:"component,omitempty"`
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
+	// an upload's: the upload field it is the control of, and the classes
+	// its box adds
+	Field string `json:"field,omitempty"`
+	Class string `json:"class,omitempty"`
 
 	hc  htmlCtx   // where in the markup it renders
 	tpl *Template // a call's template, once checked against a manifest's
@@ -233,6 +241,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit: {[]string{"t", "event"}, []string{"on"}},
 	TSlot:   {[]string{"t"}, nil},
+	TUpload: {[]string{"t", "field"}, []string{"class"}},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -244,7 +253,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, upload, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -332,6 +341,18 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TUpload:
+		if err := str("field", &d.Field); err != nil {
+			return err
+		}
+		if !isIdent(d.Field) {
+			return fmt.Errorf("%s.field: %q isn't a state field's name", at, d.Field)
+		}
+		if _, ok := m["class"]; ok {
+			if err := str("class", &d.Class); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -622,6 +643,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TUpload:
+		return d.checkUpload(at, tk, sc)
 	}
 	return nil
 }
