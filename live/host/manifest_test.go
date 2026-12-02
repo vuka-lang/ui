@@ -32,6 +32,17 @@ func TestDecodeManifest(t *testing.T) {
 	}
 }
 
+// "css" is a path, kept as given; without it, none.
+func TestDecodeManifestCSS(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[],"css":"build/app.css"}`))
+	if err != nil || m.CSS != "build/app.css" {
+		t.Fatalf("%+v, %v", m, err)
+	}
+	if m := hosttest.App(); m.CSS != "" {
+		t.Fatalf("no css: %q", m.CSS)
+	}
+}
+
 // A malformed manifest is an error naming what is wrong.
 func TestDecodeManifestErrors(t *testing.T) {
 	for _, tc := range []struct{ m, want string }{
@@ -39,6 +50,8 @@ func TestDecodeManifestErrors(t *testing.T) {
 		{`{"v":1,"name":"app","routes":[],"components":[]}`, `version 1: this engine speaks v0`},
 		{`{"v":0,"routes":[],"components":[]}`, `missing "name"`},
 		{`{"v":0,"name":"app","routes":[],"components":[],"extra":1}`, `unknown field "extra"`},
+		{`{"v":0,"name":"app","routes":[],"components":[],"css":""}`, `"css": an empty path`},
+		{`{"v":0,"name":"app","routes":[],"components":[],"css":1}`, `cannot unmarshal number`},
 		{`{"v":0,"name":"app","routes":[{"path":"/","component":"C","x":1}],"components":[]}`, `unknown field "x"`},
 		{`{"v":0,"name":"app","routes":[{"path":"/","component":"Nope"}],"components":[]}`, `routes[0]: / renders component "Nope", which the manifest doesn't declare`},
 		{`{"v":0,"name":"app","routes":[{"path":"x","component":"C"}],"components":[]}`, `routes[0]: path "x" doesn't start with /`},
