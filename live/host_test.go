@@ -314,10 +314,9 @@ func hostShare(t *testing.T, topic string, msg any, cs ...*livetest.Client) [][]
 }
 
 // Sessions of a component whose key is {"const": ""} on one URL render a
-// broadcast once: every session's host state takes the message (one info
-// call each — what a host is asked never depends on sharing), but only
-// the first renders; the others take its trees, patch alike, and answer
-// their own events afterwards.
+// broadcast once: sessions holding one state make one info call (its
+// result every one's state), only the first renders; the others take its
+// trees, patch alike, and answer their own events afterwards.
 func TestHostSharedRenders(t *testing.T) {
 	sharing(t)
 	verifyOff(t)
@@ -351,8 +350,9 @@ func TestHostSharedRenders(t *testing.T) {
 			}
 			samePages(t, "batch", ctls[i], cs[i])
 		}
-		if n := len(f.CallsOf("info")); n != len(cs) {
-			t.Fatalf("%d info calls for %d sessions", n, len(cs))
+		// one call per state among the sessions: those alone hold their own
+		if n := len(f.CallsOf("info")); n != 1+len(alone) {
+			t.Fatalf("%d info calls for %d sessions, %d of them alone", n, len(cs), len(alone))
 		}
 	}
 	deliver(4)

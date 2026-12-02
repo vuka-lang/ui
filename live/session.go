@@ -957,6 +957,7 @@ type instance struct {
 	id       string
 	comp     ui.Stateful
 	typ      reflect.Type
+	scoper   bool                 // comp is a KeyScoper (broadcastKey)
 	children map[string]*instance // by place: key path, site, key or occurrence
 	kids     []*instance          // in render order, this pass
 	occ      map[string]int
@@ -1390,6 +1391,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			return nil, err
 		}
 		in = &instance{s: s, id: s.idp + "c" + strconv.Itoa(s.next), typ: typ, comp: ui.CopyLive(n.Props), children: map[string]*instance{}, fresh: true, at: at}
+		_, in.scoper = in.comp.(KeyScoper)
 		ui.FillAutoIDs(in.comp, in.id)
 		ui.AttachLive(in.comp, in)
 		in.trackMethods(n.Props)
