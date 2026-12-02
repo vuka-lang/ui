@@ -51,12 +51,14 @@ type MountRequest struct {
 	Session   string         `json:"session"`
 	URL       string         `json:"url"`
 	State     map[string]any `json:"state"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 }
 
 // MountResult is mount's result.
 type MountResult struct {
 	State     map[string]any `json:"state"`
 	Subscribe []string       `json:"subscribe,omitempty"`
+	Session   *SessionWrite  `json:"session,omitempty"` // the "session" capability
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).
@@ -75,6 +77,7 @@ type EventRequest struct {
 	State     map[string]any `json:"state"`
 	Event     string         `json:"event"`
 	Args      []any          `json:"args"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 	// Uploads are the completed files of the component's upload fields,
 	// by field, which the host reads with read_upload while the event
 	// runs (upload.go); absent when it holds none.
@@ -107,6 +110,7 @@ type UpdateRequest struct {
 	State     map[string]any    `json:"state"`
 	URL       string            `json:"url"`
 	Params    map[string]string `json:"params"`
+	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability
 }
 
 // InfoRequest is info's params. A presence diff on a topic the instance
@@ -118,6 +122,7 @@ type InfoRequest struct {
 	State     map[string]any `json:"state"`
 	Topic     string         `json:"topic"`
 	Data      any            `json:"data"`
+	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 	Presence  *PresenceDiff  `json:"presence,omitempty"`
 }
 
@@ -138,6 +143,9 @@ type StateResult struct {
 	Streams   map[string][]StreamOp `json:"streams,omitempty"`
 	Track     []Track               `json:"track,omitempty"`
 	Untrack   []string              `json:"untrack,omitempty"`
+	// Session is the visitor's session's changes (SessionWrite): an
+	// event's and an update's; an info's is refused.
+	Session *SessionWrite `json:"session,omitempty"`
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).

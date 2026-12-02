@@ -180,6 +180,8 @@ type Request struct {
 	Headers map[string]string `json:"headers"`
 	// Body is the request's body; nil when it has none.
 	Body *Body `json:"body,omitempty"`
+	// Visitor is who sends it (the "session" capability).
+	Visitor *Visitor `json:"visitor,omitempty"`
 }
 
 // Response is the request call's result.
@@ -191,6 +193,9 @@ type Response struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// Body is the response's body; nil for none.
 	Body *Body `json:"body,omitempty"`
+	// Session is the visitor's session's changes (SessionWrite),
+	// cycling it among them: the cookie rides this response.
+	Session *SessionWrite `json:"session,omitempty"`
 
 	// Flash are messages for the visitor, set before the response is
 	// written: a redirect's land on the page it goes to (messages.go).
