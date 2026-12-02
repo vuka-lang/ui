@@ -11,6 +11,11 @@
 // messages by topic (live.TopicReceiver), its URL-bound fields through
 // live.URLBinder, and the manifest's key makes it a live.BroadcastKeyer.
 //
+// A manifest's templates are the host build's stateless template
+// components: a tree's call node renders one as a tree of its own, its
+// statics the template's whatever calls it, its args and children read in
+// the caller's scope (template.go).
+//
 // The package is transport-free: the protocol client speaking HostBridge
 // over a socket belongs to the serving binary, and tests use
 // hosttest.Fake. App registers a Manifest's routes for sessions built
