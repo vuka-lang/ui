@@ -7,6 +7,7 @@ package hosttest
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -23,11 +24,18 @@ type Behavior struct {
 	Events map[string]func(state map[string]any, args []any) (map[string]any, error)
 	// Info takes a topic's message; nil fails it.
 	Info func(state map[string]any, topic string, data any) (map[string]any, error)
+	// Update takes a new URL of the instance's route, its URL fields
+	// bound already; nil passes the state through as the engine bound it.
+	Update func(state map[string]any, url string, params map[string]string) (map[string]any, error)
+	// Topics, when set, is the topics a state subscribes to, as an SDK
+	// expands its subscribe templates: every result of event, info and
+	// update lists them (the engine resubscribes when they changed).
+	Topics func(state map[string]any) []string
 }
 
 // Call is one call the engine made.
 type Call struct {
-	Method    string // mount, event, info, unmount
+	Method    string // mount, event, info, update, unmount
 	Component string
 	Session   string
 	URL       string
@@ -36,6 +44,7 @@ type Call struct {
 	Args      []any
 	Topic     string
 	Data      any
+	Params    map[string]string
 }
 
 // Fake is the in-memory host: a HostBridge running Behaviors by component
@@ -48,7 +57,7 @@ type Fake struct {
 	calls []Call
 }
 
-var _ host.HostBridge = (*Fake)(nil)
+var _ host.UpdateBridge = (*Fake)(nil)
 
 // NewFake is a host running the behaviors, by component name.
 func NewFake(bs map[string]Behavior) *Fake { return &Fake{Behaviors: bs} }
@@ -132,7 +141,20 @@ func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult
 	if err != nil {
 		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
 	}
-	return host.StateResult{State: st}, nil
+	return f.result(b, st), nil
+}
+
+// result is a new state as the result of a call, with its topics when
+// the behavior lists them.
+func (f *Fake) result(b Behavior, st map[string]any) host.StateResult {
+	r := host.StateResult{State: st}
+	if b.Topics != nil {
+		r.Subscribe = b.Topics(copyState(st))
+		if r.Subscribe == nil {
+			r.Subscribe = []string{}
+		}
+	}
+	return r
 }
 
 func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, error) {
@@ -148,8 +170,30 @@ func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, 
 	if err != nil {
 		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
 	}
-	return host.StateResult{State: st}, nil
+	return f.result(b, st), nil
 }
+
+func (f *Fake) Update(_ context.Context, req host.UpdateRequest) (host.StateResult, error) {
+	f.record(Call{Method: "update", Component: req.Component, Session: req.Session, URL: req.URL, State: copyState(req.State), Params: maps.Clone(req.Params)})
+	b, err := f.behavior(req.Component)
+	if err != nil {
+		return host.StateResult{}, err
+	}
+	st := copyState(req.State)
+	if b.Update != nil {
+		if st, err = b.Update(st, req.URL, req.Params); err != nil {
+			return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+		}
+	}
+	return f.result(b, st), nil
+}
+
+// WithoutUpdate is b as a host of protocol v0 is: the calls of a
+// HostBridge only, no update — the bridge of an app whose host doesn't
+// take it, whose patches mount afresh.
+func WithoutUpdate(b host.HostBridge) host.HostBridge { return v0{b} }
+
+type v0 struct{ host.HostBridge }
 
 func (f *Fake) Unmount(_ context.Context, req host.UnmountRequest) error {
 	f.record(Call{Method: "unmount", Component: req.Component, Session: req.Session})
