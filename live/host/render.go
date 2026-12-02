@@ -1,0 +1,487 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"github.com/vuka-lang/ui/v2"
+)
+
+// Rendering: a tree of the IR executed against a state into the engine's
+// render tree. Every tree of the IR becomes a *ui.Tree with the IR's
+// statics (shared, never copied) and Key; a value or a concat a string of
+// escaped text; an if a *ui.TreeList of the arm taken, as a Go
+// component's {if} block is; a for a *ui.TreeList of an item per element,
+// keyed when the loop has a key; a send or submit the event binding
+// attribute of the instance rendering it.
+
+// Render executes t against state, as the component instance id renders
+// it ("" outside a live session: its event bindings render nothing). t
+// must be decoded by DecodeTree or a manifest. state is JSON as
+// encoding/json decodes it (map[string]any, []any, float64, string, bool,
+// nil); other Go values are read as their JSON.
+func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
+	r := &renderer{id: id, state: state}
+	return r.tree(t)
+}
+
+type renderer struct {
+	id    string
+	state map[string]any
+	vars  []loopVar // the loops around, innermost last
+}
+
+type loopVar struct {
+	name string
+	item any
+}
+
+func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
+	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
+	for i := range t.D {
+		v, err := r.dyn(&t.D[i])
+		if err != nil {
+			return nil, err
+		}
+		out.Dyn[i] = v
+	}
+	return out, nil
+}
+
+// RenderError is a tree that failed to render against a state: a loop
+// over something that isn't a list, a value that has no JSON.
+type RenderError struct {
+	Node string // the node's type and what it reads
+	Err  error
+}
+
+func (e *RenderError) Error() string { return "host: rendering " + e.Node + ": " + e.Err.Error() }
+func (e *RenderError) Unwrap() error { return e.Err }
+
+func (r *renderer) dyn(d *Dyn) (any, error) {
+	switch d.T {
+	case TValue:
+		s, err := text(r.path(d.P))
+		if err != nil {
+			return nil, &RenderError{"value " + strings.Join(d.P, "."), err}
+		}
+		return escape(d.hc, s)
+	case TCat:
+		var b strings.Builder
+		for _, o := range d.Parts {
+			s, err := text(r.operand(o))
+			if err != nil {
+				return nil, &RenderError{"concat", err}
+			}
+			b.WriteString(s)
+		}
+		return escape(d.hc, b.String())
+	case TIf:
+		ok, err := r.cond(d.C)
+		if err != nil {
+			return nil, &RenderError{"if", err}
+		}
+		arm := d.Then
+		if !ok {
+			arm = d.Else
+		}
+		if arm == nil {
+			return &ui.TreeList{}, nil
+		}
+		t, err := r.tree(arm)
+		if err != nil {
+			return nil, err
+		}
+		return &ui.TreeList{Items: []*ui.Tree{t}}, nil
+	case TFor:
+		return r.loop(d)
+	case TSend:
+		return r.send(d)
+	case TSubmit:
+		if r.id == "" {
+			return "", nil
+		}
+		on := d.On
+		if on == "" {
+			on = "submit"
+		}
+		return ` data-vk-on-` + on + `="` + ui.EscapeText(r.id+":"+d.Event) + `"`, nil
+	}
+	return nil, fmt.Errorf("host: unknown node type %q", d.T)
+}
+
+func escape(hc htmlCtx, s string) (string, error) {
+	if hc.kind == stAttrValue {
+		return ui.EscapeAttr(hc.tag, hc.attr, s)
+	}
+	return ui.EscapeText(s), nil
+}
+
+func (r *renderer) loop(d *Dyn) (any, error) {
+	over := r.path(d.Over)
+	var items []any
+	switch v := over.(type) {
+	case nil:
+	case []any:
+		items = v
+	default:
+		rv := reflect.ValueOf(v)
+		if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+			return nil, &RenderError{"for over " + strings.Join(d.Over, "."), fmt.Errorf("%s is %s, not a list", strings.Join(d.Over, "."), jsonType(v))}
+		}
+		items = make([]any, rv.Len())
+		for i := range items {
+			items[i] = rv.Index(i).Interface()
+		}
+	}
+	l := &ui.TreeList{Items: make([]*ui.Tree, len(items))}
+	if d.Key != nil && len(items) > 0 {
+		l.Keys = make([]string, len(items))
+	}
+	r.vars = append(r.vars, loopVar{name: d.As})
+	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
+	for i, it := range items {
+		r.vars[len(r.vars)-1].item = it
+		t, err := r.tree(d.Tree)
+		if err != nil {
+			return nil, err
+		}
+		l.Items[i] = t
+		if l.Keys != nil {
+			k, ok := keyText(lookup(it, d.Key))
+			if !ok {
+				l.Keys = nil // an item without a key: the list pairs by position
+				continue
+			}
+			l.Keys[i] = k
+		}
+	}
+	return l, nil
+}
+
+// keyText is a key as the engine's lists hold keys, its type and value
+// (ui.KeyText): int=7, string=a; false for no key (null).
+func keyText(v any) (string, bool) {
+	switch v := normalNumber(v).(type) {
+	case nil:
+		return "", false
+	case string:
+		return ui.KeyText(v), true
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1<<53 {
+			return ui.KeyText(int(v)), true
+		}
+		return "float64=" + strconv.FormatFloat(v, 'g', -1, 64), true
+	case bool:
+		return "bool=" + strconv.FormatBool(v), true
+	}
+	j, err := marshal(v)
+	if err != nil {
+		return "", false
+	}
+	return "json=" + string(j), true
+}
+
+func (r *renderer) send(d *Dyn) (any, error) {
+	if r.id == "" {
+		return "", nil
+	}
+	on := d.On
+	if on == "" {
+		on = "click"
+	}
+	target := r.id + ":" + d.Event
+	if len(d.Args) == 0 {
+		return ` data-vk-on-` + on + `="` + ui.EscapeText(target) + `"`, nil
+	}
+	args := make([]any, len(d.Args))
+	for i, o := range d.Args {
+		args[i] = r.operand(o)
+	}
+	// a Push step with its arguments, as ui.JS.Push(h, a, b) renders
+	// one: the runtime sends them as the event's Args
+	h, _ := marshal(target)
+	a, err := marshal(args)
+	if err != nil {
+		return nil, &RenderError{"send " + d.Event, err}
+	}
+	j := `[["push",{"h":` + string(h) + `,"args":` + string(a) + `}]]`
+	return ` data-vk-js-` + on + `="` + ui.EscapeText(j) + `"`, nil
+}
+
+func (r *renderer) operand(o Operand) any {
+	if o.IsLit {
+		return o.Lit
+	}
+	return r.path(o.P)
+}
+
+// path is the value p names: in the innermost loop item whose as name
+// it starts with, else in the state; nil when nothing is there.
+func (r *renderer) path(p Path) any {
+	for i := len(r.vars) - 1; i >= 0; i-- {
+		if r.vars[i].name == p[0] {
+			return lookup(r.vars[i].item, p[1:])
+		}
+	}
+	return lookup(r.state, p)
+}
+
+// lookup is the value at p in v: an object's member, a list's element by
+// its decimal index; nil when there is none.
+func lookup(v any, p Path) any {
+	for _, seg := range p {
+		switch x := v.(type) {
+		case map[string]any:
+			v = x[seg]
+		case []any:
+			i, err := strconv.Atoi(seg)
+			if err != nil || i < 0 || i >= len(x) {
+				return nil
+			}
+			v = x[i]
+		case nil:
+			return nil
+		default:
+			rv := reflect.ValueOf(v)
+			switch rv.Kind() {
+			case reflect.Map:
+				if rv.Type().Key().Kind() != reflect.String {
+					return nil
+				}
+				e := rv.MapIndex(reflect.ValueOf(seg).Convert(rv.Type().Key()))
+				if !e.IsValid() {
+					return nil
+				}
+				v = e.Interface()
+			case reflect.Slice, reflect.Array:
+				i, err := strconv.Atoi(seg)
+				if err != nil || i < 0 || i >= rv.Len() {
+					return nil
+				}
+				v = rv.Index(i).Interface()
+			default:
+				return nil
+			}
+		}
+	}
+	return v
+}
+
+func (r *renderer) cond(c *Cond) (bool, error) {
+	if c.Op == "" {
+		return truthy(r.path(c.P)), nil
+	}
+	eq, err := jsonEqual(r.operand(c.L), r.operand(c.R))
+	if err != nil {
+		return false, err
+	}
+	return eq == (c.Op == "eq"), nil
+}
+
+// truthy is JSON truthiness: false, null, 0, "", [] and {} are false,
+// anything else true.
+func truthy(v any) bool {
+	switch x := normalNumber(v).(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.String:
+		return rv.Len() > 0
+	case reflect.Pointer, reflect.Interface:
+		return !rv.IsNil() && truthy(rv.Elem().Interface())
+	}
+	return true
+}
+
+// normalNumber is v with any Go number or json.Number as a float64.
+func normalNumber(v any) any {
+	switch x := v.(type) {
+	case float64, nil, string, bool:
+		return v
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return v
+		}
+		return f
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int8:
+		return float64(x)
+	case int16:
+		return float64(x)
+	case int32:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case uint:
+		return float64(x)
+	case uint8:
+		return float64(x)
+	case uint16:
+		return float64(x)
+	case uint32:
+		return float64(x)
+	case uint64:
+		return float64(x)
+	}
+	return v
+}
+
+// jsonEqual reports whether a and b are the same JSON value: numbers by
+// value, lists and objects member by member.
+func jsonEqual(a, b any) (bool, error) {
+	ca, err := Canon(a)
+	if err != nil {
+		return false, err
+	}
+	cb, err := Canon(b)
+	if err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(ca, cb), nil
+}
+
+// text is a value as a template shows it: a string as is, a number in its
+// shortest JSON form, true or false, nothing for null, and a list or
+// object as its JSON.
+func text(v any) (string, error) {
+	switch x := normalNumber(v).(type) {
+	case nil:
+		return "", nil
+	case string:
+		return x, nil
+	case bool:
+		return strconv.FormatBool(x), nil
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), nil
+	}
+	j, err := marshal(v)
+	return string(j), err
+}
+
+func jsonType(v any) string {
+	switch normalNumber(v).(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case float64:
+		return "a number"
+	case map[string]any:
+		return "an object"
+	}
+	return fmt.Sprintf("a %T", v)
+}
+
+// marshal is v's JSON, compact, without HTML escaping (the markup
+// escapes it).
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// Canon is v as encoding/json decodes JSON into an any: objects
+// map[string]any, lists []any, numbers float64. A value already canonical
+// is copied structurally (maps and lists are new), so the result shares
+// nothing mutable with v. An error when v has no JSON.
+func Canon(v any) (any, error) {
+	switch x := normalNumber(v).(type) {
+	case nil, string, bool:
+		return x, nil
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, fmt.Errorf("%v has no JSON", x)
+		}
+		return x, nil
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			c, err := Canon(e)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			out[k] = c
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			c, err := Canon(e)
+			if err != nil {
+				return nil, fmt.Errorf("[%d]: %w", i, err)
+			}
+			out[i] = c
+		}
+		return out, nil
+	case json.RawMessage:
+		var out any
+		if err := json.Unmarshal(x, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	j, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	if err := json.Unmarshal(j, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// node is a host component's render: its IR tree executed against its
+// state, a ui.TreeNode the tree builder takes as is.
+type node struct {
+	t     *Tree
+	state map[string]any
+	id    string
+}
+
+func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
+	return Render(n.t, n.state, n.id)
+}
+
+func (n *node) RootTag() int { return n.t.rootTag }
+
+func (n *node) Render(ctx context.Context, w io.Writer) error {
+	t, err := n.RenderTree(ctx)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	t.HTML(&b, nil)
+	_, err = io.WriteString(w, b.String())
+	return err
+}

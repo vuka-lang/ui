@@ -68,6 +68,15 @@ func RootAttrs(n Node, attrs ...Attr) (Node, bool) {
 		cp := *n
 		cp.Kids, cp.extra = []Node{root}, n.extra+len(attrs)
 		return &cp, true
+	case *treeRoot:
+		if n == nil {
+			return nil, false
+		}
+		return &treeRoot{n: n.n, at: n.at, attrs: append(slices.Clip(n.attrs), attrs...)}, true
+	case RootTagNode:
+		if at := n.RootTag(); at > 1 && len(attrs) > 0 {
+			return &treeRoot{n: n, at: at, attrs: attrs}, true
+		}
 	}
 	return nil, false
 }

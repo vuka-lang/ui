@@ -1,0 +1,649 @@
+package host
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The template IR v0 (vuka-lang/vuka docs/design/host-engine.md, "Template
+// IR v0"): what the vuka compiler emits for a component of a host build,
+// and what the engine renders against the state a host returns. A Tree is
+// statics around dynamics, len(S) == len(D)+1, exactly the shape of the
+// engine's own render tree, so a rendered IR tree is a *ui.Tree like any
+// other.
+
+// Tree is a tree of the IR: S, its statics, and D, its dynamics.
+type Tree struct {
+	S []string `json:"s"`
+	D []Dyn    `json:"d"`
+
+	key     uint64 // the statics' fingerprint: the rendered tree's Key
+	rootTag int    // the root tree's ui.RootTagNode offset; 0 when not one element
+}
+
+// Dynamic node types (Dyn.T).
+const (
+	TValue  = "v"
+	TCat    = "cat"
+	TIf     = "if"
+	TFor    = "for"
+	TSend   = "send"
+	TSubmit = "submit"
+)
+
+// Escape modes of a value node (Dyn.Esc).
+const (
+	EscText = "text"
+	EscAttr = "attr"
+)
+
+// Dyn is a dynamic of a tree, one of the node types by T:
+//
+//	value   {"t":"v", "p":["user","name"], "esc":"text"}
+//	concat  {"t":"cat", "parts":[<value-or-literal>…]}
+//	if      {"t":"if", "c":<cond>, "then":<tree>, "else":<tree-or-null>}
+//	for     {"t":"for", "over":["items"], "as":"it", "key":["id"], "tree":<tree>}
+//	send    {"t":"send", "event":"Add", "args":[<value-or-literal>…], "on":"click"}
+//	submit  {"t":"submit", "event":"Save", "on":"submit"}
+//
+// Only the fields of its type are set. On is the DOM event a send or submit
+// binds (default "click", "submit"), an addition to the v0 spec, which
+// doesn't say which DOM event a binding listens to.
+type Dyn struct {
+	T     string    `json:"t"`
+	P     Path      `json:"p,omitempty"`
+	Esc   string    `json:"esc,omitempty"`
+	Parts []Operand `json:"parts,omitempty"`
+	C     *Cond     `json:"c,omitempty"`
+	Then  *Tree     `json:"then,omitempty"`
+	Else  *Tree     `json:"else,omitempty"`
+	Over  Path      `json:"over,omitempty"`
+	As    string    `json:"as,omitempty"`
+	Key   Path      `json:"key,omitempty"`
+	Tree  *Tree     `json:"tree,omitempty"`
+	Event string    `json:"event,omitempty"`
+	Args  []Operand `json:"args,omitempty"`
+	On    string    `json:"on,omitempty"`
+
+	hc htmlCtx // where in the markup it renders
+}
+
+// Path is a path into the component's state, or into a loop's item when
+// its first segment is the loop's as name. A segment indexing a list is
+// its index in decimal.
+type Path []string
+
+// Operand is a value-or-literal: {"p":[…]}, a path, or {"lit":<json>}.
+type Operand struct {
+	P   Path
+	Lit any // the literal, decoded (numbers as float64)
+	// IsLit is set for {"lit":…}, whose value may be null.
+	IsLit bool
+}
+
+func (o Operand) MarshalJSON() ([]byte, error) {
+	if o.IsLit {
+		lit, err := json.Marshal(o.Lit)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]byte(`{"lit":`), lit...), '}'), nil
+	}
+	return json.Marshal(struct {
+		P Path `json:"p"`
+	}{o.P})
+}
+
+// Cond is a condition: a path, true when its value is (JSON truthiness:
+// false, null, 0, "", [] and {} are false), or a comparison, Op "eq" or
+// "ne" of L and R. It decodes from a path, ["done"] or {"p":["done"]}, or
+// {"op":…, "l":…, "r":…}.
+type Cond struct {
+	P    Path
+	Op   string
+	L, R Operand
+}
+
+func (c Cond) MarshalJSON() ([]byte, error) {
+	if c.Op == "" {
+		return json.Marshal(c.P)
+	}
+	return json.Marshal(struct {
+		Op string  `json:"op"`
+		L  Operand `json:"l"`
+		R  Operand `json:"r"`
+	}{c.Op, c.L, c.R})
+}
+
+// DecodeTree decodes a tree of the IR strictly: an unknown node type, a
+// field its type doesn't have, a missing one, statics that don't fit the
+// dynamics, or markup a dynamic can't render in is an error naming the
+// node ("ir.d[2].then.d[0] (send)").
+func DecodeTree(data []byte) (*Tree, error) {
+	t, err := decodeTree(data, "ir")
+	if err != nil {
+		return nil, err
+	}
+	if err := t.compile("ir", nil); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// UnmarshalJSON is DecodeTree's decoding, without the analysis Compile
+// does: Manifest decoding does both.
+func (t *Tree) UnmarshalJSON(data []byte) error {
+	d, err := decodeTree(data, "tree")
+	if err != nil {
+		return err
+	}
+	*t = *d
+	return nil
+}
+
+// fields reads a JSON object's members, failing on duplicates and on
+// members outside allowed.
+func fields(data []byte, at string, allowed ...string) (map[string]json.RawMessage, error) {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || data[0] != '{' {
+		return nil, fmt.Errorf("%s: want an object, have %s", at, short(data))
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("%s: %v", at, err)
+	}
+	for k := range m {
+		if !slices.Contains(allowed, k) {
+			return nil, fmt.Errorf("%s: unknown field %q (it takes %s)", at, k, strings.Join(allowed, ", "))
+		}
+	}
+	return m, nil
+}
+
+func short(data []byte) string {
+	if len(data) > 40 {
+		return string(data[:40]) + "…"
+	}
+	if len(data) == 0 {
+		return "nothing"
+	}
+	return string(data)
+}
+
+func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
+
+func decodeTree(data []byte, at string) (*Tree, error) {
+	m, err := fields(data, at, "s", "d")
+	if err != nil {
+		return nil, err
+	}
+	t := &Tree{}
+	rs, ok := m["s"]
+	if !ok || isNull(rs) {
+		return nil, fmt.Errorf("%s: a tree has statics (s)", at)
+	}
+	if err := json.Unmarshal(rs, &t.S); err != nil {
+		return nil, fmt.Errorf("%s.s: want a list of strings: %v", at, err)
+	}
+	var ds []json.RawMessage
+	if rd, ok := m["d"]; ok && !isNull(rd) {
+		if err := json.Unmarshal(rd, &ds); err != nil {
+			return nil, fmt.Errorf("%s.d: want a list of dynamics: %v", at, err)
+		}
+	}
+	if len(t.S) != len(ds)+1 {
+		return nil, fmt.Errorf("%s: %d statics around %d dynamics: a tree has one static more than it has dynamics", at, len(t.S), len(ds))
+	}
+	t.D = make([]Dyn, len(ds))
+	for i, raw := range ds {
+		if err := decodeDyn(raw, fmt.Sprintf("%s.d[%d]", at, i), &t.D[i]); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
+
+// nodeFields are each node type's fields, the required first.
+var nodeFields = map[string]struct{ required, optional []string }{
+	TValue:  {[]string{"t", "p", "esc"}, nil},
+	TCat:    {[]string{"t", "parts"}, nil},
+	TIf:     {[]string{"t", "c", "then"}, []string{"else"}},
+	TFor:    {[]string{"t", "over", "as", "tree"}, []string{"key"}},
+	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
+	TSubmit: {[]string{"t", "event"}, []string{"on"}},
+}
+
+func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
+	var head struct {
+		T *string `json:"t"`
+	}
+	if bytes.TrimSpace(raw)[0] != '{' || json.Unmarshal(raw, &head) != nil || head.T == nil {
+		return fmt.Errorf("%s: a dynamic is an object with a node type (t), not %s", at, short(raw))
+	}
+	spec, ok := nodeFields[*head.T]
+	if !ok {
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit)", at, *head.T)
+	}
+	at = at + " (" + *head.T + ")"
+	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
+	if err != nil {
+		return err
+	}
+	for _, f := range spec.required {
+		if v, ok := m[f]; !ok || isNull(v) && f != "else" {
+			return fmt.Errorf("%s: missing %q", at, f)
+		}
+	}
+	d.T = *head.T
+	str := func(name string, dst *string) error {
+		if err := json.Unmarshal(m[name], dst); err != nil {
+			return fmt.Errorf("%s.%s: want a string: %v", at, name, err)
+		}
+		return nil
+	}
+	switch d.T {
+	case TValue:
+		if d.P, err = decodePath(m["p"], at+".p"); err != nil {
+			return err
+		}
+		if err := str("esc", &d.Esc); err != nil {
+			return err
+		}
+		if d.Esc != EscText && d.Esc != EscAttr {
+			return fmt.Errorf("%s.esc: %q, not text or attr", at, d.Esc)
+		}
+	case TCat:
+		if d.Parts, err = decodeOperands(m["parts"], at+".parts"); err != nil {
+			return err
+		}
+	case TIf:
+		c, err := decodeCond(m["c"], at+".c")
+		if err != nil {
+			return err
+		}
+		d.C = c
+		if d.Then, err = decodeTree(m["then"], at+".then"); err != nil {
+			return err
+		}
+		if e, ok := m["else"]; ok && !isNull(e) {
+			if d.Else, err = decodeTree(e, at+".else"); err != nil {
+				return err
+			}
+		}
+	case TFor:
+		if d.Over, err = decodePath(m["over"], at+".over"); err != nil {
+			return err
+		}
+		if err := str("as", &d.As); err != nil {
+			return err
+		}
+		if !isIdent(d.As) {
+			return fmt.Errorf("%s.as: %q isn't a name", at, d.As)
+		}
+		if k, ok := m["key"]; ok && !isNull(k) {
+			if d.Key, err = decodePath(k, at+".key"); err != nil {
+				return err
+			}
+		}
+		if d.Tree, err = decodeTree(m["tree"], at+".tree"); err != nil {
+			return err
+		}
+	case TSend, TSubmit:
+		if err := str("event", &d.Event); err != nil {
+			return err
+		}
+		if !isIdent(d.Event) {
+			return fmt.Errorf("%s.event: %q isn't an event's name", at, d.Event)
+		}
+		if a, ok := m["args"]; ok && !isNull(a) {
+			if d.Args, err = decodeOperands(a, at+".args"); err != nil {
+				return err
+			}
+		}
+		if _, ok := m["on"]; ok {
+			if err := str("on", &d.On); err != nil {
+				return err
+			}
+			if !isDOMEvent(d.On) {
+				return fmt.Errorf("%s.on: %q isn't a DOM event's name", at, d.On)
+			}
+		}
+	}
+	return nil
+}
+
+func decodePath(raw json.RawMessage, at string) (Path, error) {
+	var p Path
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, fmt.Errorf("%s: a path is a list of strings: %v", at, err)
+	}
+	if len(p) == 0 {
+		return nil, fmt.Errorf("%s: an empty path", at)
+	}
+	for _, s := range p {
+		if s == "" {
+			return nil, fmt.Errorf("%s: a path's segment is empty", at)
+		}
+	}
+	return p, nil
+}
+
+func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
+	var rs []json.RawMessage
+	if err := json.Unmarshal(raw, &rs); err != nil {
+		return nil, fmt.Errorf("%s: want a list: %v", at, err)
+	}
+	out := make([]Operand, len(rs))
+	for i, r := range rs {
+		o, err := decodeOperand(r, fmt.Sprintf("%s[%d]", at, i))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = o
+	}
+	return out, nil
+}
+
+func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
+	m, err := fields(raw, at, "p", "lit")
+	if err != nil {
+		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…})", err)
+	}
+	p, hasP := m["p"]
+	lit, hasLit := m["lit"]
+	switch {
+	case hasP && hasLit, !hasP && !hasLit:
+		return Operand{}, fmt.Errorf("%s: a value-or-literal has p or lit, one of them", at)
+	case hasP:
+		path, err := decodePath(p, at+".p")
+		return Operand{P: path}, err
+	}
+	var v any
+	if err := json.Unmarshal(lit, &v); err != nil {
+		return Operand{}, fmt.Errorf("%s.lit: %v", at, err)
+	}
+	return Operand{Lit: v, IsLit: true}, nil
+}
+
+func decodeCond(raw json.RawMessage, at string) (*Cond, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '[' {
+		p, err := decodePath(raw, at)
+		return &Cond{P: p}, err
+	}
+	m, err := fields(raw, at, "p", "op", "l", "r")
+	if err != nil {
+		return nil, fmt.Errorf("%s (a cond is a path or {\"op\",\"l\",\"r\"})", err)
+	}
+	if p, ok := m["p"]; ok {
+		if len(m) != 1 {
+			return nil, fmt.Errorf("%s: a path cond has p alone", at)
+		}
+		path, err := decodePath(p, at+".p")
+		return &Cond{P: path}, err
+	}
+	c := &Cond{}
+	for _, f := range []string{"op", "l", "r"} {
+		if _, ok := m[f]; !ok {
+			return nil, fmt.Errorf("%s: missing %q", at, f)
+		}
+	}
+	if err := json.Unmarshal(m["op"], &c.Op); err != nil || c.Op != "eq" && c.Op != "ne" {
+		return nil, fmt.Errorf("%s.op: %s, not \"eq\" or \"ne\"", at, short(m["op"]))
+	}
+	if c.L, err = decodeOperand(m["l"], at+".l"); err != nil {
+		return nil, err
+	}
+	if c.R, err = decodeOperand(m["r"], at+".r"); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func isIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '_', 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case i > 0 && '0' <= c && c <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isDOMEvent reports whether s may name a DOM event in a data-vk-on-
+// attribute: lower-case letters, digits, - and _, starting with a letter.
+func isDOMEvent(s string) bool {
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// scope is what a tree's paths may start with: state fields (nil: any)
+// and the as names of the loops around it.
+type scope struct {
+	fields map[string]StateField
+	events map[string]bool
+	loops  []string
+}
+
+func (sc *scope) check(p Path, at string) error {
+	if sc == nil || sc.fields == nil || slices.Contains(sc.loops, p[0]) {
+		return nil
+	}
+	if _, ok := sc.fields[p[0]]; !ok {
+		return fmt.Errorf("%s: path %s: the component's state declares no field %q", at, strings.Join(p, "."), p[0])
+	}
+	return nil
+}
+
+// compile checks the tree, as its component's (sc: nil checks no paths),
+// works out where each dynamic renders in the markup, and fingerprints
+// the statics. at names it in errors.
+func (t *Tree) compile(at string, sc *scope) error {
+	var tk tokenizer
+	if err := t.analyze(at, &tk, sc); err != nil {
+		return err
+	}
+	if tk.st != stText || tk.depth != 0 {
+		return fmt.Errorf("%s: the markup ends inside %s", at, tk.where())
+	}
+	t.rootTag = rootTag(t)
+	return nil
+}
+
+// analyze runs the tokenizer over t's statics, from where tk is, noting
+// each dynamic's place and checking it renders there.
+func (t *Tree) analyze(at string, tk *tokenizer, sc *scope) error {
+	h := fnv.New64a()
+	h.Write([]byte("vuka host ir\x00"))
+	for i, s := range t.S {
+		h.Write([]byte(strconv.Itoa(len(s))))
+		h.Write([]byte{0})
+		h.Write([]byte(s))
+		if err := tk.feed(s); err != nil {
+			return fmt.Errorf("%s.s[%d]: %v", at, i, err)
+		}
+		if i == len(t.D) {
+			break
+		}
+		d := &t.D[i]
+		dat := fmt.Sprintf("%s.d[%d] (%s)", at, i, d.T)
+		hc, err := tk.at()
+		if err != nil {
+			return fmt.Errorf("%s: %v", dat, err)
+		}
+		d.hc = hc
+		if err := d.check(dat, tk, sc); err != nil {
+			return err
+		}
+	}
+	t.key = h.Sum64()
+	return nil
+}
+
+func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
+	inTag, inValue := d.hc.kind == stInTag, d.hc.kind == stAttrValue
+	switch d.T {
+	case TValue, TCat:
+		if !inValue && d.hc.kind != stText {
+			return fmt.Errorf("%s: a value renders in text or in a quoted attribute value, not %s", at, tk.where())
+		}
+		if d.T == TValue {
+			return sc.check(d.P, at)
+		}
+		for i, o := range d.Parts {
+			if !o.IsLit {
+				if err := sc.check(o.P, fmt.Sprintf("%s.parts[%d]", at, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case TSend, TSubmit:
+		if !inTag {
+			return fmt.Errorf("%s: an event binding renders between a start tag's attributes, not %s", at, tk.where())
+		}
+		if sc != nil && sc.events != nil && !sc.events[d.Event] {
+			return fmt.Errorf("%s: event %q isn't one the component declares (events)", at, d.Event)
+		}
+		for i, o := range d.Args {
+			if !o.IsLit {
+				if err := sc.check(o.P, fmt.Sprintf("%s.args[%d]", at, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case TIf:
+		if !inTag && d.hc.kind != stText {
+			return fmt.Errorf("%s: a branch renders in text or between a start tag's attributes, not %s", at, tk.where())
+		}
+		if d.C.Op == "" {
+			if err := sc.check(d.C.P, at+".c"); err != nil {
+				return err
+			}
+		} else {
+			for _, o := range []Operand{d.C.L, d.C.R} {
+				if !o.IsLit {
+					if err := sc.check(o.P, at+".c"); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		for _, arm := range []struct {
+			name string
+			t    *Tree
+		}{{"then", d.Then}, {"else", d.Else}} {
+			if arm.t == nil {
+				continue
+			}
+			if err := armBalanced(arm.t, at+"."+arm.name, *tk, sc); err != nil {
+				return err
+			}
+		}
+	case TFor:
+		if !inTag && d.hc.kind != stText {
+			return fmt.Errorf("%s: a loop renders in text or between a start tag's attributes, not %s", at, tk.where())
+		}
+		if err := sc.check(d.Over, at+".over"); err != nil {
+			return err
+		}
+		inner := sc
+		if sc != nil {
+			inner = &scope{fields: sc.fields, events: sc.events, loops: append(slices.Clip(sc.loops), d.As)}
+		}
+		return armBalanced(d.Tree, at+".tree", *tk, inner)
+	}
+	return nil
+}
+
+// armBalanced analyzes a nested tree from where the dynamic holding it
+// is, which it must leave as it found it: the markup around a branch or a
+// loop is the same whatever it renders.
+func armBalanced(t *Tree, at string, tk tokenizer, sc *scope) error {
+	tk.stack = slices.Clone(tk.stack)
+	tk.name = slices.Clone(tk.name)
+	start := tk
+	start.depth = 0
+	tk.depth = 0
+	if err := t.analyze(at, &tk, sc); err != nil {
+		return err
+	}
+	tk.at() // a start tag's name or a bare attribute read to its end
+	same := tk.st == start.st && tk.depth == 0
+	switch {
+	case !same:
+	case start.st == stInTag:
+		same = tk.tag == start.tag
+	case start.st == stAttrValue:
+		same = tk.tag == start.tag && tk.attr == start.attr && tk.quote == start.quote
+	}
+	if !same {
+		return fmt.Errorf("%s: it ends inside %s, where it started in %s: a branch or loop body closes what it opens", at, tk.where(), start.where())
+	}
+	return nil
+}
+
+// rootTag is the length of the opening of the root element's start tag in
+// t's first static ("<main"), when t's markup is that one element and
+// whitespace; 0 otherwise.
+func rootTag(t *Tree) int {
+	var tk tokenizer
+	opened := false
+	for i, s := range t.S {
+		for j := 0; j < len(s); j++ {
+			if tk.st == stText && tk.depth == 0 {
+				c := s[j]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+					continue
+				}
+				if opened || c != '<' {
+					return 0
+				}
+				opened = true
+			}
+			if err := tk.feed(s[j : j+1]); err != nil {
+				return 0
+			}
+		}
+		if i == len(t.D) {
+			break
+		}
+		if _, err := tk.at(); err != nil {
+			return 0
+		}
+		if tk.depth == 0 && tk.st == stText {
+			return 0 // a dynamic beside the root
+		}
+	}
+	if !opened || tk.depth != 0 {
+		return 0
+	}
+	s0 := t.S[0]
+	lt := strings.IndexByte(s0, '<')
+	end := lt + 1
+	for end < len(s0) && isNameByte(s0[end]) {
+		end++
+	}
+	if end == lt+1 {
+		return 0
+	}
+	return end
+}

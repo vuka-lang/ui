@@ -361,7 +361,13 @@ func (s *Session) infoBatch(ds []Delivery, g *BroadcastGroup) (Patch, error) {
 			if in.comp == nil || d.Topic != "" && !slices.Contains(in.topics, d.Topic) {
 				continue
 			}
-			ok, err := callUpdate(ctx, in.comp, d.Msg)
+			var ok bool
+			var err error
+			if tr, isTopic := in.comp.(TopicReceiver); isTopic {
+				ok, err = tr.ReceiveTopic(ctx, d.Topic, d.Msg)
+			} else {
+				ok, err = callUpdate(ctx, in.comp, d.Msg)
+			}
 			called = called || ok
 			herr = errors.Join(herr, err)
 		}

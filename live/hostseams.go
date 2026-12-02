@@ -1,0 +1,51 @@
+package live
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/vuka-lang/ui/v2"
+)
+
+// Components whose behaviour isn't Go methods and struct fields — host
+// components (package live/host), whose state is a JSON object and whose
+// handlers run in another process — take part in a session through these
+// interfaces, which the session checks before it looks for methods and
+// @ui.URL fields.
+
+// NamedEvents is a component answering events by name: an event whose
+// target is "<instance>:<name>" (an element's data-vk-on-<event>, or a Push
+// step's "h") runs EventByName(name), with the event as the browser sent
+// it. A nil EventFunc is no handler of that name: the event fails as one
+// naming an unknown handler does. A component implementing it takes no
+// pushes by method name (AllowPush).
+type NamedEvents interface {
+	EventByName(name string) EventFunc
+}
+
+// EventFunc is a handler taking the event whole, its Args and Form as the
+// browser sent them.
+type EventFunc func(ctx context.Context, ev ui.Event) error
+
+// TopicReceiver is a component taking the messages of the topics it
+// subscribes to by topic, in place of Update methods chosen by the
+// message's type: ReceiveTopic reports whether it took msg, which renders
+// the page again, and the error fails the delivery as an Update's does.
+type TopicReceiver interface {
+	ReceiveTopic(ctx context.Context, topic string, msg any) (bool, error)
+}
+
+// URLBinder is a component keeping URL state of its own, in place of
+// @ui.URL fields. The session calls FillURL as its tag renders (first
+// before it mounts), with the page's query — the route's path parameters
+// are ui.PageParam(ctx) — and it reports whether that changed its state;
+// SnapshotURL before an event and URLChanges after it, which writes into q
+// the parameters the event changed and reports whether there was one; and
+// URLParams for the query parameters it keeps in the address while it
+// renders.
+type URLBinder interface {
+	FillURL(ctx context.Context, q url.Values) bool
+	SnapshotURL()
+	URLChanges(q url.Values) bool
+	URLParams() []string
+}

@@ -99,7 +99,9 @@ func (s *Session) beginURL(ctx context.Context) (context.Context, *urlEdit) {
 	e := &urlEdit{s: s, q: cloneValues(s.query()), had: s.urlParams()}
 	s.afterRender = nil
 	for _, in := range s.order() {
-		if in.comp != nil && ui.HasURLFields(in.comp) {
+		if ub, ok := in.comp.(URLBinder); ok {
+			ub.SnapshotURL()
+		} else if in.comp != nil && ui.HasURLFields(in.comp) {
 			in.url.Snapshot(in.comp)
 		}
 	}
@@ -111,7 +113,14 @@ func (s *Session) beginURL(ctx context.Context) (context.Context, *urlEdit) {
 func (s *Session) urlParams() map[string]bool {
 	var out map[string]bool
 	for _, in := range s.order() {
-		if in.comp != nil && ui.HasURLFields(in.comp) {
+		if ub, ok := in.comp.(URLBinder); ok {
+			for _, k := range ub.URLParams() {
+				if out == nil {
+					out = map[string]bool{}
+				}
+				out[k] = true
+			}
+		} else if in.comp != nil && ui.HasURLFields(in.comp) {
 			for _, k := range ui.URLParams(in.comp, in.src, in.urlKey) {
 				if out == nil {
 					out = map[string]bool{}
@@ -135,7 +144,11 @@ func (s *Session) urlParams() map[string]bool {
 // which takes out the parameters of the instances it no longer renders.
 func (s *Session) endURL(e *urlEdit) {
 	for _, in := range s.order() {
-		if in.comp != nil && ui.HasURLFields(in.comp) {
+		if ub, ok := in.comp.(URLBinder); ok {
+			if ub.URLChanges(e.q) {
+				e.changed = true
+			}
+		} else if in.comp != nil && ui.HasURLFields(in.comp) {
 			if in.url.Changes(in.comp, in.src, in.urlKey, e.q) {
 				e.changed = true
 			}
@@ -189,6 +202,9 @@ func (s *Session) finishURL(e *urlEdit) {
 // as its tag n renders; it reports whether a prop changed, which the
 // render's props comparison missed.
 func (s *Session) fillURL(in *instance, n *ui.ComponentNode) bool {
+	if ub, ok := in.comp.(URLBinder); ok {
+		return ub.FillURL(s.ctx, s.query())
+	}
 	if in.comp == nil || ui.IsIsland(in.typ) || !ui.HasURLFields(in.comp) {
 		return false
 	}
