@@ -56,6 +56,9 @@ func callPush(ctx context.Context, fn any, ev ui.Event) (res any, err error) {
 			err = fmt.Errorf("live: handler %s panicked: %v", ev.Target, r)
 		}
 	}()
+	if f, ok := fn.(EventFunc); ok {
+		return nil, f(ctx, ev)
+	}
 	if ev.Args != nil || ev.Form.Get(ui.FormRowField) != "" {
 		// a Push step's arguments, or a stream row's form (ui.FormRowField),
 		// which a push submits as its owner's method checks it

@@ -453,6 +453,13 @@ func (b *treeBuilder) value(ctx context.Context, n Node) (any, error) {
 		})
 		return v, err
 	}
+	if tn, ok := n.(TreeNode); ok {
+		t, err := tn.RenderTree(ctx)
+		if t == nil || err != nil {
+			return "", err
+		}
+		return t, nil
+	}
 	if t, ok := n.(Teleport); ok {
 		return b.teleportTree(ctx, t)
 	}

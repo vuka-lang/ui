@@ -445,6 +445,12 @@ func (s *Session) handler(target string) any {
 	} else if p, ok := strings.CutSuffix(n, "p"); ok && isNumber(p) {
 		fn = in.pushes[n]
 	} else if h, err := strconv.Atoi(n); err != nil {
+		if ne, ok := in.comp.(NamedEvents); ok {
+			if f := ne.EventByName(n); f != nil {
+				return f
+			}
+			return nil
+		}
 		fn = pushable(in.comp, n)
 	} else if h >= 0 && h < len(in.handlers) {
 		fn = in.handlers[h]

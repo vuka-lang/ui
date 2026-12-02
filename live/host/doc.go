@@ -1,0 +1,18 @@
+// Package host is the engine side of host components (vuka-lang/vuka
+// docs/design/host-engine.md): live components whose state is a JSON
+// object, whose markup is the template IR the vuka compiler emits for a
+// host build, and whose behaviour — mount, events, topic messages,
+// unmount — runs in a host process behind a HostBridge.
+//
+// The engine renders, diffs and fans out; the host never does. A
+// HostComponent's Render executes its IR into the engine's own render
+// tree (ui.TreeNode), so a session diffs, interns and shares it as it does
+// a Go component's; its events arrive by name (live.NamedEvents), its
+// messages by topic (live.TopicReceiver), its URL-bound fields through
+// live.URLBinder, and the manifest's key makes it a live.BroadcastKeyer.
+//
+// The package is transport-free: the protocol client speaking HostBridge
+// over a socket belongs to the serving binary, and tests use
+// hosttest.Fake. App registers a Manifest's routes for sessions built
+// the way package live's tests build them.
+package host

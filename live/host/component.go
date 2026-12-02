@@ -1,0 +1,465 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/vuka-lang/ui/v2"
+	"github.com/vuka-lang/ui/v2/live"
+)
+
+// HostComponent is a stateful component whose state is a JSON object and
+// whose behaviour is a host's (HostBridge): its Render executes its IR
+// against the state, and its mount, events, topic deliveries and unmount
+// are the bridge's calls. A live session treats it as any component — it
+// renders into the session's trees, binds the manifest's url fields from
+// the page's URL (live.URLBinder), takes events by name
+// (live.NewEvents), messages by topic (live.TopicReceiver), and shares
+// broadcast renders by the manifest's key (live.BroadcastKeyer).
+//
+// Its tag is New's value; a session mounts a copy of it. Its fields are
+// all its own (none is a prop), and none is tracked, so a session renders
+// it again on every render of its page: state the engine can't see into
+// is never taken for unchanged.
+type HostComponent struct {
+	ui.Live
+	def     *Component
+	bridge  HostBridge
+	state   map[string]any
+	session string // what the host knows the instance by
+
+	seen    map[string]string // per URL field: the URL's text it was last filled from
+	snap    map[string]string // per URL query field: its text before an event
+	path    map[string]bool   // the URL fields a path parameter binds
+	urlErr  error             // what the first fill found wrong, for mount
+	mounted bool
+}
+
+var (
+	_ live.NamedEvents    = (*HostComponent)(nil)
+	_ live.TopicReceiver  = (*HostComponent)(nil)
+	_ live.URLBinder      = (*HostComponent)(nil)
+	_ live.BroadcastKeyer = (*HostComponent)(nil)
+	_ ui.RootTagNode      = (*node)(nil)
+)
+
+// New is a tag of the component def, bridged by b: what a page's render
+// returns (in a ui.ComponentNode, Routed for a routed page). def must be
+// checked (a decoded Manifest's, or Manifest.Check).
+func New(def *Component, b HostBridge) *HostComponent {
+	return &HostComponent{def: def, bridge: b}
+}
+
+// Def is the component's definition.
+func (h *HostComponent) Def() *Component { return h.def }
+
+// Session is what the host knows the instance by: the protocol's
+// "session", set when it mounts.
+func (h *HostComponent) Session() string { return h.session }
+
+// State is the instance's state; the caller must not modify it.
+func (h *HostComponent) State() map[string]any { return h.state }
+
+func (h *HostComponent) LiveSchema(l *ui.LiveSchema) { l.Mount(h.mount) }
+
+func (h *HostComponent) mount(ctx context.Context) error {
+	if h.def == nil || h.bridge == nil {
+		return fmt.Errorf("host: a HostComponent is made by New, with its component and bridge")
+	}
+	if h.urlErr != nil {
+		return h.urlErr
+	}
+	if h.session == "" {
+		h.session = newSessionID()
+	}
+	st := h.state
+	if st == nil {
+		st = map[string]any{}
+	}
+	u := ""
+	if pu := ui.PageURL(ctx); pu != nil {
+		u = pu.String()
+	}
+	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: st})
+	if err != nil {
+		return err
+	}
+	if h.state, err = h.accept(res.State); err != nil {
+		return err
+	}
+	h.mounted = true
+	if len(res.Subscribe) > 0 {
+		h.Subscribe(res.Subscribe...)
+	}
+	return nil
+}
+
+// accept is a state the host returned, canonical (encoding/json's types)
+// and checked against the manifest.
+func (h *HostComponent) accept(st map[string]any) (map[string]any, error) {
+	if st == nil {
+		return nil, fmt.Errorf("host: %s: the host returned no state", h.def.Name)
+	}
+	c, err := Canon(st)
+	if err != nil {
+		return nil, fmt.Errorf("host: %s's state: %w", h.def.Name, err)
+	}
+	m := c.(map[string]any)
+	if err := h.def.checkState(m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func newSessionID() string {
+	var b [12]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// Render is the component's IR executed against its state.
+func (h *HostComponent) Render() ui.Node {
+	return &node{t: h.def.IR, state: h.state, id: h.ID()}
+}
+
+// EventByName is the handler of the event name, which the host runs: nil
+// for a name the manifest's events don't list.
+func (h *HostComponent) EventByName(name string) live.EventFunc {
+	if h.def == nil || !h.def.events[name] {
+		return nil
+	}
+	return func(ctx context.Context, ev ui.Event) error { return h.event(ctx, name, ev) }
+}
+
+func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) error {
+	args := make([]any, 0, len(ev.Args)+1)
+	for i, raw := range ev.Args {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("host: %s.%s: argument %d isn't JSON: %v", h.def.Name, name, i, err)
+		}
+		args = append(args, v)
+	}
+	if len(ev.Args) == 0 && (ev.Type == "submit" || ev.Form != nil) {
+		args = append(args, formObject(ev.Form))
+	}
+	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.state, Event: name, Args: args})
+	if err != nil {
+		return err
+	}
+	st, err := h.accept(res.State)
+	if err != nil {
+		return err
+	}
+	h.state = st
+	return nil
+}
+
+// formObject is a form's fields as one object: a field sent once its
+// value, a string, one sent several times the list of its values. The
+// runtime's own fields (_vk…) are left out.
+func formObject(f url.Values) map[string]any {
+	out := make(map[string]any, len(f))
+	for k, vs := range f {
+		if strings.HasPrefix(k, "_vk") {
+			continue
+		}
+		if len(vs) == 1 {
+			out[k] = vs[0]
+			continue
+		}
+		l := make([]any, len(vs))
+		for i, v := range vs {
+			l[i] = v
+		}
+		out[k] = l
+	}
+	return out
+}
+
+// ReceiveTopic delivers a message published on topic to the host, which
+// returns the new state. msg is the published data (any JSON value, or a
+// json.RawMessage of one).
+func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any) (called bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			called, err = true, fmt.Errorf("host: %s's info panicked: %v", h.def.Name, r)
+		}
+	}()
+	data, err := Canon(msg)
+	if err != nil {
+		return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
+	}
+	res, err := h.bridge.Info(ctx, InfoRequest{Component: h.def.Name, Session: h.session, State: h.state, Topic: topic, Data: data})
+	if err != nil {
+		return true, err
+	}
+	st, err := h.accept(res.State)
+	if err != nil {
+		return true, err
+	}
+	h.state = st
+	return true, nil
+}
+
+// Unmount tells the host the instance is gone.
+func (h *HostComponent) Unmount() {
+	if !h.mounted {
+		return
+	}
+	h.mounted = false
+	h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session})
+}
+
+// BroadcastKey is the manifest's key: its const, or the text of the state
+// at its path, after the component's name. A component without a key
+// gives its own session's, which no other shares.
+func (h *HostComponent) BroadcastKey() string {
+	k := h.def.Key
+	switch {
+	case k == nil:
+		return "\x00" + h.session
+	case k.Const != nil:
+		return h.def.Name + "\x00" + *k.Const
+	}
+	t, _ := keyText(lookup(h.state, k.Path))
+	return h.def.Name + "\x00" + t
+}
+
+// URL state (live.URLBinder): a field with url binds from the route's path
+// parameter of that name, else from the query parameter, converted to its
+// kind. Before mount a parameter that doesn't convert fails the page
+// (URLError); afterwards the URL changing (back, forward, a patch) sets
+// the field again, and an event changing a query-bound field writes the
+// address, as a Go component's @ui.URL field does.
+
+// URLError is a page whose URL binds a state field to a parameter that
+// doesn't convert to the field's kind: 404 for a path parameter, as a Go
+// page's is, else 422 naming the parameters.
+type URLError struct {
+	Path   bool              // a path parameter's
+	Fields map[string]string // by parameter, what is wrong with it
+}
+
+func (e *URLError) Error() string {
+	keys := make([]string, 0, len(e.Fields))
+	for k := range e.Fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("host: the URL's parameters don't fit the page")
+	for i, k := range keys {
+		if i == 0 {
+			b.WriteString(": ")
+		} else {
+			b.WriteString("; ")
+		}
+		b.WriteString(k + ": " + e.Fields[k])
+	}
+	return b.String()
+}
+
+// StatusCode is the page's status.
+func (e *URLError) StatusCode() int {
+	if e.Path {
+		return http.StatusNotFound
+	}
+	return http.StatusUnprocessableEntity
+}
+
+// PublicMessage is what the visitor reads.
+func (e *URLError) PublicMessage() string {
+	if e.Path {
+		return "not found"
+	}
+	return e.Error()
+}
+
+// FieldErrors is what is wrong with each query parameter.
+func (e *URLError) FieldErrors() map[string]string {
+	if e.Path {
+		return nil
+	}
+	return e.Fields
+}
+
+const absent = "\x01" // a parameter the URL doesn't have
+
+// FillURL sets the URL-bound fields from the URL where it changed since the
+// last fill (every one the first time), and reports whether that changed
+// the state.
+func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
+	if h.def == nil || len(h.def.urls) == 0 {
+		return false
+	}
+	first := h.seen == nil
+	if first {
+		h.seen, h.path = map[string]string{}, map[string]bool{}
+	}
+	changed := false
+	for _, f := range h.def.urls {
+		txt, has := ui.PageParam(ctx, f.param), false
+		if txt != "" {
+			has = true
+			if first {
+				h.path[f.field] = true
+			}
+		} else if vs, ok := q[f.param]; ok && len(vs) > 0 {
+			txt, has = vs[0], true
+		}
+		key := absent
+		if has {
+			key = txt
+		}
+		if last, ok := h.seen[f.field]; ok && last == key {
+			continue
+		}
+		h.seen[f.field] = key
+		var v any
+		if has {
+			var err error
+			if v, err = parseKind(f.kind, txt); err != nil {
+				if first {
+					e, _ := h.urlErr.(*URLError)
+					if e == nil {
+						e = &URLError{Fields: map[string]string{}}
+						h.urlErr = e
+					}
+					e.Path = e.Path || h.path[f.field]
+					e.Fields[f.param] = err.Error()
+				}
+				continue
+			}
+		} else if first {
+			continue // the host's own default
+		}
+		if h.state == nil {
+			h.state = map[string]any{}
+		}
+		if cur, ok := h.state[f.field]; ok && equalJSON(cur, v) || !ok && v == nil {
+			continue
+		}
+		if v == nil {
+			delete(h.state, f.field)
+		} else {
+			h.state[f.field] = v
+		}
+		changed = true
+	}
+	return changed
+}
+
+func equalJSON(a, b any) bool {
+	eq, err := jsonEqual(a, b)
+	return err == nil && eq
+}
+
+// parseKind is a parameter's text as a field of kind holds it.
+func parseKind(k Kind, s string) (any, error) {
+	switch k {
+	case KindInt:
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || math.Abs(float64(n)) >= 1<<53 {
+			return nil, fmt.Errorf("%q isn't an int", s)
+		}
+		return float64(n), nil
+	case KindFloat:
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			return nil, fmt.Errorf("%q isn't a number", s)
+		}
+		return f, nil
+	case KindBool:
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return nil, fmt.Errorf("%q isn't true or false", s)
+		}
+		return b, nil
+	}
+	return s, nil
+}
+
+// urlText is a field's value as its query parameter: none (false) for
+// one JSON calls false — null, "", 0, false — as a Go field holding its
+// zero value leaves its parameter out.
+func urlText(v any) (string, bool) {
+	if !truthy(v) {
+		return "", false
+	}
+	s, err := text(v)
+	return s, err == nil
+}
+
+func (h *HostComponent) queryFields(each func(f urlField)) {
+	if h.def == nil {
+		return
+	}
+	for _, f := range h.def.urls {
+		if !h.path[f.field] {
+			each(f)
+		}
+	}
+}
+
+// SnapshotURL records the query-bound fields' texts, before an event.
+func (h *HostComponent) SnapshotURL() {
+	h.snap = map[string]string{}
+	h.queryFields(func(f urlField) {
+		s, ok := urlText(h.state[f.field])
+		if !ok {
+			s = absent
+		}
+		h.snap[f.field] = s
+	})
+}
+
+// URLChanges writes into q the query-bound fields the event changed.
+func (h *HostComponent) URLChanges(q url.Values) bool {
+	if h.snap == nil {
+		return false
+	}
+	defer func() { h.snap = nil }()
+	if h.seen == nil {
+		h.seen = map[string]string{}
+	}
+	changed := false
+	h.queryFields(func(f urlField) {
+		before, ok := h.snap[f.field]
+		if !ok {
+			return
+		}
+		s, has := urlText(h.state[f.field])
+		key := absent
+		if has {
+			key = s
+		}
+		if key == before {
+			return
+		}
+		if has {
+			q.Set(f.param, s)
+		} else {
+			q.Del(f.param)
+		}
+		h.seen[f.field] = key // the URL it writes is the state's already
+		changed = true
+	})
+	return changed
+}
+
+// URLParams are the query parameters the component keeps in the address.
+func (h *HostComponent) URLParams() []string {
+	var out []string
+	h.queryFields(func(f urlField) { out = append(out, f.param) })
+	return out
+}

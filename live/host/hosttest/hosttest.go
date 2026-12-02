@@ -1,0 +1,163 @@
+// Package hosttest is an in-memory host for tests of host components: a
+// host.HostBridge whose components' behaviours are Go funcs over JSON
+// state, recording every call the engine makes, with two ready-made
+// apps — a counter and a broadcast feed — and their manifests.
+package hosttest
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/vuka-lang/ui/v2/live/host"
+)
+
+// Behavior is a component's handlers, as a host SDK runs them: each takes
+// a copy of the state it may change and returns the new state.
+type Behavior struct {
+	// Mount returns the starting state and the topics to subscribe to;
+	// nil keeps the state the URL bound and subscribes to nothing.
+	Mount func(state map[string]any, url string) (map[string]any, []string, error)
+	// Events by name; an event without one fails.
+	Events map[string]func(state map[string]any, args []any) (map[string]any, error)
+	// Info takes a topic's message; nil fails it.
+	Info func(state map[string]any, topic string, data any) (map[string]any, error)
+}
+
+// Call is one call the engine made.
+type Call struct {
+	Method    string // mount, event, info, unmount
+	Component string
+	Session   string
+	URL       string
+	State     map[string]any // as the engine passed it
+	Event     string
+	Args      []any
+	Topic     string
+	Data      any
+}
+
+// Fake is the in-memory host: a HostBridge running Behaviors by component
+// name. It never keeps or changes the state it is given, as a host must
+// not.
+type Fake struct {
+	Behaviors map[string]Behavior
+
+	mu    sync.Mutex
+	calls []Call
+}
+
+var _ host.HostBridge = (*Fake)(nil)
+
+// NewFake is a host running the behaviors, by component name.
+func NewFake(bs map[string]Behavior) *Fake { return &Fake{Behaviors: bs} }
+
+// Calls is what the engine called so far, in order.
+func (f *Fake) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// CallsOf is the calls of one method.
+func (f *Fake) CallsOf(method string) []Call {
+	var out []Call
+	for _, c := range f.Calls() {
+		if c.Method == method {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Reset forgets the calls so far.
+func (f *Fake) Reset() {
+	f.mu.Lock()
+	f.calls = nil
+	f.mu.Unlock()
+}
+
+func (f *Fake) record(c Call) {
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	f.mu.Unlock()
+}
+
+// copyState is a deep copy, the state a handler may change.
+func copyState(st map[string]any) map[string]any {
+	c, err := host.Canon(st)
+	if err != nil || c == nil {
+		return map[string]any{}
+	}
+	return c.(map[string]any)
+}
+
+func (f *Fake) behavior(name string) (Behavior, error) {
+	b, ok := f.Behaviors[name]
+	if !ok {
+		return b, &host.Error{Code: "unknown_component", Message: fmt.Sprintf("no component %s", name)}
+	}
+	return b, nil
+}
+
+func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult, error) {
+	f.record(Call{Method: "mount", Component: req.Component, Session: req.Session, URL: req.URL, State: copyState(req.State)})
+	b, err := f.behavior(req.Component)
+	if err != nil {
+		return host.MountResult{}, err
+	}
+	st := copyState(req.State)
+	if b.Mount == nil {
+		return host.MountResult{State: st}, nil
+	}
+	st, topics, err := b.Mount(st, req.URL)
+	if err != nil {
+		return host.MountResult{}, &host.Error{Code: "mount_failed", Message: err.Error()}
+	}
+	return host.MountResult{State: st, Subscribe: topics}, nil
+}
+
+func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult, error) {
+	f.record(Call{Method: "event", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Event, Args: req.Args})
+	b, err := f.behavior(req.Component)
+	if err != nil {
+		return host.StateResult{}, err
+	}
+	h := b.Events[req.Event]
+	if h == nil {
+		return host.StateResult{}, &host.Error{Code: "unknown_event", Message: "no handler " + req.Event}
+	}
+	st, err := h(copyState(req.State), req.Args)
+	if err != nil {
+		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+	}
+	return host.StateResult{State: st}, nil
+}
+
+func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, error) {
+	f.record(Call{Method: "info", Component: req.Component, Session: req.Session, State: copyState(req.State), Topic: req.Topic, Data: req.Data})
+	b, err := f.behavior(req.Component)
+	if err != nil {
+		return host.StateResult{}, err
+	}
+	if b.Info == nil {
+		return host.StateResult{}, &host.Error{Code: "no_info", Message: req.Component + " takes no messages"}
+	}
+	st, err := b.Info(copyState(req.State), req.Topic, req.Data)
+	if err != nil {
+		return host.StateResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+	}
+	return host.StateResult{State: st}, nil
+}
+
+func (f *Fake) Unmount(_ context.Context, req host.UnmountRequest) error {
+	f.record(Call{Method: "unmount", Component: req.Component, Session: req.Session})
+	return nil
+}
+
+// Num is a JSON number as an int (0 for anything else).
+func Num(v any) int {
+	f, _ := v.(float64)
+	return int(f)
+}
