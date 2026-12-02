@@ -471,6 +471,8 @@ type scope struct {
 	slots *int
 	reads map[string]bool
 	inArm bool
+
+	noVars bool // an error page's tree (errorpage.go): no engine variables
 }
 
 func (sc *scope) check(p Path, at string) error {
@@ -481,6 +483,12 @@ func (sc *scope) check(p Path, at string) error {
 		return nil
 	}
 	if _, ok := sc.fields[p[0]]; !ok {
+		if !sc.noVars && isEngineVar(p[0]) {
+			return nil
+		}
+		if sc.noVars {
+			return fmt.Errorf("%s: path %s: an error page reads status, statusText and message, not %q", at, strings.Join(p, "."), p[0])
+		}
 		if sc.tpl != nil {
 			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
 		}

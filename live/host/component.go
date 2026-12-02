@@ -112,7 +112,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if len(res.Subscribe) > 0 {
 		h.Subscribe(res.Subscribe...)
 	}
-	return nil
+	return AddFlash(ctx, res.Flash)
 }
 
 // took takes a result of event, info or update: its state, and its
@@ -194,7 +194,10 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	if err := h.took(res); err != nil {
+		return err
+	}
+	return AddFlash(ctx, res.Flash)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -250,7 +253,10 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	return h.took(res)
+	if err := h.took(res); err != nil {
+		return err
+	}
+	return AddFlash(ctx, res.Flash)
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -309,7 +315,11 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	return true, h.took(res.(StateResult))
+	sr := res.(StateResult)
+	if err := h.took(sr); err != nil {
+		return true, err
+	}
+	return true, AddFlash(ctx, sr.Flash)
 }
 
 // KeyScope is the instance's state (live.KeyScoper): sessions holding

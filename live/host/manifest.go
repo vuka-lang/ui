@@ -31,6 +31,8 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Errors are the app's error pages (errorpage.go).
+	Errors []*ErrorPage `json:"errors,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -107,6 +109,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Errors     []json.RawMessage `json:"errors"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -159,6 +162,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, err
 	}
 	m.Layouts = ls
+	if m.Errors, err = decodeErrorPages(raw.Errors); err != nil {
+		return nil, err
+	}
 	for i, rt := range raw.Templates {
 		t, err := decodeTemplate(rt, fmt.Sprintf("templates[%d]", i))
 		if err != nil {
@@ -259,7 +265,10 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
-	return m.checkLayouts()
+	if err := m.checkLayouts(); err != nil {
+		return err
+	}
+	return m.checkErrorPages(tpls)
 }
 
 func (c *Component) check(at string, tpls map[string]*Template) error {

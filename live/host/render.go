@@ -39,6 +39,8 @@ type renderer struct {
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
 	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+
+	ctx context.Context // the render's, whose engine variables a path reads (messages.go); nil for none
 }
 
 type loopVar struct {
@@ -242,6 +244,9 @@ func (r *renderer) path(p Path) any {
 		if r.vars[i].name == p[0] {
 			return lookup(r.vars[i].item, p[1:])
 		}
+	}
+	if _, ok := r.state[p[0]]; !ok && r.ctx != nil && isEngineVar(p[0]) {
+		return lookup(engineVar(r.ctx, p[0]), p[1:])
 	}
 	return lookup(r.state, p)
 }
@@ -482,12 +487,12 @@ type node struct {
 	layouts []*Layout // the route's layouts, outermost first (layout.go)
 }
 
-func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	t, err := Render(n.t, n.state, n.id)
+func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	t, err := (&renderer{id: n.id, state: n.state, ctx: ctx}).tree(n.t)
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, n.state, n.id)
 }
 
 func (n *node) RootTag() int {

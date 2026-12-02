@@ -191,6 +191,10 @@ type Response struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// Body is the response's body; nil for none.
 	Body *Body `json:"body,omitempty"`
+
+	// Flash are messages for the visitor, set before the response is
+	// written: a redirect's land on the page it goes to (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // BodyKind is how a body travels in a frame.
