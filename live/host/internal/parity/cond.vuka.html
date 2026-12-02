@@ -1,0 +1,35 @@
+<script lang="go">
+package parity
+
+// Cond is the Go page of the host parity case cond: its markup is
+// testdata/parity/parity_cond.vuka.html's, its fields capitalized.
+type Cond struct {
+	Items []string
+	N     int
+	Busy  bool
+	Name  string
+}
+</script>
+
+<div>
+  if len(Items) == 0 {
+    <p>none</p>
+  } else if N > 0 && !Busy {
+    <p>{N}</p>
+  } else if Busy || Name == "x" {
+    <p>busy</p>
+  } else {
+    <p>other</p>
+  }
+  <ul>
+    for _, it := range Items {
+      <li>
+        if len(it) > 1 {
+          <b>{it + "!"}</b>
+        } else {
+          <i>{it}</i>
+        }
+      </li>
+    }
+  </ul>
+</div>

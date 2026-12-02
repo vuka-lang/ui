@@ -373,7 +373,10 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	c.signals = map[string]StateField{}
 	for name, f := range c.State {
 		switch f.Kind {
-		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence:
+		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence, KindHTML:
+			if f.Kind == KindHTML && f.URL != "" {
+				return fmt.Errorf("%s.state.%s: markup (kind html) binds from no URL: the host sets it", at, name)
+			}
 			if f.Accept != "" || f.MaxSize != 0 || f.MaxEntries != 0 {
 				return fmt.Errorf("%s.state.%s: accept, max_size and max_entries are an upload field's, and this one is %s", at, name, f.Kind)
 			}
@@ -403,7 +406,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			c.signals[name] = f
 			continue
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, signal, stream, presence or upload", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, html, signal, stream, presence or upload", at, name, f.Kind)
 		}
 		if err := c.checkField(at+".state."+name, f); err != nil {
 			return err
@@ -483,7 +486,7 @@ func (c *Component) checkState(st map[string]any) error {
 		ok = false
 		switch x := v.(type) {
 		case string:
-			ok = f.Kind == KindString
+			ok = f.Kind == KindString || f.Kind == KindHTML
 		case bool:
 			ok = f.Kind == KindBool
 		case float64:
@@ -502,6 +505,8 @@ func kindName(k Kind) string {
 		return "an int"
 	case KindAny:
 		return "any"
+	case KindHTML:
+		return "markup (a string, kind html)"
 	}
 	return "a " + string(k)
 }
