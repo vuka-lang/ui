@@ -47,12 +47,13 @@ type ContextVar struct {
 // Builtins are the template variables the engine gives every host app
 // with no host call: request (the page's path, query — each parameter's
 // first value — and path parameters), csrfToken (personal: the visitor's
-// browser's token) and page (the page's title, component and route). A
-// manifest's variable can't take one of their names. The table grows as
-// the engine gives more (messages, with flash messages; the visitor's,
-// with sessions).
+// browser's token), messages (personal: the visitor's flash messages, a
+// list of {"level", "text"}, messages.go) and page (the page's title,
+// component and route). A manifest's variable can't take one of their
+// names. The table grows as the engine gives more.
 var Builtins = []*ContextVar{
 	{Name: "csrfToken", Personal: true, scalar: true},
+	{Name: "messages", Personal: true},
 	{Name: "page", Fields: []string{"component", "route", "title"}},
 	{Name: "request", Fields: []string{"params", "path", "query"}},
 }
@@ -191,11 +192,10 @@ type ContextBridge interface {
 
 // ContextRequest is context's params: the variable, and the page the
 // render is of — its URL and its route's path parameters. Visitor is
-// who the render is for, when the engine knows (sessions); null until
-// then.
+// who the render is for (the "session" capability); absent without it.
 type ContextRequest struct {
 	Name    string            `json:"name"`
-	Visitor any               `json:"visitor,omitempty"`
+	Visitor *Visitor          `json:"visitor,omitempty"`
 	URL     string            `json:"url"`
 	Params  map[string]string `json:"params"`
 }

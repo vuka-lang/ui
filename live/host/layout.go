@@ -114,8 +114,12 @@ func (m *Manifest) checkLayouts() error {
 			seen[name] = true
 			c := comps[r.Component]
 			for _, f := range l.reads {
-				if _, ok := c.State[f]; !ok {
+				sf, ok := c.State[f]
+				if !ok {
 					return fail("%s: layout %s reads %s, which component %s's state doesn't declare", at, name, f, c.Name)
+				}
+				if sf.Kind == KindSignal {
+					return fail("%s: layout %s reads %s, a signal of component %s: the browser keeps it, and a layout reads server state", at, name, f, c.Name)
 				}
 			}
 		}
@@ -275,7 +279,7 @@ func (a *App) Tag(routePath string) *HostComponent {
 	if r == nil {
 		return nil
 	}
-	return New(a.comps[r.Component], a.Bridge).InLayouts(r.layouts...)
+	return a.tag(a.comps[r.Component], r.layouts)
 }
 
 // layoutsOf is r's chain, its layouts by name.
