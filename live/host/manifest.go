@@ -20,6 +20,8 @@ type Manifest struct {
 	Name       string       `json:"name"`
 	Routes     []Route      `json:"routes"`
 	Components []*Component `json:"components"`
+	// Layouts are the templates routes render their pages in (layout.go).
+	Layouts []*Layout `json:"layouts,omitempty"`
 	// Endpoints are the routes the host answers itself (endpoint.go).
 	Endpoints []*Endpoint `json:"endpoints,omitempty"`
 }
@@ -29,6 +31,12 @@ type Manifest struct {
 type Route struct {
 	Path      string `json:"path"`
 	Component string `json:"component"`
+	// Layouts are the route's layout chain, by name, outermost first: the
+	// page renders in the last, which renders in the one before (layout.go).
+	Layouts []string `json:"layouts,omitempty"`
+	// Guards are the host's guards the route's page passes before it
+	// mounts, in order, by name (guard.go).
+	Guards []string `json:"guards,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -88,6 +96,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Name       string            `json:"name"`
 		Routes     []Route           `json:"routes"`
 		Components []json.RawMessage `json:"components"`
+		Layouts    []json.RawMessage `json:"layouts"`
 		Endpoints  []*Endpoint       `json:"endpoints"`
 	}
 	if err := strict(data, &raw); err != nil {
@@ -130,6 +139,11 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		}
 		m.Components = append(m.Components, comp)
 	}
+	ls, err := decodeLayouts(raw.Layouts)
+	if err != nil {
+		return nil, err
+	}
+	m.Layouts = ls
 	if err := m.Check(); err != nil {
 		return nil, err
 	}
@@ -219,7 +233,7 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
-	return nil
+	return m.checkLayouts()
 }
 
 func (c *Component) check(at string) error {

@@ -23,7 +23,8 @@ type App struct {
 
 type appRoute struct {
 	Route
-	pat pattern
+	pat     pattern
+	layouts []*Layout // Route.Layouts, outermost first
 }
 
 // NewApp is the app of m, a checked manifest (DecodeManifest's), bridged
@@ -44,7 +45,11 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.routes = append(a.routes, appRoute{Route: r, pat: pat})
+		ls, err := m.layoutsOf(r)
+		if err != nil {
+			return nil, err
+		}
+		a.routes = append(a.routes, appRoute{Route: r, pat: pat, layouts: ls})
 	}
 	return a, nil
 }
@@ -55,9 +60,18 @@ func (a *App) Component(name string) *Component { return a.comps[name] }
 // Match is the component the route matching path renders, with the
 // route's path parameters; false when no route matches.
 func (a *App) Match(path string) (*Component, map[string]string, bool) {
-	for _, r := range a.routes {
-		if params, ok := r.pat.match(path); ok {
-			return a.comps[r.Component], params, true
+	r, params, ok := a.matchRoute(path)
+	if !ok {
+		return nil, nil, false
+	}
+	return a.comps[r.Component], params, true
+}
+
+// matchRoute is the route matching path, with its path parameters.
+func (a *App) matchRoute(path string) (*appRoute, map[string]string, bool) {
+	for i := range a.routes {
+		if params, ok := a.routes[i].pat.match(path); ok {
+			return &a.routes[i], params, true
 		}
 	}
 	return nil, nil, false
@@ -86,22 +100,32 @@ func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.Com
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	c, params, ok := a.Match(u.Path)
+	r, params, ok := a.matchRoute(u.Path)
 	if !ok {
 		return nil, nil, nil, &NoRouteError{Path: u.Path}
 	}
+	c := a.comps[r.Component]
 	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
-	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: New(c, a.Bridge), Routed: true}
+	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: New(c, a.Bridge).InLayouts(r.layouts...), Routed: true}
 	return ctx, tag, params, nil
 }
 
 // Route is the live route of rawURL, what a session navigating to it
-// renders (live.Router): the page Page gives, and, when the app's bridge
+// renders (live.Router), once the route's guards pass (Guard: a
+// redirect is the route's Redirect, a refusal the browser's to load): the page Page gives, and, when the app's bridge
 // takes update (UpdateBridge), a URLPatch for its tag, so that a patch to
 // another URL of the route an instance is on keeps the instance and
 // updates it; without, every navigation mounts afresh. A URL no route
 // matches, or that doesn't parse, is the browser's to load.
 func (a *App) Route(ctx context.Context, rawURL string) live.Route {
+	if err := a.Guard(ctx, rawURL); err != nil {
+		// a guard's redirect moves the page; a refusal, or a guard
+		// failing, is the URL's own answer, which the browser loads
+		if to, ok := ui.RedirectOf(err); ok {
+			return live.Route{Redirect: to}
+		}
+		return live.Route{Redirect: rawURL}
+	}
 	ctx, tag, params, err := a.page(ctx, rawURL)
 	if err != nil {
 		return live.Route{Redirect: rawURL}
@@ -115,9 +139,13 @@ func (a *App) Route(ctx context.Context, rawURL string) live.Route {
 
 // NewSession is a live session of the page at rawURL, not rendered yet:
 // its first Render (or a client joining) mounts the component, the
-// error of a failed mount being the page's. It navigates by the app's
+// error of a failed mount being the page's. The route's guards run
+// first (Guard): a redirect or a refusal is NewSession's error. It navigates by the app's
 // routes (Route).
 func (a *App) NewSession(ctx context.Context, rawURL string) (*live.Session, error) {
+	if err := a.Guard(ctx, rawURL); err != nil {
+		return nil, err
+	}
 	pctx, render, err := a.Page(ctx, rawURL)
 	if err != nil {
 		return nil, err
