@@ -206,3 +206,11 @@ func Renders(s *Session) (n int) {
 	}
 	return n
 }
+
+// BroadcastKeyOf is the session's group in a BroadcastGroup, its declared
+// key, and whether it may share at all, as the session stands.
+func BroadcastKeyOf(s *Session) (group, key string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.broadcastKey()
+}

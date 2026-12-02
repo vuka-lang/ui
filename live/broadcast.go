@@ -3,7 +3,7 @@ package live
 import (
 	"errors"
 	"fmt"
-	"hash/fnv"
+	"math"
 	"reflect"
 	"slices"
 	"sync"
@@ -34,7 +34,13 @@ import (
 //
 //   - the same key, the same instances in the same render order (ids and
 //     types: a session that mounted something the other didn't numbers its
-//     instances apart, and is another group), and the same page URL;
+//     instances apart, and is another group), and the same scope: the page
+//     URL, and the props (exported fields but funcs) of the keyer and of
+//     every instance outside its subtree, which no key speaks for. The key
+//     the session groups by is everything that scopes its components — the
+//     URL for a page, the props for an embed — plus the declared Key, so a
+//     prop an Update reads but no tree shows can't put two sessions in one
+//     group;
 //   - the render mounted and unmounted nothing, changed nothing the page's
 //     own render function draws (a layout around the page, which no key
 //     speaks for), and rendered nothing per-session: forms (their
@@ -161,35 +167,235 @@ func (s *Session) InfoBatchShared(ds []Delivery, g *BroadcastGroup) (Patch, erro
 }
 
 // broadcastKey is the session's key in a group after a batch's Update
-// methods ran, and whether it may share at all: its key, the instances it
-// renders in order, and its URL.
+// methods ran, and whether it may share at all: everything that scopes the
+// components it renders — the URL for the page, the props for an embed —
+// plus the declared Key, with the instances it renders in order. The props
+// are those no key speaks for: the keyer's own (a parent outside it set
+// them) and every instance's outside the keyer's subtree. A session whose
+// props are too large or too deep to hash (keyBudget, keyDepth) doesn't
+// share.
 func (s *Session) broadcastKey() (group, key string, ok bool) {
 	if !s.trees || s.whole || s.nodes == nil || s.undiffed || s.closed || s.frag != nil || len(s.calls) > 0 || len(s.reloads) > 0 {
 		return "", "", false
 	}
 	ord := s.order()
 	var typ reflect.Type
-	for _, in := range ord {
+	keyer := -1
+	for i, in := range ord {
 		if in.private || in.temps || len(in.shared) > 0 {
 			return "", "", false
 		}
 		if k, ok := in.comp.(BroadcastKeyer); ok && typ == nil {
-			key, typ = k.BroadcastKey(), in.typ
+			key, typ, keyer = k.BroadcastKey(), in.typ, i
 		}
 	}
 	if typ == nil {
 		return "", "", false
 	}
-	h := fnv.New64a()
-	for _, in := range ord {
-		h.Write([]byte(in.id))
-		h.Write([]byte{0})
+	// The keyer's descendants (its subtree, contiguous in render order) got
+	// their props from renders its key speaks for, and on a session that
+	// took a shared render they are its last own render's until it renders
+	// again (instance.set): their props are left out.
+	under := keyer + subtreeLen(ord[keyer])
+	h, budget := newKeyHash(), keyBudget
+	for i, in := range ord {
+		h.str(in.id)
+		if i > keyer && i < under {
+			continue
+		}
+		if !h.props(in.comp, &budget) {
+			return "", "", false
+		}
 	}
 	u := ""
 	if pu := s.pageURL(); pu != nil {
 		u = pu.String()
 	}
-	return fmt.Sprintf("%s\x00%q\x00%x\x00%d\x00%s", typeName(typ), key, h.Sum64(), len(ord), u), key, true
+	return fmt.Sprintf("%s\x00%q\x00%x\x00%d\x00%s", typeName(typ), key, uint64(h), len(ord), u), key, true
+}
+
+// subtreeLen is how many instances in's subtree holds, in included.
+func subtreeLen(in *instance) int {
+	n := 1
+	for _, c := range in.kids {
+		n += subtreeLen(c)
+	}
+	return n
+}
+
+// keyBudget is how many values broadcastKey hashes across a session's
+// props before it gives up sharing, and keyDepth how deep it follows
+// pointers, interfaces and containers into one prop: a bound on the cost of
+// the key, and on a cyclic value.
+const (
+	keyBudget = 1 << 16
+	keyDepth  = 32
+)
+
+// keyHash is FNV-1a over what broadcastKey writes, written without the
+// hash.Hash interface so the bytes it hashes stay on the stack. Strings and
+// containers are written with their lengths, so two sequences of values
+// hash apart unless they are the same values.
+type keyHash uint64
+
+func newKeyHash() keyHash { return 14695981039346656037 }
+
+func (h *keyHash) byte(b byte) { *h = (*h ^ keyHash(b)) * 1099511628211 }
+
+func (h *keyHash) u64(x uint64) {
+	for i := 0; i < 64; i += 8 {
+		h.byte(byte(x >> i))
+	}
+}
+
+// uvarint writes x in as few bytes as it takes: a length, mostly one.
+func (h *keyHash) uvarint(x uint64) {
+	for x >= 0x80 {
+		h.byte(byte(x) | 0x80)
+		x >>= 7
+	}
+	h.byte(byte(x))
+}
+
+func (h *keyHash) str(s string) {
+	h.uvarint(uint64(len(s)))
+	x := *h // in a register across the loop
+	for i := 0; i < len(s); i++ {
+		x = (x ^ keyHash(s[i])) * 1099511628211
+	}
+	*h = x
+}
+
+func (h *keyHash) bool(b bool) {
+	if b {
+		h.byte(1)
+	} else {
+		h.byte(0)
+	}
+}
+
+// props writes the props of an instance's component: the fields its
+// placement plan copies and compares (planOf), but its funcs, which are
+// handlers a shared render never hands over (instance.set). false when
+// budget ran out.
+func (h *keyHash) props(c ui.Stateful, budget *int) bool {
+	if c == nil {
+		h.byte(0)
+		return true
+	}
+	h.byte(1)
+	v := reflect.ValueOf(c)
+	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
+		return true
+	}
+	ps := planOf(v.Type()).props
+	v = v.Elem()
+	for _, pf := range ps {
+		if pf.kind == propFunc {
+			continue
+		}
+		h.uvarint(uint64(pf.i))
+		if !h.value(v.Field(pf.i), 0, budget) {
+			return false
+		}
+	}
+	return true
+}
+
+// value writes v by value, as sameValue compares it, and further: what a
+// pointer, a slice, a map or an interface holds is written too, since two
+// sessions' props never share their memory and their contents are what
+// their Update methods read. A func is written as whether it is nil (a
+// handler, as in props); a channel or an unsafe pointer as its address.
+// false when budget ran out or v is deeper than keyDepth.
+func (h *keyHash) value(v reflect.Value, depth int, budget *int) bool {
+	if *budget--; *budget < 0 || depth > keyDepth {
+		return false
+	}
+	h.byte(byte(v.Kind()))
+	switch v.Kind() {
+	case reflect.Bool:
+		h.bool(v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		h.u64(uint64(v.Int()))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		h.u64(v.Uint())
+	case reflect.Float32, reflect.Float64:
+		h.float(v.Float())
+	case reflect.Complex64, reflect.Complex128:
+		c := v.Complex()
+		h.float(real(c))
+		h.float(imag(c))
+	case reflect.String:
+		h.str(v.String())
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < v.NumField(); i++ {
+			if ui.IsLiveType(t.Field(i).Type) {
+				continue // a nested component's handle on its session
+			}
+			if !h.value(v.Field(i), depth+1, budget) {
+				return false
+			}
+		}
+	case reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if !h.value(v.Index(i), depth+1, budget) {
+				return false
+			}
+		}
+	case reflect.Slice:
+		h.bool(v.IsNil())
+		h.uvarint(uint64(v.Len()))
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			for _, b := range v.Bytes() {
+				h.byte(b)
+			}
+			break
+		}
+		for i := 0; i < v.Len(); i++ {
+			if !h.value(v.Index(i), depth+1, budget) {
+				return false
+			}
+		}
+	case reflect.Pointer:
+		h.bool(v.IsNil())
+		if !v.IsNil() {
+			return h.value(v.Elem(), depth+1, budget)
+		}
+	case reflect.Interface:
+		h.bool(v.IsNil())
+		if !v.IsNil() {
+			e := v.Elem()
+			h.u64(uint64(reflect.ValueOf(e.Type()).Pointer())) // the dynamic type
+			return h.value(e, depth+1, budget)
+		}
+	case reflect.Map:
+		h.bool(v.IsNil())
+		h.uvarint(uint64(v.Len()))
+		var sum uint64 // the entries in any order: the sum of their own hashes
+		for it := v.MapRange(); it.Next(); {
+			e := newKeyHash()
+			if !e.value(it.Key(), depth+1, budget) || !e.value(it.Value(), depth+1, budget) {
+				return false
+			}
+			sum += uint64(e)
+		}
+		h.u64(sum)
+	case reflect.Func:
+		h.bool(v.IsNil())
+	case reflect.Chan, reflect.UnsafePointer:
+		h.u64(uint64(v.Pointer()))
+	}
+	return true
+}
+
+// float writes f by its bits, with -0 as 0, so equal floats hash alike.
+func (h *keyHash) float(f float64) {
+	if f == 0 {
+		f = 0
+	}
+	h.u64(math.Float64bits(f))
 }
 
 // renderShared renders the batch for the group's other sessions of key, as
