@@ -16,9 +16,15 @@ import (
 type App struct {
 	Manifest *Manifest
 	Bridge   HostBridge
+	// Publish broadcasts msg on topic to the app's sessions: what carries
+	// presence diffs (presence.go). A serving engine sets it to its
+	// broadcast; nil publishes nothing, the lists still kept.
+	Publish func(ctx context.Context, topic string, msg any) error
 
-	comps  map[string]*Component
-	routes []appRoute
+	comps    map[string]*Component
+	routes   []appRoute
+	uploads  *Uploads
+	presence *Presence
 }
 
 type appRoute struct {
@@ -33,7 +39,8 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 	if m == nil || b == nil {
 		return nil, fmt.Errorf("host: NewApp takes a manifest and a bridge")
 	}
-	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}}
+	a := &App{Manifest: m, Bridge: b, comps: map[string]*Component{}, uploads: NewUploads(nil)}
+	a.presence = &Presence{app: a}
 	for _, c := range m.Components {
 		if c.events == nil {
 			return nil, fmt.Errorf("host: NewApp: the manifest isn't checked: decode it with DecodeManifest, or call its Check")
@@ -52,6 +59,22 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 		a.routes = append(a.routes, appRoute{Route: r, pat: pat, layouts: ls})
 	}
 	return a, nil
+}
+
+// Uploads is the app's upload fields' files (upload.go): what a serving
+// engine's upload route stores them through and read_upload reads.
+func (a *App) Uploads() *Uploads { return a.uploads }
+
+// Presence is the app's memberships: what its instances track.
+func (a *App) Presence() *Presence { return a.presence }
+
+// tag is a tag of c in the route's layouts, with the app's presence and
+// uploads.
+func (a *App) tag(c *Component, ls []*Layout) *HostComponent {
+	h := New(c, a.Bridge).InLayouts(ls...)
+	h.pres = a.presence
+	h.ups = a.uploads
+	return h
 }
 
 // Component is the component of that name; nil when there is none.
@@ -106,7 +129,7 @@ func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.Com
 	}
 	c := a.comps[r.Component]
 	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
-	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: New(c, a.Bridge).InLayouts(r.layouts...), Routed: true}
+	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, r.layouts), Routed: true}
 	return ctx, tag, params, nil
 }
 

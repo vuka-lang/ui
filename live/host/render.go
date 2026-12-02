@@ -32,17 +32,42 @@ func Render(t *Tree, state map[string]any, id string) (*ui.Tree, error) {
 	return r.tree(t)
 }
 
+// RenderComponent executes c's tree against state, as the instance id
+// renders it: Render, with c's signals at their initial values.
+func RenderComponent(ctx context.Context, c *Component, state map[string]any, id string) (*ui.Tree, error) {
+	r := &renderer{id: id, state: state, sigs: c.signals, ctx: ctx}
+	return r.tree(c.IR)
+}
+
 type renderer struct {
 	id    string
-	state map[string]any // a template's: its args
-	vars  []loopVar      // the loops around, innermost last
-	depth int            // the template calls around
-	slot  *slot          // a template's: its call's content
-	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
+	state map[string]any        // a template's: its args
+	vars  []loopVar             // the loops around, innermost last
+	depth int                   // the template calls around
+	slot  *slot                 // a template's: its call's content
+	page  *ui.Tree              // what a layout's slot renders (layout.go); nil outside a layout
+	sigs  map[string]StateField // the component's signals, by field (signal.go)
 
-	ctx context.Context // the render's
-	of  ui.Deferring    // the instance whose groups an await shows (await.go); nil outside one
-	def *Component      // its component
+	// the render's, whose template variables a path reads (context.go),
+	// whose words a confirm takes and which a kit node renders its Go
+	// component with (kit.go); nil for none
+	ctx context.Context
+	// its component's events by name, which a kit node's callbacks run
+	// (kit.go); nil outside a session
+	events func(ctx context.Context, name string, args []any) error
+
+	of  ui.Deferring // the instance whose groups an await shows (await.go); nil outside one
+	def *Component   // its component
+
+	cvars map[string]*ContextVar // the template variables a path may read (context.go)
+	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
+
+	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
+	// the instance's streams, and the batch each stream node rendered,
+	// with the rows it read, for the rows node after it (streams.go)
+	streams   map[string]*ui.Stream[any]
+	blocks    map[string]*ui.StreamBlock
+	blockRows map[string][]any
 }
 
 type loopVar struct {
@@ -75,15 +100,29 @@ func (e *RenderError) Unwrap() error { return e.Err }
 func (r *renderer) dyn(d *Dyn) (any, error) {
 	switch d.T {
 	case TValue:
+		if d.Esc == EscHTML || d.raw {
+			return r.htmlValue(d)
+		}
 		s, err := text(r.path(d.P))
 		if err != nil {
 			return nil, &RenderError{"value " + strings.Join(d.P, "."), err}
 		}
 		return escape(d.hc, s)
 	case TCat:
+		if d.Classes {
+			s, err := r.catClasses(d)
+			if err != nil {
+				return nil, &RenderError{"class list", err}
+			}
+			return escape(d.hc, s)
+		}
 		var b strings.Builder
 		for _, o := range d.Parts {
-			s, err := text(r.operand(o))
+			v, err := r.operandValue(o)
+			if err != nil {
+				return nil, &RenderError{"concat", err}
+			}
+			s, err := text(v)
 			if err != nil {
 				return nil, &RenderError{"concat", err}
 			}
@@ -111,17 +150,37 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.loop(d)
 	case TSend:
 		return r.send(d)
+	case TBindValue:
+		return r.bindValue(d) // bind.go
 	case TCall:
 		return r.call(d)
+	case TKit:
+		return r.kit(d)
 	case TChildren:
 		return r.children()
 	case TAwait:
 		return r.await(d)
+	case TExpr, TAttr, TStyle:
+		return r.exprNode(d)
+	case TUpload:
+		return r.upload(d), nil
+	case TStream:
+		return r.streamAttrs(d)
+	case TRows:
+		return r.streamRows(d)
+	case TIsland:
+		return r.island(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
 		}
 		return r.page, nil
+	case TJS:
+		return r.js(d)
+	case TBind:
+		return r.bind(d)
+	case TBindAttr:
+		return r.battr(d)
 	case TSubmit:
 		if r.id == "" {
 			return "", nil
@@ -221,7 +280,11 @@ func (r *renderer) send(d *Dyn) (any, error) {
 	}
 	args := make([]any, len(d.Args))
 	for i, o := range d.Args {
-		args[i] = r.operand(o)
+		v, err := r.operandValue(o)
+		if err != nil {
+			return nil, &RenderError{"send " + d.Event, err}
+		}
+		args[i] = v
 	}
 	// a Push step with its arguments, as ui.JS.Push(h, a, b) renders
 	// one: the runtime sends them as the event's Args
@@ -235,6 +298,13 @@ func (r *renderer) send(d *Dyn) (any, error) {
 }
 
 func (r *renderer) operand(o Operand) any {
+	if o.X != nil {
+		v, _ := r.value(o.X)
+		return v
+	}
+	if o.El != nil {
+		return o.El.marker() // bind.go: the browser reads it as the event fires
+	}
 	if o.IsLit {
 		return o.Lit
 	}
@@ -247,6 +317,11 @@ func (r *renderer) path(p Path) any {
 	for i := len(r.vars) - 1; i >= 0; i-- {
 		if r.vars[i].name == p[0] {
 			return lookup(r.vars[i].item, p[1:])
+		}
+	}
+	if v := r.cvars[p[0]]; v != nil && r.ctx != nil {
+		if _, inState := r.state[p[0]]; !inState || r.page != nil {
+			return lookup(r.contextVar(v), p[1:])
 		}
 	}
 	return lookup(r.state, p)
@@ -294,6 +369,10 @@ func lookup(v any, p Path) any {
 }
 
 func (r *renderer) cond(c *Cond) (bool, error) {
+	if c.X != nil {
+		v, err := r.value(c.X)
+		return truthy(v), err
+	}
 	if c.Op == "" {
 		return truthy(r.path(c.P)), nil
 	}
@@ -483,22 +562,46 @@ func Canon(v any) (any, error) {
 // state, a ui.TreeNode the tree builder takes as is.
 type node struct {
 	t       *Tree
+	def     *Component
 	state   map[string]any
 	id      string
-	layouts []*Layout // the route's layouts, outermost first (layout.go)
+	layouts []*Layout                  // the route's layouts, outermost first (layout.go)
+	streams map[string]*ui.Stream[any] // the instance's streams (streams.go)
+	uploads map[string]uploadCtl
+	cvars   map[string]*ContextVar
+	events  func(ctx context.Context, name string, args []any) error
+	page    any // what ["$page", …] reads (page.go); nil: nothing
 	of      *HostComponent
+
+	comp  string               // the component's name
+	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
-	r := &renderer{id: n.id, state: n.state, ctx: ctx}
+	st := n.state
+	if n.page != nil {
+		st = make(map[string]any, len(n.state)+1)
+		for k, v := range n.state {
+			st[k] = v
+		}
+		st[PageRoot] = n.page
+	}
+	got := map[string]any{} // the render's variables, read once
+	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
+	if n.def != nil {
+		r.sigs = n.def.signals
+	}
 	if n.of != nil {
 		r.of, r.def = n.of, n.of.def
 	}
 	t, err := r.tree(n.t)
+	if err == nil && len(n.forms) > 0 {
+		showFormErrors(ctx, t, n.id, n.comp, n.forms)
+	}
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(n.layouts, t, n.state, n.id)
+	return wrapLayouts(ctx, n.layouts, t, st, n.id, got)
 }
 
 func (n *node) RootTag() int {

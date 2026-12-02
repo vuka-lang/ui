@@ -1,0 +1,14 @@
+<script lang="go">
+package parity
+
+import "github.com/vuka-lang/ui/v2"
+
+// HTML is the Go page of the host parity case html: its markup is
+// testdata/parity/parity_html.vuka.html's, its fields capitalized.
+type HTML struct {
+	Title string
+	Body  ui.RawHTML
+}
+</script>
+
+<article><h1>{Title}</h1><div class="body" innerHTML={Body}></div><p>{Body}</p><p title={Body}>t</p></article>

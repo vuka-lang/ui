@@ -216,7 +216,7 @@ func TestDecodeTreeErrors(t *testing.T) {
 		{`{"s":["<p>","</p>"],"d":[{"t":"html","p":["x"]}]}`, `ir.d[0]: unknown node type "html"`},
 		{`{"s":["<p>","</p>"],"d":[{"p":["x"]}]}`, `ir.d[0]: a dynamic is an object with a node type`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":["x"]}]}`, `ir.d[0] (v): missing "esc"`},
-		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":["x"],"esc":"raw"}]}`, `ir.d[0] (v).esc: "raw", not text or attr`},
+		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":["x"],"esc":"raw"}]}`, `ir.d[0] (v).esc: "raw", not text, attr or html`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":[],"esc":"text"}]}`, `ir.d[0] (v).p: an empty path`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":"x","esc":"text"}]}`, `ir.d[0] (v).p: a path is a list of strings`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"v","p":["x"],"esc":"text","args":[]}]}`, `ir.d[0] (v): unknown field "args"`},

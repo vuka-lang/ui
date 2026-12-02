@@ -44,6 +44,14 @@ const (
 	TSlot = "slot"
 	// TAwait is a section showing deferred groups (await.go).
 	TAwait = "await"
+	// a chain of JS commands, a binding of signals between tags, and an
+	// attribute binding them (signal.go)
+	TJS       = "js"
+	TBind     = "bind"
+	TBindAttr = "battr"
+	// TUpload is an upload field's control: the file input the runtime
+	// sends a chosen file from (upload.go).
+	TUpload = "upload"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -64,6 +72,10 @@ const (
 //	children {"t":"children"}
 //	slot    {"t":"slot"}  (a layout's alone: Layout)
 //	await   {"t":"await", "groups":["orders"], "then":<tree>, "fallback":<tree-or-null>, …}  (await.go)
+//	js      {"t":"js", "on":"click", "ops":[["toggle_class",{…}], ["push",{"event":"Save"}]…]}
+//	bind    {"t":"bind", "x":<expr>}
+//	battr   {"t":"battr", "name":"hidden", "x":<expr>}
+//	upload  {"t":"upload", "field":"avatar", "class":"photo"}  (class optional)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -99,9 +111,33 @@ type Dyn struct {
 	Wait     *int64   `json:"wait,omitempty"`
 	Delay    *int64   `json:"delay,omitempty"`
 	MinShow  *int64   `json:"minShow,omitempty"`
+	// a js node's commands (signal.go); a bind's, battr's, expr's or
+	// attr's expression, and a battr's or attr's name (signal.go,
+	// expr.go); an attr's omit (name?={v}), a style's style and props, a
+	// cat's classes (expr.go)
+	Ops     []Op        `json:"-"`
+	X       *Expr       `json:"-"`
+	Name    string      `json:"-"`
+	Omit    bool        `json:"-"`
+	Style   *Expr       `json:"-"`
+	Props   []StyleProp `json:"-"`
+	Classes bool        `json:"-"`
+	// an upload's: the upload field it is the control of, and the classes
+	// its box adds
+	Field string `json:"field,omitempty"`
+	Class string `json:"class,omitempty"`
+	// an island's members but its content, Children (island.go)
+	Island *Island `json:"-"`
+
+	// Kit is a kit node's content (kit.go)
+	Kit *KitNode `json:"-"`
+
+	bind *bindSpec // a bindvalue's field and pace (bind.go)
 
 	hc     htmlCtx   // where in the markup it renders
 	tpl    *Template // a call's template, once checked against a manifest's
+	skey   Path      // a stream node's: its rows' key, the manifest's (streams.go)
+	raw    bool      // a v node reading a state field of kind html between tags: written as markup (expr.go)
 	groups []string  // an await's groups, once checked against its component
 }
 
@@ -110,15 +146,42 @@ type Dyn struct {
 // its index in decimal.
 type Path []string
 
-// Operand is a value-or-literal: {"p":[…]}, a path, or {"lit":<json>}.
+// Operand is a value-or-literal: {"p":[…]}, a path, or {"lit":<json>}; or
+// an expression's operation, {"op":…, "args":[…]} (X). In a cat, If is a
+// part's condition, {"lit":"on", "if":<expr>} (expr.go). An event's
+// argument may instead be an element read, {"el":…} (bind.go).
 type Operand struct {
 	P   Path
 	Lit any // the literal, decoded (numbers as float64)
 	// IsLit is set for {"lit":…}, whose value may be null.
 	IsLit bool
+	X     *Expr
+	If    *Expr
+	El    *ElRead
 }
 
 func (o Operand) MarshalJSON() ([]byte, error) {
+	if o.If != nil {
+		c := o
+		c.If = nil
+		b, err := c.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		x, err := json.Marshal(o.If)
+		if err != nil {
+			return nil, err
+		}
+		return append(append(append(b[:len(b)-1], `,"if":`...), x...), '}'), nil
+	}
+	if o.X != nil {
+		return json.Marshal(o.X)
+	}
+	if o.El != nil {
+		return json.Marshal(struct {
+			El *ElRead `json:"el"`
+		}{o.El})
+	}
 	if o.IsLit {
 		lit, err := json.Marshal(o.Lit)
 		if err != nil {
@@ -134,14 +197,19 @@ func (o Operand) MarshalJSON() ([]byte, error) {
 // Cond is a condition: a path, true when its value is (JSON truthiness:
 // false, null, 0, "", [] and {} are false), or a comparison, Op "eq" or
 // "ne" of L and R. It decodes from a path, ["done"] or {"p":["done"]}, or
-// {"op":…, "l":…, "r":…}.
+// {"op":…, "l":…, "r":…}; or, X, an expression's operation, {"op":…,
+// "args":[…]}, true as a path is (expr.go).
 type Cond struct {
 	P    Path
 	Op   string
 	L, R Operand
+	X    *Expr
 }
 
 func (c Cond) MarshalJSON() ([]byte, error) {
+	if c.X != nil {
+		return json.Marshal(c.X)
+	}
 	if c.Op == "" {
 		return json.Marshal(c.P)
 	}
@@ -242,13 +310,19 @@ func decodeTree(data []byte, at string) (*Tree, error) {
 
 // nodeFields are each node type's fields, the required first.
 var nodeFields = map[string]struct{ required, optional []string }{
-	TValue:  {[]string{"t", "p", "esc"}, nil},
-	TCat:    {[]string{"t", "parts"}, nil},
-	TIf:     {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:    {[]string{"t", "over", "as", "tree"}, []string{"key"}},
-	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
-	TSubmit: {[]string{"t", "event"}, []string{"on"}},
-	TSlot:   {[]string{"t"}, nil},
+	TValue:    {[]string{"t", "p", "esc"}, nil},
+	TCat:      {[]string{"t", "parts"}, nil},
+	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
+	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key"}},
+	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
+	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
+	TSlot:     {[]string{"t"}, nil},
+	TJS:       {[]string{"t", "on", "ops"}, nil},
+	TBind:     {[]string{"t", "x"}, nil},
+	TBindAttr: {[]string{"t", "name", "x"}, nil},
+	TUpload:   {[]string{"t", "field"}, []string{"class"}},
+	// bind.go
+	TBindValue: {[]string{"t", "field"}, []string{"pace"}},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -260,7 +334,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, await, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, expr, cat, if, for, send, submit, attr, style, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, kit, await, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -287,12 +361,22 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		if err := str("esc", &d.Esc); err != nil {
 			return err
 		}
-		if d.Esc != EscText && d.Esc != EscAttr {
-			return fmt.Errorf("%s.esc: %q, not text or attr", at, d.Esc)
+		if d.Esc != EscText && d.Esc != EscAttr && d.Esc != EscHTML {
+			return fmt.Errorf("%s.esc: %q, not text, attr or html", at, d.Esc)
 		}
 	case TCat:
 		if d.Parts, err = decodeOperands(m["parts"], at+".parts"); err != nil {
 			return err
+		}
+		if c, ok := m["classes"]; ok {
+			if err := json.Unmarshal(c, &d.Classes); err != nil {
+				return fmt.Errorf("%s.classes: want a bool", at)
+			}
+		}
+		for i, o := range d.Parts {
+			if o.If != nil && !d.Classes {
+				return fmt.Errorf("%s.parts[%d]: a part with a condition (if) is a class list's: the cat has classes", at, i)
+			}
 		}
 	case TIf:
 		c, err := decodeCond(m["c"], at+".c")
@@ -334,7 +418,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			return fmt.Errorf("%s.event: %q isn't an event's name", at, d.Event)
 		}
 		if a, ok := m["args"]; ok && !isNull(a) {
-			if d.Args, err = decodeOperands(a, at+".args"); err != nil {
+			if d.Args, err = decodeArgs(a, at+".args"); err != nil {
 				return err
 			}
 		}
@@ -350,6 +434,30 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeCall(m, at)
 	case TAwait:
 		return d.decodeAwait(m, at)
+	case TExpr, TAttr, TStyle:
+		return d.decodeExprNode(m, at)
+	case TJS, TBind, TBindAttr:
+		return d.decodeChain(m, at)
+	case TUpload:
+		if err := str("field", &d.Field); err != nil {
+			return err
+		}
+		if !isIdent(d.Field) {
+			return fmt.Errorf("%s.field: %q isn't a state field's name", at, d.Field)
+		}
+		if _, ok := m["class"]; ok {
+			if err := str("class", &d.Class); err != nil {
+				return err
+			}
+		}
+	case TStream, TRows:
+		return d.decodeStream(m, at)
+	case TIsland:
+		return d.decodeIsland(m, at)
+	case TBindValue:
+		return d.decodeBindValue(m, at)
+	case TKit:
+		return d.decodeKit(m, at)
 	}
 	return nil
 }
@@ -387,9 +495,27 @@ func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
 }
 
 func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
-	m, err := fields(raw, at, "p", "lit")
+	m, err := fields(raw, at, "p", "lit", "op", "args", "if")
 	if err != nil {
-		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…})", err)
+		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…}, or an operation {\"op\",\"args\"})", err)
+	}
+	if c, ok := m["if"]; ok {
+		cond, err := decodeExpr(c, at+".if")
+		if err != nil {
+			return Operand{}, err
+		}
+		delete(m, "if")
+		rest, _ := json.Marshal(m)
+		o, err := decodeOperand(rest, at)
+		o.If = cond
+		return o, err
+	}
+	if _, ok := m["op"]; ok {
+		x, err := decodeExpr(raw, at)
+		return Operand{X: x}, err
+	}
+	if _, ok := m["args"]; ok {
+		return Operand{}, fmt.Errorf("%s: args without op", at)
 	}
 	p, hasP := m["p"]
 	lit, hasLit := m["lit"]
@@ -413,9 +539,19 @@ func decodeCond(raw json.RawMessage, at string) (*Cond, error) {
 		p, err := decodePath(raw, at)
 		return &Cond{P: p}, err
 	}
-	m, err := fields(raw, at, "p", "op", "l", "r")
+	m, err := fields(raw, at, "p", "op", "l", "r", "args")
 	if err != nil {
-		return nil, fmt.Errorf("%s (a cond is a path or {\"op\",\"l\",\"r\"})", err)
+		return nil, fmt.Errorf("%s (a cond is a path, {\"op\",\"l\",\"r\"} or an operation {\"op\",\"args\"})", err)
+	}
+	if _, ok := m["args"]; ok {
+		x, err := decodeExpr(raw, at)
+		if err != nil {
+			return nil, err
+		}
+		if x.Op == "" {
+			return nil, fmt.Errorf("%s: args without op", at)
+		}
+		return &Cond{X: x}, nil
 	}
 	if p, ok := m["p"]; ok {
 		if len(m) != 1 {
@@ -494,20 +630,40 @@ type scope struct {
 	// groups (await.go); nil outside a component's tree
 	deferred map[string]string
 	groups   map[string]bool
+	noVars   bool // an error page's tree (errorpage.go): no engine variables
+	// the streams whose containers the component's tree renders
+	// (streams.go), shared by the scopes nested in it
+	streams map[string]bool
+	cvars   map[string]*ContextVar // the template variables a path may read (context.go); nil: none
 }
 
 func (sc *scope) check(p Path, at string) error {
+	if p[0] == PageRoot {
+		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
+	}
+	if v := sc.contextRead(p); v != nil {
+		return v.checkRead(p, at)
+	}
 	if sc != nil && sc.reads != nil && !slices.Contains(sc.loops, p[0]) {
 		sc.reads[p[0]] = true
 	}
 	if sc == nil || sc.fields == nil || slices.Contains(sc.loops, p[0]) {
 		return nil
 	}
+	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindSignal {
+		return fmt.Errorf("%s: path %s: %s is a signal, which the browser keeps: read it with a bind or battr node, write it with a js node's state ops", at, strings.Join(p, "."), p[0])
+	}
+	if f, ok := sc.fields[p[0]]; ok && f.Kind == KindStream {
+		return fmt.Errorf("%s: path %s: %s is a stream, whose rows are the engine's: its container renders them (a rows node), and nothing else reads it", at, strings.Join(p, "."), p[0])
+	}
 	if _, ok := sc.fields[p[0]]; !ok {
-		if sc.tpl != nil {
-			return fmt.Errorf("%s: path %s: template %s has no param %q", at, strings.Join(p, "."), sc.tpl.Name, p[0])
+		if sc.noVars {
+			return fmt.Errorf("%s: path %s: an error page reads status, statusText and message, not %q", at, strings.Join(p, "."), p[0])
 		}
-		return fmt.Errorf("%s: path %s: the component's state declares no field %q", at, strings.Join(p, "."), p[0])
+		if sc.tpl != nil {
+			return fmt.Errorf("%s: path %s: template %s has no param %q, and no template variable is named so%s", at, strings.Join(p, "."), sc.tpl.Name, p[0], didYouMean(p[0], append(keys(sc.fields), keys(sc.cvars)...)))
+		}
+		return fmt.Errorf("%s: path %s: the component's state declares no field %q, and no template variable is named so%s", at, strings.Join(p, "."), p[0], didYouMean(p[0], append(keys(sc.fields), keys(sc.cvars)...)))
 	}
 	return nil
 }
@@ -554,7 +710,7 @@ func (t *Tree) analyze(at string, tk *tokenizer, sc *scope) error {
 		}
 	}
 	t.key = h.Sum64()
-	return nil
+	return t.checkStreams(at)
 }
 
 func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
@@ -565,13 +721,14 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			return fmt.Errorf("%s: a value renders in text or in a quoted attribute value, not %s", at, tk.where())
 		}
 		if d.T == TValue {
-			return sc.check(d.P, at)
+			if err := sc.check(d.P, at); err != nil {
+				return err
+			}
+			return d.checkHTMLValue(at, sc)
 		}
 		for i, o := range d.Parts {
-			if !o.IsLit {
-				if err := sc.check(o.P, fmt.Sprintf("%s.parts[%d]", at, i)); err != nil {
-					return err
-				}
+			if err := checkOperand(o, fmt.Sprintf("%s.parts[%d]", at, i), sc); err != nil {
+				return err
 			}
 		}
 	case TSend, TSubmit:
@@ -585,17 +742,22 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			return fmt.Errorf("%s: event %q isn't one the component declares (events)", at, d.Event)
 		}
 		for i, o := range d.Args {
-			if !o.IsLit {
-				if err := sc.check(o.P, fmt.Sprintf("%s.args[%d]", at, i)); err != nil {
-					return err
-				}
+			if o.El != nil {
+				continue // an element read: the browser's (bind.go)
+			}
+			if err := checkOperand(o, fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
+				return err
 			}
 		}
 	case TIf:
 		if !inTag && d.hc.kind != stText {
 			return fmt.Errorf("%s: a branch renders in text or between a start tag's attributes, not %s", at, tk.where())
 		}
-		if d.C.Op == "" {
+		if d.C.X != nil {
+			if err := checkServerExpr(d.C.X, at+".c", sc); err != nil {
+				return err
+			}
+		} else if d.C.Op == "" {
 			if err := sc.check(d.C.P, at+".c"); err != nil {
 				return err
 			}
@@ -647,6 +809,20 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkChildren(at, tk, sc)
 	case TAwait:
 		return d.checkAwait(at, tk, sc)
+	case TExpr, TAttr, TStyle:
+		return d.checkExprNode(at, tk, sc)
+	case TJS, TBind, TBindAttr:
+		return d.checkChain(at, tk, sc)
+	case TUpload:
+		return d.checkUpload(at, tk, sc)
+	case TStream, TRows:
+		return d.checkStream(at, tk, sc)
+	case TIsland:
+		return d.checkIsland(at, tk, sc)
+	case TBindValue:
+		return d.checkBindValue(at, tk, sc)
+	case TKit:
+		return d.checkKit(at, tk, sc)
 	}
 	return nil
 }
