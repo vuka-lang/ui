@@ -6,5 +6,5 @@ import "github.com/vuka-lang/vuka/v2"
 
 // The methods the runtime finds by name, for vuka.Methods.
 func init() {
-	vuka.RegisterMethods[HostComponent]((*HostComponent).BroadcastKey, (*HostComponent).Def, (*HostComponent).EventByName, (*HostComponent).FillURL, (*HostComponent).LiveSchema, (*HostComponent).NewTopics, (*HostComponent).ReceiveTopic, (*HostComponent).Render, (*HostComponent).Session, (*HostComponent).SnapshotURL, (*HostComponent).State, (*HostComponent).TakesURL, (*HostComponent).URLChanges, (*HostComponent).URLParams, (*HostComponent).Unmount, (*HostComponent).UpdateURL)
+	vuka.RegisterMethods[HostComponent]((*HostComponent).BroadcastKey, (*HostComponent).Def, (*HostComponent).EventByName, (*HostComponent).FillURL, (*HostComponent).InLayouts, (*HostComponent).KeyScope, (*HostComponent).LiveSchema, (*HostComponent).NewTopics, (*HostComponent).ReceiveTopic, (*HostComponent).Render, (*HostComponent).Session, (*HostComponent).SnapshotURL, (*HostComponent).State, (*HostComponent).TakesURL, (*HostComponent).URLChanges, (*HostComponent).URLParams, (*HostComponent).Unmount, (*HostComponent).UpdateURL)
 }

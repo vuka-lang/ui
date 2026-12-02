@@ -38,6 +38,9 @@ const (
 	// caller's content (template.go)
 	TCall     = "call"
 	TChildren = "children"
+	// TSlot is a layout's slot: where the page, or the next layout of a
+	// route's chain, renders (layout.go).
+	TSlot = "slot"
 )
 
 // Escape modes of a value node (Dyn.Esc).
@@ -56,6 +59,7 @@ const (
 //	submit  {"t":"submit", "event":"Save", "on":"submit"}
 //	call    {"t":"call", "component":"components.Card", "args":{"title":<value-or-literal>}, "children":<tree-or-null>}
 //	children {"t":"children"}
+//	slot    {"t":"slot"}  (a layout's alone: Layout)
 //
 // Only the fields of its type are set. On is the DOM event a send or submit
 // binds (default "click", "submit"), an addition to the v0 spec, which
@@ -228,6 +232,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TFor:    {[]string{"t", "over", "as", "tree"}, []string{"key"}},
 	TSend:   {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit: {[]string{"t", "event"}, []string{"on"}},
+	TSlot:   {[]string{"t"}, nil},
 }
 
 func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
@@ -239,7 +244,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, cat, if, for, send, submit, call, children, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -460,9 +465,18 @@ type scope struct {
 	loops  []string
 	tpls   map[string]*Template
 	tpl    *Template
+
+	// a layout's tree (layout.go): slots counts its slots, reads collects
+	// the state fields it reads, and inArm is set inside an if or a for
+	slots *int
+	reads map[string]bool
+	inArm bool
 }
 
 func (sc *scope) check(p Path, at string) error {
+	if sc != nil && sc.reads != nil && !slices.Contains(sc.loops, p[0]) {
+		sc.reads[p[0]] = true
+	}
 	if sc == nil || sc.fields == nil || slices.Contains(sc.loops, p[0]) {
 		return nil
 	}
@@ -541,6 +555,9 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		if !inTag {
 			return fmt.Errorf("%s: an event binding renders between a start tag's attributes, not %s", at, tk.where())
 		}
+		if sc != nil && sc.slots != nil {
+			return fmt.Errorf("%s: a layout binds no events: layouts are stateless (bind %s in the page)", at, d.Event)
+		}
 		if sc != nil && sc.events != nil && !sc.events[d.Event] {
 			return fmt.Errorf("%s: event %q isn't one the component declares (events)", at, d.Event)
 		}
@@ -568,6 +585,12 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 				}
 			}
 		}
+		armSc := sc
+		if sc != nil && sc.slots != nil {
+			in := *sc
+			in.inArm = true
+			armSc = &in
+		}
 		for _, arm := range []struct {
 			name string
 			t    *Tree
@@ -575,7 +598,7 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			if arm.t == nil {
 				continue
 			}
-			if err := armBalanced(arm.t, at+"."+arm.name, *tk, sc); err != nil {
+			if err := armBalanced(arm.t, at+"."+arm.name, *tk, armSc); err != nil {
 				return err
 			}
 		}
@@ -588,9 +611,13 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		}
 		inner := sc
 		if sc != nil {
-			inner = &scope{fields: sc.fields, events: sc.events, loops: append(slices.Clip(sc.loops), d.As), tpls: sc.tpls, tpl: sc.tpl}
+			in := *sc
+			in.loops, in.inArm = append(slices.Clip(sc.loops), d.As), true
+			inner = &in
 		}
 		return armBalanced(d.Tree, at+".tree", *tk, inner)
+	case TSlot:
+		return checkSlot(at, d.hc, tk, sc)
 	case TCall:
 		return d.checkCall(at, tk, sc)
 	case TChildren:

@@ -32,7 +32,12 @@ type HostBridge interface {
 	// engine's error reply to the event, and the instance keeps its state.
 	Event(ctx context.Context, req EventRequest) (StateResult, error)
 	// Info delivers a message published on a topic the instance
-	// subscribes to, the host returning the new state.
+	// subscribes to, the host returning the new state. The instances of
+	// a keyed component (the manifest's key) holding one state in one
+	// shared broadcast group take one call's result
+	// (live.Session.InfoBatchShared): the host is asked once, with the
+	// session of the first of them, and its answer is a function of the
+	// state and the message alone, as a host holds nothing between calls.
 	Info(ctx context.Context, req InfoRequest) (StateResult, error)
 	// Unmount tells the host the instance is gone (its page closed or
 	// navigated away). It is called with the session locked: a bridge

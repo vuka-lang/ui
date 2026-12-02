@@ -38,6 +38,7 @@ type renderer struct {
 	vars  []loopVar      // the loops around, innermost last
 	depth int            // the template calls around
 	slot  *slot          // a template's: its call's content
+	page  *ui.Tree       // what a layout's slot renders (layout.go); nil outside a layout
 }
 
 type loopVar struct {
@@ -110,6 +111,11 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TSlot:
+		if r.page == nil {
+			return "", nil
+		}
+		return r.page, nil
 	case TSubmit:
 		if r.id == "" {
 			return "", nil
@@ -470,16 +476,26 @@ func Canon(v any) (any, error) {
 // node is a host component's render: its IR tree executed against its
 // state, a ui.TreeNode the tree builder takes as is.
 type node struct {
-	t     *Tree
-	state map[string]any
-	id    string
+	t       *Tree
+	state   map[string]any
+	id      string
+	layouts []*Layout // the route's layouts, outermost first (layout.go)
 }
 
 func (n *node) RenderTree(context.Context) (*ui.Tree, error) {
-	return Render(n.t, n.state, n.id)
+	t, err := Render(n.t, n.state, n.id)
+	if err != nil || len(n.layouts) == 0 {
+		return t, err
+	}
+	return wrapLayouts(n.layouts, t, n.state, n.id)
 }
 
-func (n *node) RootTag() int { return n.t.rootTag }
+func (n *node) RootTag() int {
+	if len(n.layouts) > 0 {
+		return n.layouts[0].IR.rootTag
+	}
+	return n.t.rootTag
+}
 
 func (n *node) Render(ctx context.Context, w io.Writer) error {
 	t, err := n.RenderTree(ctx)
