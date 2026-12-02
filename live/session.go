@@ -774,7 +774,7 @@ func (s *Session) Topics() []string {
 	defer s.mu.Unlock()
 	var ts []string
 	for _, in := range s.byID {
-		for _, t := range in.topics {
+		for _, t := range in.subscribed() {
 			if !slices.Contains(ts, t) {
 				ts = append(ts, t)
 			}
@@ -1012,6 +1012,17 @@ type instance struct {
 }
 
 func (in *instance) ID() string { return in.id }
+
+// subscribed is the topics the instance subscribes to, taking a list its
+// component replaced them with (TopicSetter).
+func (in *instance) subscribed() []string {
+	if ts, ok := in.comp.(TopicSetter); ok {
+		if l, set := ts.NewTopics(); set {
+			in.topics = slices.Clone(l)
+		}
+	}
+	return in.topics
+}
 
 func (in *instance) Subscribe(topics ...string) {
 	if in.s.frag != nil {
@@ -1346,7 +1357,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 	msg, upd := s.updates[n.Props]
 	if upd {
 		delete(s.updates, n.Props)
-		if in != nil && in.typ == typ && in.seen != s.pass && !takesUpdate(in.comp, msg) {
+		if in != nil && in.typ == typ && in.seen != s.pass && !takesURL(in.comp, msg) {
 			// a navigation keeps an instance only for an Update to take
 			// the new URL; this one mounts again, for Mount to see it
 			unmount(in)
@@ -1405,8 +1416,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			setFields(in.comp, n.Props, n.URL)
 		}
 		if upd {
-			_, err := callUpdate(s.ctx, in.comp, msg)
-			s.uerr = errors.Join(s.uerr, err)
+			s.uerr = errors.Join(s.uerr, s.updateURL(in, n, msg))
 			same = false
 		}
 	case ui.IsIsland(typ):
@@ -1414,8 +1424,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		// the props it sends its component — set from the URL at mount, not
 		// by the page's render. A patch's Update takes the new URL.
 		if upd {
-			_, err := callUpdate(s.ctx, in.comp, msg)
-			s.uerr = errors.Join(s.uerr, err)
+			s.uerr = errors.Join(s.uerr, s.updateURL(in, n, msg))
 		}
 	default:
 		same = sameProps(in.comp, n.Props) && !in.called.Load()
@@ -1423,8 +1432,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		ui.FillAutoIDs(in.comp, in.id)
 		in.trackMethods(n.Props)
 		if upd {
-			_, err := callUpdate(s.ctx, in.comp, msg)
-			s.uerr = errors.Join(s.uerr, err)
+			s.uerr = errors.Join(s.uerr, s.updateURL(in, n, msg))
 			same = false
 		}
 	}
@@ -1437,6 +1445,33 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 	}
 	parent.kids = append(parent.kids, in)
 	return in, s.visit(in, same)
+}
+
+// takesURL reports whether c takes a patch's message: its URLUpdater's
+// answer, else whether an Update method of its takes msg.
+func takesURL(c ui.Stateful, msg any) bool {
+	if u, ok := c.(URLUpdater); ok {
+		return u.TakesURL(msg)
+	}
+	return takesUpdate(c, msg)
+}
+
+// updateURL gives the kept instance in a patch's message: a URLUpdater
+// its URL state filled from the new URL first, then UpdateURL; any other
+// component the Update method msg reaches.
+func (s *Session) updateURL(in *instance, n *ui.ComponentNode, msg any) (err error) {
+	u, ok := in.comp.(URLUpdater)
+	if !ok {
+		_, err := callUpdate(s.ctx, in.comp, msg)
+		return err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = panicError(r, "live: %T's UpdateURL panicked: %v", in.comp)
+		}
+	}()
+	s.fillURL(in, n)
+	return u.UpdateURL(s.ctx, msg)
 }
 
 func marker(id string) string { return "\x00vk:" + id + "\x00" }

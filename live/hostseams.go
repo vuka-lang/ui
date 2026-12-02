@@ -49,3 +49,25 @@ type URLBinder interface {
 	URLChanges(q url.Values) bool
 	URLParams() []string
 }
+
+// URLUpdater is a component deciding for itself, in place of Update
+// methods, whether a patch keeps it: a message Route.Updates holds for its
+// tag keeps the instance when TakesURL(msg) reports true; its URL state is
+// then filled from the new URL first (URLBinder), and UpdateURL(ctx, msg)
+// runs before it renders, an error failing the navigation as an Update's
+// does. When TakesURL reports false the instance mounts again, Mount
+// seeing the new URL.
+type URLUpdater interface {
+	TakesURL(msg any) bool
+	UpdateURL(ctx context.Context, msg any) error
+}
+
+// TopicSetter is a component whose topics change whole, not only by
+// Subscribe adding to them: whenever the session reads an instance's
+// topics (Topics, a delivery), a list NewTopics reports (ok true) replaces
+// the topics the instance subscribes to — an empty one, every topic. A
+// transport resubscribing the page from Topics after each message (as it
+// does for a component mounting or going) moves the page between topics.
+type TopicSetter interface {
+	NewTopics() (topics []string, ok bool)
+}

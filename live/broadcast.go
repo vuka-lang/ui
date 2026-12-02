@@ -564,7 +564,7 @@ func (s *Session) infoBatch(ds []Delivery, g *BroadcastGroup) (Patch, error) {
 	order := s.order()
 	for _, d := range ds {
 		for _, in := range order {
-			if in.comp == nil || d.Topic != "" && !slices.Contains(in.topics, d.Topic) {
+			if in.comp == nil || d.Topic != "" && !slices.Contains(in.subscribed(), d.Topic) {
 				continue
 			}
 			var ok bool

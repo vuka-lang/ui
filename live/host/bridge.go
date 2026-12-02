@@ -64,6 +64,34 @@ type EventRequest struct {
 	Args      []any          `json:"args"`
 }
 
+// UpdateBridge is a bridge whose host takes the update call: a
+// navigation to another URL of the route an instance's page is on (a
+// patch: other path parameters, another query) keeps the instance, its
+// URL-bound fields bound again from the new URL into its state as at
+// mount, and the host adjusts that state, as a Go page's Update takes
+// the new URL. A host component whose bridge isn't one mounts again
+// instead, as protocol v0 has it: what registers the app decides, by the
+// bridge it passes, whether the host takes update (ready's caps, in a
+// serving engine).
+type UpdateBridge interface {
+	HostBridge
+	// Update gives an instance its new URL: its state, URL fields bound
+	// from it already, the host returning the new state (and, when it
+	// changed, its topics). An error fails the navigation, and the page
+	// loads the URL afresh.
+	Update(ctx context.Context, req UpdateRequest) (StateResult, error)
+}
+
+// UpdateRequest is update's params: the URL the instance's page moved
+// to and the path parameters its route takes from it.
+type UpdateRequest struct {
+	Component string            `json:"component"`
+	Session   string            `json:"session"`
+	State     map[string]any    `json:"state"`
+	URL       string            `json:"url"`
+	Params    map[string]string `json:"params"`
+}
+
 // InfoRequest is info's params.
 type InfoRequest struct {
 	Component string         `json:"component"`
@@ -73,9 +101,15 @@ type InfoRequest struct {
 	Data      any            `json:"data"`
 }
 
-// StateResult is the result of event and info.
+// StateResult is the result of event, info and update. Subscribe, when
+// present (non-nil), replaces the topics the instance subscribes to:
+// the engine subscribes it to those it didn't have and unsubscribes it
+// from those it no longer lists, an empty list from every one. Absent
+// (nil), the topics stay as they are, which is all a host that didn't
+// declare the resubscribe capability may send.
 type StateResult struct {
-	State map[string]any `json:"state"`
+	State     map[string]any `json:"state"`
+	Subscribe []string       `json:"subscribe,omitzero"`
 }
 
 // UnmountRequest is unmount's params.

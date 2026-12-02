@@ -74,26 +74,55 @@ func (*NoRouteError) PublicMessage() string { return "not found" }
 // route's path parameters (ui.WithPageURL), and the page's render
 // function, a routed tag of the route's component.
 func (a *App) Page(ctx context.Context, rawURL string) (context.Context, func(context.Context) ui.Node, error) {
-	u, err := url.Parse(rawURL)
+	ctx, tag, _, err := a.page(ctx, rawURL)
 	if err != nil {
 		return nil, nil, err
 	}
+	return ctx, func(context.Context) ui.Node { return tag }, nil
+}
+
+func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.ComponentNode, map[string]string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	c, params, ok := a.Match(u.Path)
 	if !ok {
-		return nil, nil, &NoRouteError{Path: u.Path}
+		return nil, nil, nil, &NoRouteError{Path: u.Path}
 	}
 	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
 	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: New(c, a.Bridge), Routed: true}
-	return ctx, func(context.Context) ui.Node { return tag }, nil
+	return ctx, tag, params, nil
+}
+
+// Route is the live route of rawURL, what a session navigating to it
+// renders (live.Router): the page Page gives, and, when the app's bridge
+// takes update (UpdateBridge), a URLPatch for its tag, so that a patch to
+// another URL of the route an instance is on keeps the instance and
+// updates it; without, every navigation mounts afresh. A URL no route
+// matches, or that doesn't parse, is the browser's to load.
+func (a *App) Route(ctx context.Context, rawURL string) live.Route {
+	ctx, tag, params, err := a.page(ctx, rawURL)
+	if err != nil {
+		return live.Route{Redirect: rawURL}
+	}
+	rt := live.Route{Ctx: ctx, Render: func(context.Context) ui.Node { return tag }, URL: rawURL}
+	if _, ok := a.Bridge.(UpdateBridge); ok {
+		rt.Updates = map[ui.Stateful]any{tag.Props: URLPatch{URL: rawURL, Params: params}}
+	}
+	return rt
 }
 
 // NewSession is a live session of the page at rawURL, not rendered yet:
 // its first Render (or a client joining) mounts the component, the
-// error of a failed mount being the page's.
+// error of a failed mount being the page's. It navigates by the app's
+// routes (Route).
 func (a *App) NewSession(ctx context.Context, rawURL string) (*live.Session, error) {
-	ctx, render, err := a.Page(ctx, rawURL)
+	pctx, render, err := a.Page(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
-	return live.NewSession(ctx, render), nil
+	s := live.NewSession(pctx, render)
+	s.SetRouter(func(u string) live.Route { return a.Route(ctx, u) })
+	return s, nil
 }

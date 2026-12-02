@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,7 +42,11 @@ type HostComponent struct {
 	snap    map[string]string // per URL query field: its text before an event
 	path    map[string]bool   // the URL fields a path parameter binds
 	urlErr  error             // what the first fill found wrong, for mount
+	fillErr *URLError         // what the last fill after mount found wrong, for an update
 	mounted bool
+
+	topics    []string // what the host's last result listed
+	newTopics bool     // topics changed since the session last read them (TopicSetter)
 }
 
 var (
@@ -49,6 +54,8 @@ var (
 	_ live.TopicReceiver  = (*HostComponent)(nil)
 	_ live.URLBinder      = (*HostComponent)(nil)
 	_ live.BroadcastKeyer = (*HostComponent)(nil)
+	_ live.URLUpdater     = (*HostComponent)(nil)
+	_ live.TopicSetter    = (*HostComponent)(nil)
 	_ ui.RootTagNode      = (*node)(nil)
 )
 
@@ -97,10 +104,93 @@ func (h *HostComponent) mount(ctx context.Context) error {
 		return err
 	}
 	h.mounted = true
+	h.topics = slices.Clone(res.Subscribe)
 	if len(res.Subscribe) > 0 {
 		h.Subscribe(res.Subscribe...)
 	}
 	return nil
+}
+
+// took takes a result of event, info or update: its state, and its
+// topics when it lists them.
+func (h *HostComponent) took(res StateResult) error {
+	st, err := h.accept(res.State)
+	if err != nil {
+		return err
+	}
+	h.state = st
+	if res.Subscribe != nil && !sameTopics(h.topics, res.Subscribe) {
+		h.topics, h.newTopics = slices.Clone(res.Subscribe), true
+	}
+	return nil
+}
+
+func sameTopics(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// NewTopics is the topics the host's last result listed, when they
+// changed since the session last read them (live.TopicSetter).
+func (h *HostComponent) NewTopics() ([]string, bool) {
+	if !h.newTopics {
+		return nil, false
+	}
+	h.newTopics = false
+	return slices.Clone(h.topics), true
+}
+
+// URLPatch is the message a navigation to another URL of an instance's
+// route gives its tag (live.Route.Updates): the URL the page moves to and
+// the path parameters its route takes from it. App's router gives it, as
+// a serving engine does for a route's run, when the app's bridge takes
+// update (UpdateBridge).
+type URLPatch struct {
+	URL    string
+	Params map[string]string
+}
+
+// TakesURL reports whether a patch keeps the instance: msg a URLPatch,
+// the instance mounted, and its host taking update (live.URLUpdater).
+func (h *HostComponent) TakesURL(msg any) bool {
+	_, ok := msg.(URLPatch)
+	_, upd := h.bridge.(UpdateBridge)
+	return ok && upd && h.mounted
+}
+
+// UpdateURL gives the host the instance's new URL: its state, the URL
+// fields bound from it already (FillURL), the host returning the new
+// state. A parameter that doesn't convert fails the navigation with the
+// URLError a mount would have, before the host is called.
+func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
+	p, ok := msg.(URLPatch)
+	ub, upd := h.bridge.(UpdateBridge)
+	if !ok || !upd {
+		return fmt.Errorf("host: %s takes no update of %T", h.def.Name, msg)
+	}
+	if e := h.fillErr; e != nil {
+		h.fillErr = nil
+		return e
+	}
+	u := p.URL
+	if pu := ui.PageURL(ctx); u == "" && pu != nil {
+		u = pu.String()
+	}
+	st := h.state
+	if st == nil {
+		st = map[string]any{}
+	}
+	params := p.Params
+	if params == nil {
+		params = map[string]string{}
+	}
+	res, err := ub.Update(ctx, UpdateRequest{Component: h.def.Name, Session: h.session, State: st, URL: u, Params: params})
+	if err != nil {
+		return err
+	}
+	return h.took(res)
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
@@ -156,12 +246,7 @@ func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) err
 	if err != nil {
 		return err
 	}
-	st, err := h.accept(res.State)
-	if err != nil {
-		return err
-	}
-	h.state = st
-	return nil
+	return h.took(res)
 }
 
 // formObject is a form's fields as one object: a field sent once its
@@ -203,12 +288,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if err != nil {
 		return true, err
 	}
-	st, err := h.accept(res.State)
-	if err != nil {
-		return true, err
-	}
-	h.state = st
-	return true, nil
+	return true, h.took(res)
 }
 
 // Unmount tells the host the instance is gone.
@@ -306,6 +386,7 @@ func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
 	if first {
 		h.seen, h.path = map[string]string{}, map[string]bool{}
 	}
+	h.fillErr = nil
 	changed := false
 	for _, f := range h.def.urls {
 		txt, has := ui.PageParam(ctx, f.param), false
@@ -329,15 +410,20 @@ func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
 		if has {
 			var err error
 			if v, err = parseKind(f.kind, txt); err != nil {
+				e := h.fillErr
 				if first {
-					e, _ := h.urlErr.(*URLError)
-					if e == nil {
-						e = &URLError{Fields: map[string]string{}}
-						h.urlErr = e
-					}
-					e.Path = e.Path || h.path[f.field]
-					e.Fields[f.param] = err.Error()
+					e, _ = h.urlErr.(*URLError)
 				}
+				if e == nil {
+					e = &URLError{Fields: map[string]string{}}
+				}
+				if first {
+					h.urlErr = e
+				} else {
+					h.fillErr = e
+				}
+				e.Path = e.Path || h.path[f.field]
+				e.Fields[f.param] = err.Error()
 				continue
 			}
 		} else if first {
