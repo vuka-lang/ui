@@ -71,15 +71,29 @@ func (e *RenderError) Unwrap() error { return e.Err }
 func (r *renderer) dyn(d *Dyn) (any, error) {
 	switch d.T {
 	case TValue:
+		if d.Esc == EscHTML || d.raw {
+			return r.htmlValue(d)
+		}
 		s, err := text(r.path(d.P))
 		if err != nil {
 			return nil, &RenderError{"value " + strings.Join(d.P, "."), err}
 		}
 		return escape(d.hc, s)
 	case TCat:
+		if d.Classes {
+			s, err := r.catClasses(d)
+			if err != nil {
+				return nil, &RenderError{"class list", err}
+			}
+			return escape(d.hc, s)
+		}
 		var b strings.Builder
 		for _, o := range d.Parts {
-			s, err := text(r.operand(o))
+			v, err := r.operandValue(o)
+			if err != nil {
+				return nil, &RenderError{"concat", err}
+			}
+			s, err := text(v)
 			if err != nil {
 				return nil, &RenderError{"concat", err}
 			}
@@ -111,6 +125,8 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.call(d)
 	case TChildren:
 		return r.children()
+	case TExpr, TAttr, TStyle:
+		return r.exprNode(d)
 	case TSlot:
 		if r.page == nil {
 			return "", nil
@@ -215,7 +231,11 @@ func (r *renderer) send(d *Dyn) (any, error) {
 	}
 	args := make([]any, len(d.Args))
 	for i, o := range d.Args {
-		args[i] = r.operand(o)
+		v, err := r.operandValue(o)
+		if err != nil {
+			return nil, &RenderError{"send " + d.Event, err}
+		}
+		args[i] = v
 	}
 	// a Push step with its arguments, as ui.JS.Push(h, a, b) renders
 	// one: the runtime sends them as the event's Args
@@ -229,6 +249,10 @@ func (r *renderer) send(d *Dyn) (any, error) {
 }
 
 func (r *renderer) operand(o Operand) any {
+	if o.X != nil {
+		v, _ := r.value(o.X)
+		return v
+	}
 	if o.IsLit {
 		return o.Lit
 	}
@@ -288,6 +312,10 @@ func lookup(v any, p Path) any {
 }
 
 func (r *renderer) cond(c *Cond) (bool, error) {
+	if c.X != nil {
+		v, err := r.value(c.X)
+		return truthy(v), err
+	}
 	if c.Op == "" {
 		return truthy(r.path(c.P)), nil
 	}

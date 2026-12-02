@@ -68,6 +68,9 @@ type dynJSON Dyn
 
 // MarshalJSON is the node as the IR writes it: a call's args an object.
 func (d Dyn) MarshalJSON() ([]byte, error) {
+	if b, ok, err := d.marshalExprNode(); ok {
+		return b, err
+	}
 	if d.T != TCall {
 		return json.Marshal(dynJSON(d))
 	}
@@ -103,6 +106,9 @@ func (d *Dyn) decodeCall(m map[string]json.RawMessage, at string) error {
 		o, err := decodeOperand(raw, at+".args."+name)
 		if err != nil {
 			return err
+		}
+		if o.X != nil || o.If != nil {
+			return fmt.Errorf("%s.args.%s: a call's argument is a path or a literal", at, name)
 		}
 		d.Bind[name] = o
 	}

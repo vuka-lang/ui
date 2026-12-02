@@ -1,0 +1,15 @@
+<script lang="go">
+package parity
+
+// Expr is the Go page of the host parity case expr: its markup is
+// testdata/parity/parity_expr.vuka.html's, its fields capitalized.
+type Expr struct {
+	N     int
+	Items []string
+	Name  string
+	Busy  bool
+	F     float64
+}
+</script>
+
+<p>{N + 1}|{N - 1}|{-N}|{len(Items)}|{len(Name)}|{Name + "!"}|{!Busy}|{N > 2 && !Busy}|{Busy || N == 0}|{N >= 2}|{N <= 2}|{N < 2}|{N != 1}|{N == 1}|{F + 0.5}|{F - 1}|{Name < "m"}|{"<" + Name + ">"}</p>

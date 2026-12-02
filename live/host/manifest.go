@@ -281,8 +281,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	for name, f := range c.State {
 		switch f.Kind {
 		case KindString, KindInt, KindFloat, KindBool, KindAny:
+		case KindHTML:
+			if f.URL != "" {
+				return fmt.Errorf("%s.state.%s: markup (kind html) binds from no URL: the host sets it", at, name)
+			}
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool or any", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any or html", at, name, f.Kind)
 		}
 		if f.URL == "" {
 			continue
@@ -332,7 +336,7 @@ func (c *Component) checkState(st map[string]any) error {
 		ok = false
 		switch x := v.(type) {
 		case string:
-			ok = f.Kind == KindString
+			ok = f.Kind == KindString || f.Kind == KindHTML
 		case bool:
 			ok = f.Kind == KindBool
 		case float64:
@@ -351,6 +355,8 @@ func kindName(k Kind) string {
 		return "an int"
 	case KindAny:
 		return "any"
+	case KindHTML:
+		return "markup (a string, kind html)"
 	}
 	return "a " + string(k)
 }
