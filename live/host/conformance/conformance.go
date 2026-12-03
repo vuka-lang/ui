@@ -88,6 +88,16 @@ type App struct {
 	// API declares path prefixes other clients call: token-only routes
 	// and CORS (the manifest's "api", as given).
 	API []API `json:"api,omitempty"`
+	// Raw are path prefixes the host answers whole, any method, bodies
+	// streamed (the manifest's "raw"): each a raw handler's operations.
+	Raw []RawHandler `json:"raw,omitempty"`
+}
+
+// RawHandler answers the requests under Prefix no route of the engine
+// takes; its operations end with a respond, a stream or an echo.
+type RawHandler struct {
+	Prefix string `json:"prefix"`
+	Do     []Op   `json:"do"`
 }
 
 // API is one of the app's API prefixes: the manifest's "api" entry a host
@@ -383,6 +393,8 @@ type Expect struct {
 	Error    string            `json:"error,omitempty"`
 	Redirect string            `json:"redirect,omitempty"`
 	Result   any               `json:"result,omitempty"`
+	// Length is the HTTP body's length in bytes.
+	Length *int `json:"length,omitempty"`
 }
 
 // Capabilities are the parity matrix's rows the corpus covers, in the
@@ -392,6 +404,7 @@ var Capabilities = []string{
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
 	"config", "titles", "push", "crons", "identity", "cache", "api", "routes",
+	"streamed", "raw",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root
@@ -512,6 +525,16 @@ func (g *Group) Check() error {
 			return fmt.Errorf("endpoint %s %s: %w", e.Method, e.Path, err)
 		}
 	}
+	prefixes := map[string]bool{}
+	for _, r := range g.App.Raw {
+		if !strings.HasPrefix(r.Prefix, "/") || prefixes[r.Prefix] {
+			return fmt.Errorf("raw %q: a prefix is a path, given once", r.Prefix)
+		}
+		prefixes[r.Prefix] = true
+		if err := checkOps(r.Do); err != nil {
+			return fmt.Errorf("raw %s: %w", r.Prefix, err)
+		}
+	}
 	for _, c := range g.App.Crons {
 		if err := checkOps(c.Do); err != nil {
 			return fmt.Errorf("cron %s: %w", c.Name, err)
@@ -541,6 +564,7 @@ var Ops = []string{
 	"session_delete", "cycle", "navigate", "patch", "push_event", "result",
 	"refresh", "stream_insert", "stream_delete", "track", "sign_in",
 	"sign_out", "if", "redirect", "refuse", "respond", "read_uploads",
+	"stream", "echo",
 }
 
 func checkOps(ops []Op) error {

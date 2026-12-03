@@ -74,6 +74,9 @@ type Manifest struct {
 	// API declares path prefixes other clients call (api.go): token-only
 	// routes and CORS.
 	API []*API `json:"api,omitempty"`
+	// Raw declares path prefixes the host answers whole, any method, its
+	// bodies streamed (stream.go).
+	Raw []*Raw `json:"raw,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -233,6 +236,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Forms      *FormsConfig      `json:"forms"`
 		DB         *DB               `json:"db"`
 		API        []*API            `json:"api"`
+		Raw        []*Raw            `json:"raw"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -240,7 +244,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB, API: raw.API}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB, API: raw.API, Raw: raw.Raw}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -466,6 +470,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkAPI(); err != nil { // api.go
+		return fail("%v", err)
+	}
+	if err := m.checkRaw(); err != nil { // stream.go
 		return fail("%v", err)
 	}
 	if err := m.checkTokens(); err != nil { // tokens.go

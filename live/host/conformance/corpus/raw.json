@@ -1,0 +1,73 @@
+{
+  "group": "raw",
+  "capability": "raw",
+  "doc": "Raw prefixes (the raw cap): every request under a prefix that no page, endpoint or engine route takes reaches the host whole — any method, every header but the cookies, its body read in chunks however large — and its answer is the host's: any status and headers, a body inline or streamed back. The engine's routes win: a page's GET and an endpoint keep their paths under the prefix, and the longest prefix takes a path.",
+  "todo": ["a body over the app's max_body (413) and a cross-site write: the engine's own tests cover them", "remote and the visitor: no operation reads them yet"],
+  "app": {
+    "name": "hooks",
+    "pages": [
+      {"name": "Home", "path": "/", "markup": "<p>home</p>\n"},
+      {"name": "Status", "path": "/hooks/status", "markup": "<p>status page</p>\n"}
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/hooks/ping", "do": [
+        {"respond": {"json": {"obj": {"endpoint": true}}}}
+      ]}
+    ],
+    "raw": [
+      {"prefix": "/hooks/", "do": [
+        {"echo": {"headers": {"X-Method": {"method": true}, "X-Sig": {"or": [{"header": "x-sig"}, "none"]}}}}
+      ]},
+      {"prefix": "/hooks/text", "do": [
+        {"respond": {"status": 202, "text": {"concat": [{"method": true}, " ", {"header": "x-sig"}]}, "headers": {"X-Prefix": "text"}}}
+      ]},
+      {"prefix": "/feed", "do": [
+        {"stream": {"type": "text/plain; charset=utf-8", "headers": {"X-Method": {"method": true}}, "chunks": ["a", "b", "c"]}}
+      ]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "echo a body",
+      "steps": [
+        {"request": {"method": "POST", "path": "/hooks/github?delivery=1", "text": "hello raw", "type": "application/json", "headers": {"X-Sig": "sha256=ab12"}},
+         "status": 200, "headers": {"X-Method": "POST", "X-Sig": "sha256=ab12", "Content-Type": "application/json"}, "contains": ["hello raw"], "length": 9}
+      ]
+    },
+    {
+      "name": "any method",
+      "steps": [
+        {"request": {"method": "PUT", "path": "/hooks/items/7", "text": "put body"}, "status": 200, "headers": {"X-Method": "PUT"}, "contains": ["put body"]},
+        {"request": {"method": "DELETE", "path": "/hooks/items/7"}, "status": 200, "headers": {"X-Method": "DELETE", "X-Sig": "none"}, "length": 0},
+        {"request": {"method": "PROPFIND", "path": "/hooks/dav"}, "status": 200, "headers": {"X-Method": "PROPFIND"}}
+      ]
+    },
+    {
+      "name": "a body past 1 MiB",
+      "doc": "Read in chunks and streamed back: the 1 MiB cap of an endpoint's body doesn't apply.",
+      "steps": [
+        {"request": {"method": "POST", "path": "/hooks/upload", "size": 3145728, "type": "application/octet-stream"}, "status": 200, "length": 3145728}
+      ]
+    },
+    {
+      "name": "the engine's routes win",
+      "steps": [
+        {"get": "/hooks/status", "status": 200, "contains": ["status page"]},
+        {"request": {"method": "POST", "path": "/hooks/ping", "json": {}}, "status": 200, "json": {"endpoint": true}},
+        {"request": {"method": "POST", "path": "/hooks/status", "text": "x"}, "status": 200, "headers": {"X-Method": "POST"}, "contains": ["x"]}
+      ]
+    },
+    {
+      "name": "the longest prefix",
+      "steps": [
+        {"request": {"method": "GET", "path": "/hooks/text/x", "headers": {"X-Sig": "s2"}}, "status": 202, "headers": {"X-Prefix": "text"}, "contains": ["GET s2"]}
+      ]
+    },
+    {
+      "name": "a streamed answer",
+      "steps": [
+        {"request": {"method": "PATCH", "path": "/feed/1", "text": "ignored"}, "status": 200, "headers": {"X-Method": "PATCH"}, "contains": ["abc"], "length": 3}
+      ]
+    }
+  ]
+}

@@ -44,7 +44,8 @@ var EndpointMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
 // MaxEndpointBody is the cap on an endpoint's request and response body,
 // in bytes (the decoded bytes, whatever the body's kind): the engine
 // answers a request over it 413 without calling the host, and refuses a
-// host's response over it (500). Endpoints don't stream in this version.
+// host's response over it (500) — a response streamed (Response.Stream,
+// the "stream" capability: stream.go) has no cap.
 const MaxEndpointBody = 1 << 20
 
 func (m *Manifest) checkEndpoints() error {
@@ -195,6 +196,10 @@ type Request struct {
 	// (routes.go): what a link the host writes carries, as web.Route's
 	// does in a Go handler. "" at the root or without a request.
 	Base string `json:"base,omitempty"`
+	// Req names the request among the engine's in flight, for a stream's
+	// body_chunk requests (the "stream" capability: stream.go); "" when
+	// the host didn't declare it.
+	Req string `json:"req,omitempty"`
 }
 
 // Response is the request call's result.
@@ -213,6 +218,13 @@ type Response struct {
 	// Flash are messages for the visitor, set before the response is
 	// written: a redirect's land on the page it goes to (messages.go).
 	Flash []Flash `json:"flash,omitempty"`
+	// Stream begins a stream in place of Body (the "stream" capability:
+	// stream.go): the status and headers go out at once, the body as the
+	// host's body_chunk requests bring it. Never kept by the page cache.
+	Stream bool `json:"stream,omitempty"`
+	// Heartbeat, for an event stream, is the seconds of quiet after which
+	// the engine writes a comment line (1 to MaxHeartbeat; 0: none).
+	Heartbeat float64 `json:"heartbeat,omitempty"`
 }
 
 // BodyKind is how a body travels in a frame.
