@@ -144,7 +144,7 @@ func (h *HostComponent) DeferOwner() string {
 // copied now, and the load call made by run; its result gives the
 // instance the group's fields.
 func (h *HostComponent) StartGroup(group string) func(context.Context) (func() error, error) {
-	st, err := Canon(h.state)
+	st, err := Canon(h.withForms(context.Background(), h.state))
 	if h.state == nil {
 		st, err = map[string]any{}, nil
 	}

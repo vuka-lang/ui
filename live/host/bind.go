@@ -275,7 +275,7 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	if !ok {
 		return fmt.Errorf("host: %s declares on_change, and its host takes no change call", h.def.Name)
 	}
-	res, err := cb.Change(ctx, ChangeRequest{Component: h.def.Name, Session: h.session, State: st, Changed: []string{field}})
+	res, err := cb.Change(ctx, ChangeRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), Changed: []string{field}})
 	if err != nil {
 		return err
 	}

@@ -367,7 +367,7 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	for name, o := range d.Bind {
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, of: r.of, def: r.def}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, of: r.of, def: r.def, host: r.host}
 	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
 	return inner.tree(d.tpl.IR)
 }
