@@ -79,7 +79,7 @@ type App struct {
 	Store map[string]any `json:"store,omitempty"`
 	// Config declares the app's settings tables, and Files the project
 	// files beside the app (vuka.toml), by name.
-	Config []ConfigSection    `json:"config,omitempty"`
+	Config []ConfigSection   `json:"config,omitempty"`
 	Files  map[string]string `json:"files,omitempty"`
 	// Users is the app's users table, by id, when it signs visitors in
 	// (the identity capability): each a record with optional "perms".
