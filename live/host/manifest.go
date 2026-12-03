@@ -71,6 +71,9 @@ type Manifest struct {
 	// DB is the app's database, which components' reads run against
 	// (reads.go). Nil: none, and no component reads.
 	DB *DB `json:"db,omitempty"`
+	// API declares path prefixes other clients call (api.go): token-only
+	// routes and CORS.
+	API []*API `json:"api,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -229,6 +232,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Crons      []*Cron           `json:"crons"`
 		Forms      *FormsConfig      `json:"forms"`
 		DB         *DB               `json:"db"`
+		API        []*API            `json:"api"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -236,7 +240,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB, API: raw.API}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -461,6 +465,12 @@ func (m *Manifest) Check() error {
 	if err := m.checkReads(); err != nil { // reads.go
 		return fail("%v", err)
 	}
+	if err := m.checkAPI(); err != nil { // api.go
+		return fail("%v", err)
+	}
+	if err := m.checkTokens(); err != nil { // tokens.go
+		return fail("%v", err)
+	}
 	if err := m.checkLayouts(); err != nil {
 		return err
 	}
@@ -501,6 +511,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		}
 	}
 	for name, f := range c.State {
+		if name == CtxName {
+			return fmt.Errorf("%s.state.ctx: ctx is the engine's template built-in (ctx.user, ctx.can(\"perm\")), so no state field takes its name: name the field otherwise", at)
+		}
 		switch f.Kind {
 		case KindForm:
 			continue

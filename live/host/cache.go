@@ -139,12 +139,13 @@ func (m *Manifest) RouteVars(r Route) []string {
 
 // PersonalVars is the host's personal variables the route's page reads
 // (RouteVars), sorted: what keys its cache per visitor. The engine's
-// built-ins aren't among them: it reads those per request, with no host
-// call.
+// built-ins aren't among them — it reads those per request, with no host
+// call — but ctx, the signed-in visitor: a page showing who is signed in
+// is that visitor's page.
 func (m *Manifest) PersonalVars(r Route) []string {
 	var out []string
 	for _, name := range m.RouteVars(r) {
-		if v := m.vars[name]; v != nil && v.Personal && !IsBuiltin(name) {
+		if v := m.vars[name]; v != nil && v.Personal && (!IsBuiltin(name) || name == CtxName) {
 			out = append(out, name)
 		}
 	}

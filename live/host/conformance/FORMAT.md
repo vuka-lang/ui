@@ -42,6 +42,7 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `store` | the host's own memory (a module's globals), shared by every call: keys and starting values |
 | `config[]`, `files` | settings tables `{section, fields, defaults}`; project files by name (`vuka.toml`) |
 | `users`, `identity` | the users table by id (records, `perms` the user's perms) and the identity settings (`login`, …) |
+| `api[]` | `{prefix, token_only, cors {origins, methods, headers, expose_headers, credentials, max_age}}`: API prefixes, the manifest's `api` as given |
 
 The **markup** is the same in every language: a host writes it as its
 pages' markup unchanged.

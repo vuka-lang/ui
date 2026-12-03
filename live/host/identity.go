@@ -43,6 +43,10 @@ type IdentityConfig struct {
 	// takes to answer (auth.Config.FailedLoginTime); "300ms" by default,
 	// a negative duration for none.
 	FailedLoginTime string `json:"failed_login_time,omitempty"`
+	// TokenTTL is how long a bearer token issue_token makes lasts without
+	// a ttl of its own (auth.Config.TokenTTL; tokens.go); "720h" (30 days)
+	// by default.
+	TokenTTL string `json:"token_ttl,omitempty"`
 }
 
 // Throttle is the manifest's identity.throttle: after PerLogin failures

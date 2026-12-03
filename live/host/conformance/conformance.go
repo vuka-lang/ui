@@ -85,6 +85,27 @@ type App struct {
 	// (the identity capability): each a record with optional "perms".
 	Users    map[string]map[string]any `json:"users,omitempty"`
 	Identity map[string]any            `json:"identity,omitempty"`
+	// API declares path prefixes other clients call: token-only routes
+	// and CORS (the manifest's "api", as given).
+	API []API `json:"api,omitempty"`
+}
+
+// API is one of the app's API prefixes: the manifest's "api" entry a host
+// declares for it.
+type API struct {
+	Prefix    string `json:"prefix"`
+	TokenOnly bool   `json:"token_only,omitempty"`
+	CORS      *CORS  `json:"cors,omitempty"`
+}
+
+// CORS is an API prefix's cross-origin settings, as the manifest has them.
+type CORS struct {
+	Origins       []string `json:"origins"`
+	Methods       []string `json:"methods,omitempty"`
+	Headers       []string `json:"headers,omitempty"`
+	ExposeHeaders []string `json:"expose_headers,omitempty"`
+	Credentials   bool     `json:"credentials,omitempty"`
+	MaxAge        string   `json:"max_age,omitempty"`
 }
 
 // Page is a live page: a route, its component's state, handlers and
@@ -370,7 +391,7 @@ var Capabilities = []string{
 	"pages", "protocol", "broadcasts", "endpoints", "layouts", "guards",
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
-	"config", "titles", "push", "crons", "identity", "cache", "routes",
+	"config", "titles", "push", "crons", "identity", "cache", "api", "routes",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root

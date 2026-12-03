@@ -1,0 +1,233 @@
+{
+  "group": "jwt",
+  "capability": "api",
+  "doc": "Bearer JWTs verified with the app's [jwt] table (auth.JWT's keys: key, audience): a good token signs the request in for the endpoints' gates; a bad signature, another audience, past its expiry, alg none or another algorithm than the key's, or a user load_user doesn't find, is a 401. One case: the [jwt] table is declared once per engine.",
+  "app": {
+    "name": "tokens",
+    "users": {
+      "7": {
+        "name": "Ann",
+        "perms": [
+          "orders.read"
+        ]
+      },
+      "8": {
+        "name": "Bob"
+      }
+    },
+    "identity": {
+      "login": "/login"
+    },
+    "config": [
+      {
+        "section": "jwt",
+        "fields": {
+          "key": "string",
+          "audience": "string"
+        }
+      }
+    ],
+    "files": {
+      "vuka.toml": "[jwt]\n# a test secret for the conformance corpus only\nkey = \"conformance-only-hs256-secret-not-for-any-real-app\"\naudience = \"shop\"\n"
+    },
+    "api": [
+      {
+        "prefix": "/api/",
+        "token_only": true,
+        "cors": {
+          "origins": [
+            "https://shop.example"
+          ]
+        }
+      }
+    ],
+    "pages": [
+      {
+        "name": "Login",
+        "path": "/login",
+        "markup": "<main><p>sign in</p></main>\n"
+      }
+    ],
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/login",
+        "do": [
+          {
+            "sign_in": {
+              "body": "id"
+            }
+          },
+          {
+            "respond": {
+              "status": 303,
+              "headers": {
+                "Location": "/"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/me",
+        "auth": "user",
+        "do": [
+          {
+            "respond": {
+              "json": {
+                "obj": {
+                  "id": {
+                    "user": ""
+                  },
+                  "name": {
+                    "user": "name"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/orders",
+        "auth": "perm:orders.read",
+        "do": [
+          {
+            "respond": {
+              "json": {
+                "obj": {
+                  "orders": {
+                    "list": []
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "accepted and refused",
+      "steps": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0.qQo3vPbA2lc6kpdNlSi8QatVzH8WUlQIROu5I4JxAoM",
+              "Origin": "https://shop.example"
+            }
+          },
+          "status": 200,
+          "json": {
+            "id": "7",
+            "name": "Ann"
+          },
+          "headers": {
+            "Access-Control-Allow-Origin": "https://shop.example"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/orders",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0.qQo3vPbA2lc6kpdNlSi8QatVzH8WUlQIROu5I4JxAoM"
+            }
+          },
+          "status": 200,
+          "json": {
+            "orders": []
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/orders",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI4In0.xlQF5XjEG4h6FqHKNYAfxmiK569WqhZkXjun3FfPSEk"
+            }
+          },
+          "status": 403
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0.lmwnccllXp06eC1JKvgL1TEsv0-uTCKlyz0iyDEPBlM"
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJlbHNld2hlcmUiLCJleHAiOjQxMDI0NDQ4MDAsInN1YiI6IjcifQ.aUNjGAgUgbhssYIYvhHOeQQj5MUtb1WBn7j_MTnejqI"
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjoxMDAwMDAwMDAwLCJzdWIiOiI3In0.-XSo1SysuIQgEA8r4Zvy6HBV85N4jk-W4r0n45KKmtI"
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0."
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0.lAZcaTzS3hyoo5nEkKMGcnwpF-7iy-qRHy_fGun8vJY"
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI5OSJ9.3lmMrj8zo3sMfsbeKZZ31tHRsNkYDIYFLO9MjmmNOQU"
+            }
+          },
+          "status": 401
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/me",
+            "headers": {
+              "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzaG9wIiwiZXhwIjo0MTAyNDQ0ODAwLCJzdWIiOiI3In0.qQo3vPbA2lc6kpdNlSi8QatVzH8WUlQIROu5I4JxAoM"
+            }
+          },
+          "status": 200,
+          "headers": {
+            "Set-Cookie": "-"
+          }
+        }
+      ]
+    }
+  ]
+}

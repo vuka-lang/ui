@@ -66,7 +66,10 @@ type Expr struct {
 
 // exprOps are an Expr's operations by their operand count; the runtime's
 // own (live.js ev), less those only client components use.
-var exprOps = map[string]int{"!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2}
+//
+// "can" (ctx.can, context.go) is the server's alone: the browser holds no
+// identity, so a signal binding's expression takes none.
+var exprOps = map[string]int{"can": 1, "!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2}
 
 // passOps are the commands a js node carries as they are: the browser
 // runtime's (ui.Commands' encoding).
@@ -374,6 +377,8 @@ func checkExpr(x *Expr, at string, sc *scope) error {
 	switch {
 	case x.Link != nil:
 		return checkLink(x.Link, at, sc)
+	case x.Op == "can":
+		return fmt.Errorf("%s: ctx.can is the server's, and a signal binding is evaluated by the browser, which holds no identity: test it in an if around the binding", at)
 	case x.Op != "":
 		for i := range x.Args {
 			if err := checkExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
