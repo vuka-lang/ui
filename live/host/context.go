@@ -48,14 +48,71 @@ type ContextVar struct {
 // with no host call: request (the page's path, query — each parameter's
 // first value — and path parameters), csrfToken (personal: the visitor's
 // browser's token), messages (personal: the visitor's flash messages, a
-// list of {"level", "text"}, messages.go) and page (the page's title,
-// component and route). A manifest's variable can't take one of their
-// names. The table grows as the engine gives more.
+// list of {"level", "text"}, messages.go), page (the page's title,
+// component and route) and ctx (personal: the signed-in visitor, CtxName).
+// A manifest's variable can't take one of their names. The table grows as
+// the engine gives more.
 var Builtins = []*ContextVar{
 	{Name: "csrfToken", Personal: true, scalar: true},
+	{Name: CtxName, Fields: []string{"user"}, Personal: true},
 	{Name: "messages", Personal: true},
 	{Name: "page", Fields: []string{"component", "route", "title"}},
 	{Name: "request", Fields: []string{"params", "path", "query"}},
+}
+
+// CtxName is the built-in variable of the signed-in visitor
+// (vuka-lang/web#217): ctx.user is the user's record — null for an
+// anonymous visitor, so if ctx.user tests a sign-in — and ctx.can("perm"),
+// the IR's operation "can", whether the user has the perm, matched as the
+// identity cap's gates match (PermMatch). The engine fills it from the
+// identity it holds, with no host call; a render reading it is personal,
+// and so is a cached page whose tree reads it (CachedPerVisitor). The
+// name is reserved: no state field, template variable or loop's item
+// takes it.
+const CtxName = "ctx"
+
+// CtxValue is ctx's value for the visitor signed in as u (nil: anonymous):
+// {"user": the record, its id beside its members, "perms": u's perms}.
+// The perms are read by can alone: a template reads ctx.user.
+func CtxValue(u *User) map[string]any {
+	if u == nil {
+		return map[string]any{"user": nil, "perms": []any{}}
+	}
+	rec := map[string]any{}
+	if m, err := Canon(u.Record); err == nil {
+		if obj, ok := m.(map[string]any); ok {
+			rec = obj
+		}
+	}
+	if _, ok := rec["id"]; !ok {
+		rec["id"] = u.ID
+	}
+	perms := make([]any, len(u.Perms))
+	for i, p := range u.Perms {
+		perms[i] = p
+	}
+	return map[string]any{"user": rec, "perms": perms}
+}
+
+// can is ctx.can(perm) for the render: whether the visitor ctx holds has
+// the perm; false for an anonymous one, or where nothing gives ctx.
+func (r *renderer) can(perm any) (bool, error) {
+	s, ok := perm.(string)
+	if !ok {
+		return false, &EvalError{"can", "takes a perm's name, a string, not " + jsonType(perm)}
+	}
+	v := r.cvars[CtxName]
+	if v == nil || r.ctx == nil {
+		return false, nil
+	}
+	val, _ := r.contextVar(v).(map[string]any)
+	perms, _ := val["perms"].([]any)
+	for _, p := range perms {
+		if g, ok := p.(string); ok && PermMatch(g, s) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // IsBuiltin reports whether name is a built-in variable's.
@@ -129,6 +186,9 @@ func builtinNames() string {
 // checkRead checks a read of the variable, p its path: the member it
 // names, if any, one the variable gives.
 func (v *ContextVar) checkRead(p Path, at string) error {
+	if v.Name == CtxName && len(p) < 2 {
+		return fmt.Errorf("%s: path ctx: ctx is read by its members, ctx.user and ctx.can(\"perm\"), not whole", at)
+	}
 	if len(p) < 2 {
 		return nil
 	}
