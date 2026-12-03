@@ -34,6 +34,8 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Assets is a directory of static files the engine serves (assets.go).
+	Assets string `json:"assets,omitempty"`
 	// Head is markup every page's <head> holds, and Lang its <html>'s
 	// lang (page.go).
 	Head *Tree  `json:"head,omitempty"`
@@ -62,6 +64,9 @@ type Manifest struct {
 	// Forms is how the app's forms render, app-wide (form.go): ui.Config's
 	// switches and the message catalogue. Nil: the defaults.
 	Forms *FormsConfig `json:"forms,omitempty"`
+	// DB is the app's database, which components' reads run against
+	// (reads.go). Nil: none, and no component reads.
+	DB *DB `json:"db,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -107,6 +112,10 @@ type Component struct {
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
+	// Reads are queries the engine runs to fill fields of its state, and
+	// Mount, when set, its mount without the host (reads.go).
+	Reads []*Read      `json:"reads,omitempty"`
+	Mount *EngineMount `json:"mount,omitempty"`
 
 	events      map[string]bool
 	urls        []urlField                  // the fields bound from the URL, by name
@@ -201,6 +210,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Assets     *string           `json:"assets"`
 		Head       json.RawMessage   `json:"head"`
 		Lang       *string           `json:"lang"`
 		Config     []json.RawMessage `json:"config"`
@@ -211,6 +221,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Identity   *IdentityConfig   `json:"identity"`
 		Crons      []*Cron           `json:"crons"`
 		Forms      *FormsConfig      `json:"forms"`
+		DB         *DB               `json:"db"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -218,7 +229,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -248,6 +259,11 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, err
 	}
 	m.Islands = islands
+	assets, err := decodeAssets(raw.Assets)
+	if err != nil {
+		return nil, err
+	}
+	m.Assets = assets
 	for i, rc := range raw.Components {
 		var c struct {
 			Name     string                    `json:"name"`
@@ -260,6 +276,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Crumbs   json.RawMessage           `json:"crumbs"`
 			// bind.go
 			OnChange bool `json:"on_change"`
+			// reads.go
+			Reads []*Read      `json:"reads"`
+			Mount *EngineMount `json:"mount"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -268,7 +287,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Reads: c.Reads, Mount: c.Mount}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -428,6 +447,9 @@ func (m *Manifest) Check() error {
 	}
 	if err := m.Forms.check(); err != nil { // form.go
 		return fail("forms: %v", err)
+	}
+	if err := m.checkReads(); err != nil { // reads.go
+		return fail("%v", err)
 	}
 	if err := m.checkLayouts(); err != nil {
 		return err

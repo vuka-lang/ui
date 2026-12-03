@@ -1,0 +1,27 @@
+{
+  "group": "team",
+  "capability": "kit",
+  "doc": "The ui kit in host markup: the engine renders the kit's Go components from the IR's kit nodes — their props, slots and callbacks — and links the kit's stylesheet; a kit button's callback reaches the page's event.",
+  "todo": ["vendored ui components (vuka ui add for hosts, vuka#636 part 2)"],
+  "app": {
+    "name": "team",
+    "pages": [
+      {
+        "name": "Team", "path": "/",
+        "fields": [{"name": "saved", "kind": "int"}],
+        "events": [{"name": "save", "do": [{"set": "saved", "to": {"add": [{"field": "saved"}, 1]}}]}],
+        "markup": "<main>\n  <ui.Card>\n    <slot:title>Team</slot:title>\n    <slot:header><ui.Badge variant=\"info\">{saved} saved</ui.Badge></slot:header>\n    <ui.Button id=\"save\" variant=\"primary\" on={save}>Save</ui.Button>\n  </ui.Card>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "rendered and wired",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["class=\"vk-card\"", "/_vuka/ui.css?v=", "0 saved"]},
+        {"join": "/", "as": "a"},
+        {"event": "save", "target_in": "id=\"save\" data-vk-on-click=\"(c\\d+:\\d+)\"", "on": "a", "contains": ["1 saved"]}
+      ]
+    }
+  ]
+}

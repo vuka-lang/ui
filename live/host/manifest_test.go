@@ -143,3 +143,26 @@ func TestMatch(t *testing.T) {
 		t.Fatal("a session of no route")
 	}
 }
+
+// "assets" is a directory's path, kept as given; without it, none; empty
+// or not a string, an error.
+func TestDecodeManifestAssets(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[],"css":"build/app.css","assets":"public"}`))
+	if err != nil || m.Assets != "public" || m.CSS != "build/app.css" {
+		t.Fatalf("%+v, %v", m, err)
+	}
+	if m := hosttest.App(); m.Assets != "" {
+		t.Fatalf("no assets: %q", m.Assets)
+	}
+	for _, tc := range []struct{ v, want string }{
+		{`""`, `"assets": an empty path`},
+		{`1`, `cannot unmarshal number`},
+		{`["public"]`, `cannot unmarshal array`},
+		{`{"dir":"public"}`, `cannot unmarshal object`},
+	} {
+		_, err := host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[],"assets":` + tc.v + `}`))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("assets %s: err %v, want %q", tc.v, err, tc.want)
+		}
+	}
+}

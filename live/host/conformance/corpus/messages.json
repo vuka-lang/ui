@@ -1,0 +1,65 @@
+{
+  "group": "messages",
+  "capability": "flash",
+  "doc": "Flash messages: a guard's, an endpoint's and an event's message shows once, on the next page the visitor sees (an event's in its own reply), read by a layout as messages.",
+  "app": {
+    "name": "messages",
+    "layouts": [
+      {"name": "site", "markup": "<div class=\"site\">\n  if messages {\n    <ul class=\"flash\">\n      for _, m := range messages {\n        <li class={m.level}>{m.text}</li>\n      }\n    </ul>\n  }\n  {children}\n</div>\n"}
+    ],
+    "pages": [
+      {
+        "name": "Home", "path": "/", "layouts": ["site"],
+        "fields": [{"name": "count", "kind": "int"}],
+        "events": [
+          {"name": "save", "do": [{"flash": "Saved", "level": "success"}]},
+          {"name": "inc", "do": [{"set": "count", "to": {"add": [{"field": "count"}, 1]}}]}
+        ],
+        "markup": "<p class=\"home\">{count}</p>\n"
+      },
+      {"name": "Login", "path": "/login", "layouts": ["site"], "markup": "<p class=\"login\">sign in</p>\n"},
+      {"name": "Secret", "path": "/secret", "layouts": ["site"], "guards": ["signed_in"], "markup": "<p>secret</p>\n"}
+    ],
+    "guards": [
+      {"name": "signed_in", "do": [{"flash": "Sign in first", "level": "warning"}, {"redirect": "/login"}]}
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/orders", "do": [{"flash": "Order placed", "level": "success"}, {"respond": {"status": 303, "headers": {"Location": "/"}}}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "a guard's message",
+      "steps": [
+        {"get": "/secret", "status": 302, "location": "/login"},
+        {"get": "/login", "status": 200, "contains": ["<ul class=\"flash\"><li class=\"warning\">Sign in first</li></ul>"]},
+        {"get": "/login", "status": 200, "absent": ["Sign in first"]}
+      ]
+    },
+    {
+      "name": "an endpoint's message",
+      "steps": [
+        {"request": {"method": "POST", "path": "/orders"}, "status": 303, "location": "/"},
+        {"get": "/", "status": 200, "contains": ["<li class=\"success\">Order placed</li>"]},
+        {"get": "/", "status": 200, "absent": ["Order placed"]}
+      ]
+    },
+    {
+      "name": "an event's message",
+      "doc": "Shown in the event's own reply, gone with the next event's.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "save", "on": "a", "contains": ["<li class=\"success\">Saved</li>"]},
+        {"event": "inc", "on": "a", "contains": ["<p class=\"home\">1</p>"], "absent": ["Saved"]}
+      ]
+    },
+    {
+      "name": "a live navigation's message",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"navigate": "/secret", "on": "a", "redirect": "/login"},
+        {"navigate": "/login", "on": "a", "contains": ["<li class=\"warning\">Sign in first</li>"]}
+      ]
+    }
+  ]
+}

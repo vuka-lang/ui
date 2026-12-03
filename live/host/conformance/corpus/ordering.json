@@ -1,0 +1,46 @@
+{
+  "group": "ordering",
+  "capability": "protocol",
+  "doc": "Ordering under concurrency: a session's events run one at a time in arrival order, each reply in turn; two sessions' bursts interleave without crossing.",
+  "todo": ["Caps negotiation and the v0 fallbacks: a client sees behaviour, not ready's frames — update and resubscribe are checked by what they do (counter, feed); a frame-level check needs the runner between host and engine", "unmount and stop: not visible from the browser (a stop's 1001 close isn't asserted)"],
+  "app": {
+    "name": "ordering",
+    "pages": [
+      {
+        "name": "Tally",
+        "path": "/",
+        "fields": [{"name": "n", "kind": "int"}, {"name": "log", "kind": "string"}],
+        "events": [
+          {"name": "bump", "do": [
+            {"set": "n", "to": {"add": [{"field": "n"}, 1]}},
+            {"set": "log", "to": {"concat": [{"field": "log"}, {"field": "n"}, ","]}}
+          ]}
+        ],
+        "markup": "<main><p class=\"n\">n={n}</p><p class=\"log\">{log}</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "one session in order",
+      "doc": "Twenty events sent at once: twenty replies, in order, each the state after its own event.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"burst": {"on": "a", "event": "bump", "count": 20, "each": "n={n}<", "from": 1}},
+        {"event": "bump", "on": "a", "contains": ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,"]}
+      ]
+    },
+    {
+      "name": "two sessions",
+      "doc": "Two pages' bursts at once: each sees only its own events, in order.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"join": "/", "as": "b"},
+        {"burst": {"on": "a", "event": "bump", "count": 10, "each": "n={n}<", "from": 1}},
+        {"burst": {"on": "b", "event": "bump", "count": 5, "each": "n={n}<", "from": 1}},
+        {"event": "bump", "on": "a", "contains": ["n=11<"]},
+        {"event": "bump", "on": "b", "contains": ["n=6<", "1,2,3,4,5,6,"]}
+      ]
+    }
+  ]
+}

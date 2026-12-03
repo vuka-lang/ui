@@ -1,0 +1,31 @@
+{
+  "group": "settings",
+  "capability": "config",
+  "doc": "Configuration: the app declares its settings tables, the engine resolves them from the project's vuka.toml over the declared defaults and hands the values back; a page and an endpoint read them.",
+  "todo": ["a variable of the environment over the file, the config call for an undeclared key, --config-dump"],
+  "app": {
+    "name": "settings",
+    "config": [{"section": "shop", "fields": {"currency": "string", "retries": "int", "open": "bool"}, "defaults": {"currency": "USD", "retries": 3, "open": false}}],
+    "files": {"vuka.toml": "[shop]\ncurrency = \"TZS\"\nopen = true\n"},
+    "pages": [
+      {
+        "name": "Home", "path": "/",
+        "fields": [{"name": "line", "kind": "string"}],
+        "mount": [{"set": "line", "to": {"concat": [{"config": "shop.currency"}, " ", {"config": "shop.retries"}, " ", {"config": "shop.open"}]}}],
+        "markup": "<main><p class=\"line\">{line}</p></main>\n"
+      }
+    ],
+    "endpoints": [
+      {"method": "GET", "path": "/api/settings", "do": [{"respond": {"json": {"obj": {"currency": {"config": "shop.currency"}, "retries": {"config": "shop.retries"}}}}}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "file over defaults",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<p class=\"line\">TZS 3 true</p>"]},
+        {"request": {"method": "GET", "path": "/api/settings"}, "status": 200, "json": {"currency": "TZS", "retries": 3}}
+      ]
+    }
+  ]
+}

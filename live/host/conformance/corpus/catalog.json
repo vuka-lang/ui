@@ -1,0 +1,53 @@
+{
+  "group": "catalog",
+  "capability": "cache",
+  "doc": "The page cache: a cached route's mount and a cached GET endpoint's response are answered from the engine's memory with no host call until the ttl passes or a publish on one of their tags drops them; a page's URL-bound state keys its entries.",
+  "todo": ["cache_purge (the host's request), personal entries, ttl expiry"],
+  "app": {
+    "name": "catalog",
+    "store": {"mounts": 0, "hits": 0},
+    "pages": [
+      {
+        "name": "Products", "path": "/products", "cache": {"ttl": 60, "tags": ["products"]},
+        "fields": [{"name": "n", "kind": "int"}, {"name": "page", "kind": "int", "url": true, "default": 1}],
+        "mount": [{"store": "mounts", "to": {"add": [{"store": "mounts"}, 1]}}, {"set": "n", "to": {"store": "mounts"}}],
+        "markup": "<main><p class=\"n\">mount {n} page {page}</p></main>\n"
+      }
+    ],
+    "endpoints": [
+      {"method": "GET", "path": "/api/products", "cache": {"ttl": 60, "tags": ["products"]}, "do": [
+        {"store": "hits", "to": {"add": [{"store": "hits"}, 1]}},
+        {"respond": {"json": {"obj": {"hits": {"store": "hits"}}}}}
+      ]},
+      {"method": "POST", "path": "/api/restock", "do": [{"publish": "products", "data": null}, {"respond": {"status": 204}}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "a cached page",
+      "steps": [
+        {"get": "/products", "contains": ["mount 1 page 1"]},
+        {"get": "/products", "contains": ["mount 1 page 1"]},
+        {"get": "/products?page=2", "contains": ["mount 2 page 2"]},
+        {"get": "/products?page=2", "contains": ["mount 2 page 2"]}
+      ]
+    },
+    {
+      "name": "a cached endpoint",
+      "steps": [
+        {"request": {"method": "GET", "path": "/api/products"}, "json": {"hits": 1}, "headers": {"ETag": "*"}},
+        {"request": {"method": "GET", "path": "/api/products"}, "json": {"hits": 1}}
+      ]
+    },
+    {
+      "name": "a publish drops its tag",
+      "steps": [
+        {"get": "/products", "contains": ["mount 1"]},
+        {"request": {"method": "GET", "path": "/api/products"}, "json": {"hits": 1}},
+        {"request": {"method": "POST", "path": "/api/restock"}, "status": 204},
+        {"get": "/products", "contains": ["mount 2"]},
+        {"request": {"method": "GET", "path": "/api/products"}, "json": {"hits": 2}}
+      ]
+    }
+  ]
+}

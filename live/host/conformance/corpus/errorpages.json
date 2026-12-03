@@ -1,0 +1,38 @@
+{
+  "group": "errorpages",
+  "capability": "error_pages",
+  "doc": "Error pages: a path nothing serves renders the app's 404 page, a guard's refusal the page of its status or the default one, each reading status, statusText and message, in the engine's document.",
+  "app": {
+    "name": "errorpages",
+    "pages": [
+      {"name": "Home", "path": "/", "markup": "<p>home</p>\n"},
+      {"name": "Vault", "path": "/vault/{id}", "guards": ["owner"], "fields": [{"name": "id", "kind": "int", "url": true}], "markup": "<main><p>vault {id}</p></main>\n"}
+    ],
+    "guards": [
+      {"name": "owner", "do": [
+        {"if": {"eq": [{"param": "id"}, "404"]}, "then": [{"refuse": "not_found", "message": "no such vault"}]},
+        {"if": {"eq": [{"param": "id"}, "8"]}, "then": [{"refuse": "forbidden", "message": "not your vault"}]}
+      ]}
+    ],
+    "errors": {
+      "404": "<main class=\"error\"><h1>{status} {statusText}</h1><p>{message}</p></main>\n",
+      "default": "<main class=\"error other\"><h1>{status}</h1><p>{message}</p></main>\n"
+    }
+  },
+  "cases": [
+    {
+      "name": "not found",
+      "steps": [
+        {"get": "/nope", "status": 404, "contains": ["<title>404 Not Found</title>", "<main class=\"error\"><h1>404 Not Found</h1><p>not found</p></main>"]}
+      ]
+    },
+    {
+      "name": "a guard's refusal",
+      "steps": [
+        {"get": "/vault/404", "status": 404, "contains": ["<h1>404 Not Found</h1><p>no such vault</p>"]},
+        {"get": "/vault/8", "status": 403, "contains": ["<main class=\"error other\"><h1>403</h1><p>not your vault</p></main>"]},
+        {"get": "/vault/1", "status": 200, "contains": ["<p>vault 1</p>"]}
+      ]
+    }
+  ]
+}

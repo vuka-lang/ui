@@ -1,0 +1,68 @@
+{
+  "group": "feed",
+  "capability": "broadcasts",
+  "doc": "Broadcasts: a page subscribed to a topic gets each publish as an info call and re-renders; a form's submit publishing reaches every subscribed page; an endpoint publishes from outside any page; a subscribe template over a URL field follows the page's patches (resubscribe).",
+  "app": {
+    "name": "feed",
+    "pages": [
+      {
+        "name": "Feed",
+        "path": "/",
+        "subscribe": "posts",
+        "fields": [{"name": "items", "kind": "any", "default": []}],
+        "info": [{"set": "items", "to": {"append": [{"field": "items"}, {"data": "text"}]}}],
+        "events": [
+          {"name": "post", "form": [{"name": "text", "kind": "string"}], "do": [{"publish": "posts", "data": {"obj": {"text": {"form": "text"}}}}]}
+        ],
+        "markup": "<section class=\"feed\">\n  <form onSubmit={post}><input name=\"text\"/><button>post</button></form>\n  <ul>\n    for _, it := range items {\n      <li>{it}</li>\n    }\n  </ul>\n</section>\n"
+      },
+      {
+        "name": "Room",
+        "path": "/rooms/{room}",
+        "subscribe": "room:{room}",
+        "fields": [{"name": "room", "kind": "string", "url": true}, {"name": "last", "kind": "string"}],
+        "info": [{"set": "last", "to": {"data": "text"}}],
+        "markup": "<main><h1>{room}</h1><p class=\"last\">last: {last}</p></main>\n"
+      }
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/api/say/{room}", "do": [
+        {"publish": {"concat": ["room:", {"param": "room"}]}, "data": {"obj": {"text": {"body": "text"}}}},
+        {"respond": {"status": 202, "json": {"obj": {"sent": true}}}}
+      ]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "a submit reaches every page",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"join": "/", "as": "b"},
+        {"event": "post", "on": "a", "form": {"text": ["hello"]}},
+        {"until": "<li>hello</li>", "on": "a"},
+        {"until": "<li>hello</li>", "on": "b"}
+      ]
+    },
+    {
+      "name": "an endpoint publishes",
+      "steps": [
+        {"join": "/rooms/red", "as": "red"},
+        {"join": "/rooms/blue", "as": "blue"},
+        {"request": {"method": "POST", "path": "/api/say/blue", "json": {"text": "to blue"}}, "status": 202, "json": {"sent": true}},
+        {"until": "last: to blue", "on": "blue"},
+        {"request": {"method": "POST", "path": "/api/say/red", "json": {"text": "to red"}}, "status": 202},
+        {"until": "last: to red", "on": "red"}
+      ]
+    },
+    {
+      "name": "a patch resubscribes",
+      "doc": "The subscribe template follows the URL field: after a patch to another room the page hears that room's topic.",
+      "steps": [
+        {"join": "/rooms/red", "as": "a"},
+        {"navigate": "/rooms/green", "on": "a", "patch": true, "contains": ["<h1>green</h1>"]},
+        {"request": {"method": "POST", "path": "/api/say/green", "json": {"text": "moved"}}, "status": 202},
+        {"until": "last: moved", "on": "a"}
+      ]
+    }
+  ]
+}

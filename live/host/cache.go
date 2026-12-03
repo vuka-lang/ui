@@ -154,5 +154,12 @@ func (m *Manifest) PersonalVars(r Route) []string {
 // visitor: it says so, or its page reads a personal variable of the
 // host's. False for a route with no cache.
 func (m *Manifest) CachedPerVisitor(r Route) bool {
-	return r.Cache != nil && (r.Cache.Personal || len(m.PersonalVars(r)) > 0)
+	return r.Cache != nil && (r.Cache.Personal || len(m.PersonalVars(r)) > 0 || m.readsVisitor(r))
+}
+
+// readsVisitor reports whether the route's component has reads binding
+// the visitor (reads.go): its mount's state is the visitor's.
+func (m *Manifest) readsVisitor(r Route) bool {
+	i := slices.IndexFunc(m.Components, func(c *Component) bool { return c != nil && c.Name == r.Component })
+	return i >= 0 && m.Components[i].ReadsVisitor()
 }

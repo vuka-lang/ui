@@ -1,0 +1,71 @@
+{
+  "group": "api",
+  "capability": "endpoints",
+  "doc": "Plain endpoints beside the pages: path parameters converted by their declared kinds, query and JSON bodies in, JSON and text out with their default content types, explicit statuses and headers, and the engine's own refusals made before the host is called (a parameter that doesn't convert, a body over the cap or not JSON, a cross-site write).",
+  "todo": ["HEAD on a GET endpoint", "a host's coded errors (bad_request, not_found, conflict, …) mapped to statuses: the corpus has no language-neutral way to raise one yet"],
+  "app": {
+    "name": "api",
+    "pages": [
+      {"name": "Home", "path": "/", "markup": "<p>home</p>\n"}
+    ],
+    "endpoints": [
+      {"method": "GET", "path": "/api/items/{id}", "params": {"id": "int"}, "do": [
+        {"respond": {"json": {"obj": {"id": {"param": "id"}, "q": {"query": "q"}}}}}
+      ]},
+      {"method": "POST", "path": "/api/items", "do": [
+        {"respond": {"status": 201, "json": {"obj": {"name": {"body": "name"}}}, "headers": {"Location": "/api/items/1"}}}
+      ]},
+      {"method": "DELETE", "path": "/api/items/{id}", "params": {"id": "int"}, "do": [
+        {"respond": {"status": 204}}
+      ]},
+      {"method": "GET", "path": "/api/hello/{name}", "do": [
+        {"respond": {"text": {"concat": ["hello ", {"param": "name"}]}, "headers": {"Cache-Control": "max-age=60"}}}
+      ]},
+      {"method": "POST", "path": "/api/echo", "do": [
+        {"respond": {"text": {"body": ""}}}
+      ]},
+      {"method": "GET", "path": "/api/boom", "do": [
+        {"fail": "the endpoint failed"}
+      ]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "json out",
+      "steps": [
+        {"request": {"method": "GET", "path": "/api/items/7?q=red"}, "status": 200, "headers": {"Content-Type": "application/json"}, "json": {"id": 7, "q": "red"}},
+        {"request": {"method": "GET", "path": "/api/items/7"}, "status": 200, "json": {"id": 7, "q": null}}
+      ]
+    },
+    {
+      "name": "json in",
+      "steps": [
+        {"request": {"method": "POST", "path": "/api/items", "json": {"name": "lamp"}}, "status": 201, "location": "/api/items/1", "json": {"name": "lamp"}}
+      ]
+    },
+    {
+      "name": "text and statuses",
+      "steps": [
+        {"request": {"method": "GET", "path": "/api/hello/ada"}, "status": 200, "headers": {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "max-age=60"}, "contains": ["hello ada"]},
+        {"request": {"method": "POST", "path": "/api/echo", "text": "plain words"}, "status": 200, "contains": ["plain words"]},
+        {"request": {"method": "DELETE", "path": "/api/items/3"}, "status": 204}
+      ]
+    },
+    {
+      "name": "refused before the host",
+      "doc": "The engine answers these itself: a path parameter that isn't its kind 404, a body that isn't the JSON it says it is 400, one over 1 MiB 413, a cross-site write 403.",
+      "steps": [
+        {"request": {"method": "GET", "path": "/api/items/seven"}, "status": 404},
+        {"request": {"method": "POST", "path": "/api/items", "text": "{not json", "type": "application/json"}, "status": 400},
+        {"request": {"method": "POST", "path": "/api/items", "size": 1048577}, "status": 413},
+        {"request": {"method": "POST", "path": "/api/items", "json": {"name": "x"}, "headers": {"Origin": "https://elsewhere.example", "Sec-Fetch-Site": "cross-site"}}, "status": 403}
+      ]
+    },
+    {
+      "name": "a failing endpoint",
+      "steps": [
+        {"request": {"method": "GET", "path": "/api/boom"}, "status": 500}
+      ]
+    }
+  ]
+}

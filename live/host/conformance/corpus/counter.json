@@ -1,0 +1,87 @@
+{
+  "group": "counter",
+  "capability": "pages",
+  "doc": "The counter: a page's first render over HTTP with a URL-bound field, a live join, events with and without arguments, an argument of the wrong kind, an unknown event, and a patch to another URL of the route keeping the page (update).",
+  "app": {
+    "name": "counter",
+    "pages": [
+      {
+        "name": "Counter",
+        "path": "/",
+        "fields": [
+          {"name": "count", "kind": "int", "default": 0},
+          {"name": "step", "kind": "int", "default": 5, "url": true},
+          {"name": "seen", "kind": "string", "default": ""},
+          {"name": "note", "kind": "html", "default": "<b>bold</b> &amp; <em>em</em>"},
+          {"name": "label", "kind": "string", "default": "<b>escaped</b>"}
+        ],
+        "mount": [{"set": "seen", "to": "mounted"}],
+        "update": [{"set": "seen", "to": {"concat": ["updated to ", {"field": "step"}]}}],
+        "events": [
+          {"name": "add", "params": [{"name": "n", "kind": "int"}], "do": [{"set": "count", "to": {"add": [{"field": "count"}, {"arg": "n"}]}}]},
+          {"name": "reset", "do": [{"set": "count", "to": 0}]},
+          {"name": "boom", "do": [{"fail": "the handler failed"}]}
+        ],
+        "markup": "<main>\n  <p class=\"count\">{count}</p>\n  <p class=\"seen\">{seen}</p>\n  <div class=\"note\">{note}</div>\n  <p class=\"label\">{label}</p>\n  <button class=\"add\" onClick={add(step)}>+{step}</button>\n  <button class=\"one\" onClick={add(1)}>+1</button>\n  <button class=\"reset\" onClick={reset()}>reset</button>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "first render",
+      "doc": "GET renders the page whole: the default state, the URL-bound field from the query, an html field as the host's markup and a string escaped, the app's name as the title.",
+      "steps": [
+        {"get": "/?step=7", "status": 200, "contains": ["<!DOCTYPE html>", "<title>counter</title>", "<p class=\"count\">0</p>", "<p class=\"seen\">mounted</p>", "+7</button>", "<div class=\"note\"><b>bold</b> &amp; <em>em</em></div>", "<p class=\"label\">&lt;b&gt;escaped&lt;/b&gt;</p>"]},
+        {"get": "/", "status": 200, "contains": ["+5</button>"]}
+      ]
+    },
+    {
+      "name": "events",
+      "doc": "A joined page's events reach the host with their arguments; each reply patches the new state.",
+      "steps": [
+        {"join": "/", "as": "a", "contains": ["<p class=\"count\">0</p>"]},
+        {"event": "add", "on": "a", "args": [1], "contains": ["<p class=\"count\">1</p>"]},
+        {"event": "add", "on": "a", "args": [5], "contains": ["<p class=\"count\">6</p>"]},
+        {"event": "reset", "on": "a", "contains": ["<p class=\"count\">0</p>"]}
+      ]
+    },
+    {
+      "name": "errors",
+      "doc": "An argument the handler can't take, a handler that fails and an event the page doesn't have are error replies; the page keeps its state.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "add", "on": "a", "args": [2], "contains": ["<p class=\"count\">2</p>"]},
+        {"event": "add", "on": "a", "args": ["many"], "error": "*"},
+        {"event": "boom", "on": "a", "error": "*"},
+        {"event": "nope", "on": "a", "error": "*"},
+        {"event": "add", "on": "a", "args": [1], "contains": ["<p class=\"count\">3</p>"]}
+      ]
+    },
+    {
+      "name": "url bound",
+      "doc": "A query parameter that doesn't convert to its field's kind is the route's 422, before the host is called.",
+      "steps": [
+        {"get": "/?step=many", "status": 422}
+      ]
+    },
+    {
+      "name": "patch keeps the page",
+      "doc": "A patch to another URL of the route keeps the instance: the count survives, the URL field rebinds, the update hook runs.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "add", "on": "a", "args": [3], "contains": ["<p class=\"count\">3</p>"]},
+        {"navigate": "/?step=10", "on": "a", "patch": true, "contains": ["<p class=\"count\">3</p>", "+10</button>", "<p class=\"seen\">updated to 10</p>"]}
+      ]
+    },
+    {
+      "name": "sessions are apart",
+      "doc": "Two pages are two instances: one's events don't reach the other's state.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"join": "/", "as": "b"},
+        {"event": "add", "on": "a", "args": [4], "contains": ["<p class=\"count\">4</p>"]},
+        {"event": "add", "on": "b", "args": [1], "contains": ["<p class=\"count\">1</p>"]}
+      ]
+    }
+  ]
+}

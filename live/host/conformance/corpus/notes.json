@@ -1,0 +1,39 @@
+{
+  "group": "notes",
+  "capability": "titles",
+  "doc": "Titles, crumbs and the document head: a page's title and crumbs are templates over its URL fields, read by the layout as page.title and page.crumbs; the head file's markup and lang reach every page; a page without a title takes the app's name.",
+  "app": {
+    "name": "notes",
+    "head": "<html lang=\"sw\">\n<head><link rel=\"icon\" href=\"/favicon.ico\"/></head>\n</html>\n",
+    "layouts": [
+      {"name": "shell", "markup": "<div class=\"shell\">\n  <nav>\n    for _, c := range ui.PageCrumbs(ctx) {\n      <span class=\"crumb\">{c.Label}</span>\n    }\n  </nav>\n  <h1>{ui.PageTitle(ctx)}</h1>\n  {children}\n</div>\n"}
+    ],
+    "pages": [
+      {"name": "Notes", "path": "/notes", "layouts": ["shell"], "title": "Notes", "crumbs": [{"label": "Notes"}], "markup": "<main><p>list</p></main>\n"},
+      {
+        "name": "Note", "path": "/notes/{id}", "layouts": ["shell"], "title": "Note {id}",
+        "crumbs": [{"label": "Notes", "href": "/notes"}, {"label": "Note {id}"}],
+        "fields": [{"name": "id", "kind": "int", "url": true}],
+        "markup": "<main><p class=\"id\">{id}</p></main>\n"
+      },
+      {"name": "Plain", "path": "/plain", "markup": "<main><p>plain</p></main>\n"}
+    ]
+  },
+  "cases": [
+    {
+      "name": "titles and crumbs",
+      "steps": [
+        {"get": "/notes/3", "status": 200, "contains": ["<html lang=\"sw\">", "<title>Note 3</title><link rel=\"icon\" href=\"/favicon.ico\">", "<h1>Note 3</h1>", "<span class=\"crumb\">Notes</span><span class=\"crumb\">Note 3</span>"]},
+        {"get": "/notes", "status": 200, "contains": ["<title>Notes</title>"]},
+        {"get": "/plain", "status": 200, "contains": ["<title>notes</title>"]}
+      ]
+    },
+    {
+      "name": "a patch retitles",
+      "steps": [
+        {"join": "/notes/3", "as": "a"},
+        {"navigate": "/notes/4", "on": "a", "patch": true, "contains": ["<h1>Note 4</h1>", "<p class=\"id\">4</p>"], "raw": ["Note 4"]}
+      ]
+    }
+  ]
+}
