@@ -9,15 +9,15 @@
         "name": "Orders", "path": "/orders",
         "fields": [{"name": "id", "kind": "int", "default": 7}, {"name": "code", "kind": "string", "default": "a b/ç"}],
         "events": [
-          {"name": "open", "params": [{"name": "id", "kind": "int"}], "do": [{"navigate": {"url": "orders.order", "args": [{"arg": "id"}], "query": {"tab": "items", "page": 0}}}]},
-          {"name": "home", "do": [{"navigate": {"url": "home"}}]}
+          {"name": "open", "params": [{"name": "id", "kind": "int"}], "do": [{"navigate": {"url": {"name": "orders.order", "args": [{"arg": "id"}], "query": {"tab": "items", "page": 0}}}}]},
+          {"name": "home", "do": [{"navigate": {"url": {"name": "home"}}}]}
         ],
         "markup": "<main>\n  <a class=\"one\" href={route(\"orders.order\", id)}>one</a>\n  <a class=\"code\" href={route(\"orders.order\", code, query{\"tab\": \"items\", \"page\": 0})}>code</a>\n  <a class=\"home\" href={route(\"home\")}>home</a>\n  <p class=\"path\">{routePath(\"orders.order\", id + 1, query{\"page\": 2})}</p>\n</main>\n"
       },
       {
-        "name": "Order", "path": "/orders/{id}",
-        "fields": [{"name": "id", "kind": "string", "url": true}, {"name": "tab", "kind": "string", "url": true}, {"name": "page", "kind": "int", "url": true}],
-        "markup": "<main><p class=\"order\">order {id} {tab} {page}</p><a class=\"back\" href={route(\"orders\")}>back</a></main>\n"
+        "name": "Order", "path": "/orders/{order}",
+        "fields": [{"name": "order", "kind": "string", "url": true}, {"name": "tab", "kind": "string", "url": true}, {"name": "page", "kind": "int", "url": true}],
+        "markup": "<main><p class=\"order\">order {order} {tab} {page}</p><a class=\"back\" href={route(\"orders\")}>back</a></main>\n"
       },
       {
         "name": "Home", "path": "/", "route": "home",

@@ -119,10 +119,10 @@ user's record member; `""` its id) · `{"config": "section.key"}` ·
 booleans `true`/`false`, null as nothing) · `{"add": [E…]}` ·
 `{"eq": [E, E]}` · `{"not": E}` · `{"or": [E…]}` (the first truthy) ·
 `{"len": E}` · `{"obj": {k: E}}` · `{"list": [E…]}` ·
-`{"append": [E, E]}` (a list with one more item) · `{"url": name, "args":
-[E…], "query": {k: E}}` (the link to the route named `name`, its path
-parameters in order and its query, as the SDK's reverse writes it in a
-handler: Go's `web.Route`, Python's `vuka.url`).
+`{"append": [E, E]}` (a list with one more item) · `{"url": {"name": n,
+"args": [E…], "query": {k: E}}}` (the link to the route named `n`, its
+path parameters in order and its query, as the SDK's reverse writes it in
+a handler: Go's `web.Route`, Python's `vuka.url`).
 
 ## Cases
 
