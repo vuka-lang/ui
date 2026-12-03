@@ -52,6 +52,9 @@ type Manifest struct {
 	// Islands are the browser components its trees place, built into a
 	// directory the engine serves (island.go). Nil: none.
 	Islands *Islands `json:"islands,omitempty"`
+	// Crons are the host's functions the engine runs on a schedule
+	// (cron.go).
+	Crons []*Cron `json:"crons,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -188,6 +191,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Errors     []json.RawMessage `json:"errors"`
 		Context    []*ContextVar     `json:"context"`
 		Islands    json.RawMessage   `json:"islands"`
+		Crons      []*Cron           `json:"crons"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -195,7 +199,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Crons: raw.Crons}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -392,6 +396,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkCrons(); err != nil {
 		return fail("%v", err)
 	}
 	if err := m.checkLayouts(); err != nil {
