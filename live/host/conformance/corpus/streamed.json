@@ -1,7 +1,7 @@
 {
   "group": "streamed",
   "capability": "streamed",
-  "doc": "Streamed responses (the stream cap): an endpoint returning a generator's chunks has its status and headers sent at once and its body as the host yields it, in order; an event stream framed by the SDK's helper gets its content type and no-cache, and is never compressed; a streamed response is never kept by the page cache, whatever the endpoint declares.",
+  "doc": "Streamed responses (the stream cap): an endpoint returning a generator's chunks has its status and headers sent at once and its body as the host yields it, in order; an event stream framed by the SDK's helper gets its content type and X-Accel-Buffering: no, and is never compressed; a streamed response is never kept by the page cache, whatever the endpoint declares.",
   "todo": ["backpressure, cancellation on a client going away and bodies past 1 MiB: what a client observes of them is timing and memory, which the SDKs' and the engine's own end-to-end tests measure", "trailers and a stream ending in an error: no language-neutral operation raises mid-stream yet"],
   "app": {
     "name": "files",
@@ -33,7 +33,7 @@
       "steps": [
         {"request": {"method": "GET", "path": "/export.csv?name=desk"}, "status": 200,
          "headers": {"Content-Type": "text/csv", "Content-Disposition": "attachment; filename=\"items.csv\""},
-         "contains": ["id,name\n1,lamp\n2,desk\n"], "length": 21}
+         "contains": ["id,name\n1,lamp\n2,desk\n"], "length": 22}
       ]
     },
     {
@@ -47,7 +47,7 @@
       "doc": "Each chunk one event, its data the chunk's text; the stream's headers are an event stream's.",
       "steps": [
         {"request": {"method": "GET", "path": "/events?n=3", "headers": {"Accept": "text/event-stream", "Accept-Encoding": "gzip"}}, "status": 200,
-         "headers": {"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Content-Encoding": "-"},
+         "headers": {"Content-Type": "text/event-stream", "X-Accel-Buffering": "no", "Content-Encoding": "-"},
          "contains": ["data: one\n\n", "data: two\n\n", "data: n=3\n\n"]}
       ]
     },
