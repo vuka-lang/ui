@@ -70,7 +70,7 @@ func init() {
 	nodeFields[TAttr] = struct{ required, optional []string }{[]string{"t", "name", "x"}, []string{"omit"}}
 	nodeFields[TStyle] = struct{ required, optional []string }{[]string{"t", "props"}, []string{"style"}}
 	c := nodeFields[TCat]
-	c.optional = append(slices.Clone(c.optional), "classes")
+	c.optional = append(slices.Clone(c.optional), "classes", "merge")
 	nodeFields[TCat] = c
 }
 
@@ -102,6 +102,12 @@ func (d Dyn) marshalExprNode() ([]byte, bool, error) {
 			Style *Expr       `json:"style"`
 			Props []StyleProp `json:"props"`
 		}{d.T, d.Style, props}
+	case d.T == TCat && d.Merge != "":
+		v = struct {
+			T     string    `json:"t"`
+			Parts []Operand `json:"parts"`
+			Merge string    `json:"merge"`
+		}{d.T, d.Parts, d.Merge}
 	case d.T == TCat && d.Classes:
 		v = struct {
 			T       string    `json:"t"`
