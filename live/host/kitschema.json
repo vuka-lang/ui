@@ -269,8 +269,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -645,8 +644,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -742,6 +740,133 @@
       ]
     },
     {
+      "name": "ui.Form",
+      "children": true,
+      "props": [
+        {
+          "name": "for",
+          "field": "For",
+          "kind": "form"
+        },
+        {
+          "name": "key",
+          "field": "Key",
+          "kind": "any"
+        },
+        {
+          "name": "validate",
+          "field": "Validate",
+          "kind": "string"
+        },
+        {
+          "name": "submit",
+          "field": "Submit",
+          "kind": "string"
+        },
+        {
+          "name": "submitLabel",
+          "field": "SubmitLabel",
+          "kind": "string"
+        },
+        {
+          "name": "noSummary",
+          "field": "NoSummary",
+          "kind": "bool"
+        },
+        {
+          "name": "confirmLeave",
+          "field": "ConfirmLeave",
+          "kind": "bool"
+        },
+        {
+          "name": "keep",
+          "field": "Keep",
+          "kind": "bool"
+        },
+        {
+          "name": "eager",
+          "field": "Eager",
+          "kind": "bool"
+        },
+        {
+          "name": "bound",
+          "field": "Bound",
+          "kind": "go",
+          "type": "[]string"
+        },
+        {
+          "name": "id",
+          "field": "ID",
+          "kind": "string"
+        },
+        {
+          "name": "onSubmit",
+          "field": "OnSubmit",
+          "kind": "event"
+        },
+        {
+          "name": "onChange",
+          "field": "OnChange",
+          "kind": "event"
+        },
+        {
+          "name": "onSuccess",
+          "field": "OnSuccess",
+          "kind": "go",
+          "type": "any"
+        },
+        {
+          "name": "onError",
+          "field": "OnError",
+          "kind": "go",
+          "type": "any"
+        },
+        {
+          "name": "onInvalid",
+          "field": "OnInvalid",
+          "kind": "go",
+          "type": "any"
+        },
+        {
+          "name": "onReset",
+          "field": "OnReset",
+          "kind": "event"
+        },
+        {
+          "name": "method",
+          "field": "Method",
+          "kind": "string"
+        },
+        {
+          "name": "action",
+          "field": "Action",
+          "kind": "string"
+        },
+        {
+          "name": "error",
+          "field": "Error",
+          "kind": "string"
+        },
+        {
+          "name": "csrf",
+          "field": "CSRF",
+          "kind": "go",
+          "type": "templ.Component"
+        },
+        {
+          "name": "class",
+          "field": "Class",
+          "kind": "string"
+        },
+        {
+          "name": "attrs",
+          "field": "Attrs",
+          "kind": "go",
+          "type": "[]ui.Attr"
+        }
+      ]
+    },
+    {
       "name": "ui.Image",
       "children": false,
       "fallthrough": true,
@@ -820,8 +945,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -1065,8 +1189,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -1168,8 +1291,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -1281,8 +1403,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "string"
+          "kind": "string"
         },
         {
           "name": "attrs",
@@ -1562,8 +1683,7 @@
         {
           "name": "for",
           "field": "For",
-          "kind": "go",
-          "type": "any"
+          "kind": "form"
         },
         {
           "name": "name",
@@ -1797,8 +1917,7 @@
     }
   ],
   "unavailable": {
-    "ui.Form": "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
-    "ui.FormFor": "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
+    "ui.FormFor": "a Go form binds a Go struct: declare a form field (kind form) and render it with <ui.Form for={…}>",
     "ui.ModalOf": "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>"
   }
 }

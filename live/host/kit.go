@@ -409,6 +409,9 @@ func (d *Dyn) checkKit(at string, tk *tokenizer, sc *scope) error {
 		return fmt.Errorf("%s: %s isn't a component of the ui kit%s", at, k.Component, didYouMean(k.Component, keys(kit())))
 	}
 	k.comp = c
+	if _, ok := k.Props["for"]; c.Name == "ui.Form" && !ok {
+		return fmt.Errorf("%s: ui.Form renders a form field of the state: for={signup} (a plain form is a <form onSubmit={…}>)", at)
+	}
 	if err := checkKitProps(at+".props", c.Name, c.props, k.Props, *tk, sc); err != nil {
 		return err
 	}
@@ -465,6 +468,8 @@ func checkKitValue(at, comp string, p *kitProp, v KitValue, tk tokenizer, sc *sc
 		return fmt.Errorf("%s: %s's %s is %s", at, comp, p.Name, what)
 	}
 	switch p.Kind {
+	case kindForm:
+		return checkFormProp(at, comp, v, sc) // form.go
 	case "go":
 		return fmt.Errorf("%s: %s's %s takes a Go value (%s), which a host page has none of", at, comp, p.Name, p.Type)
 	case "event":
@@ -732,6 +737,23 @@ func (r *renderer) setKitProps(v reflect.Value, comp string, props map[string]*k
 		f := v.FieldByName(p.Field)
 		if !f.IsValid() || !f.CanSet() {
 			return fmt.Errorf("%s's %s isn't a field of %s", comp, n, v.Type())
+		}
+		switch {
+		case p.Kind == kindForm:
+			// a host form, or one of its fields (form.go)
+			x, err := r.formProp(comp, vals[n])
+			if err != nil {
+				return fmt.Errorf("%s's %s: %w", comp, n, err)
+			}
+			f.Set(reflect.ValueOf(x))
+			continue
+		case comp == "ui.Form" && p.Kind == "event":
+			// the form's events run as its handlers, its values their
+			// first argument (form.go)
+			if fv, ok := vals["for"]; ok && fv.Op != nil && !fv.Op.IsLit && len(fv.Op.P) > 0 {
+				f.Set(reflect.ValueOf(r.formHandler(p.Name, vals[n], fv.Op.P[0])))
+				continue
+			}
 		}
 		if err := r.setKitProp(f, p, vals[n]); err != nil {
 			return fmt.Errorf("%s's %s: %w", comp, n, err)

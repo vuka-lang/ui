@@ -31,6 +31,7 @@ var Kit = []Entry{
 	{Name: "ui.DataTable", Type: reflect.TypeFor[ui.DataTable[any]]()},
 	{Name: "ui.Dialog", Type: reflect.TypeFor[ui.Dialog]()},
 	{Name: "ui.Field", Type: reflect.TypeFor[ui.Field]()},
+	{Name: "ui.Form", Type: reflect.TypeFor[ui.Form]()},
 	{Name: "ui.Image", Type: reflect.TypeFor[ui.Image]()},
 	{Name: "ui.Input", Type: reflect.TypeFor[ui.Input]()},
 	{Name: "ui.Link", Type: reflect.TypeFor[ui.LinkProps](), Func: func(p any) ui.Node { return ui.Link(p.(ui.LinkProps)) }},
@@ -51,8 +52,7 @@ var Kit = []Entry{
 // what the compiler says of a tag naming one.
 var Unavailable = map[string]string{
 	"ui.ModalOf": "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>",
-	"ui.Form":    "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
-	"ui.FormFor": "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
+	"ui.FormFor": "a Go form binds a Go struct: declare a form field (kind form) and render it with <ui.Form for={…}>",
 }
 
 // EventArgs is how many values a component passes the handler of an event
