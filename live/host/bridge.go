@@ -52,6 +52,10 @@ type MountRequest struct {
 	URL       string         `json:"url"`
 	State     map[string]any `json:"state"`
 	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // MountResult is mount's result.
@@ -82,6 +86,10 @@ type EventRequest struct {
 	// by field, which the host reads with read_upload while the event
 	// runs (upload.go); absent when it holds none.
 	Uploads map[string][]UploadEntry `json:"uploads,omitempty"`
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a
@@ -111,6 +119,10 @@ type UpdateRequest struct {
 	URL       string            `json:"url"`
 	Params    map[string]string `json:"params"`
 	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // InfoRequest is info's params. A presence diff on a topic the instance
@@ -124,6 +136,10 @@ type InfoRequest struct {
 	Data      any            `json:"data"`
 	Visitor   *Visitor       `json:"visitor,omitempty"` // the "session" capability
 	Presence  *PresenceDiff  `json:"presence,omitempty"`
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // StateResult is the result of event, info and update. Subscribe, when

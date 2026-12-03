@@ -52,6 +52,10 @@ type Manifest struct {
 	Context []*ContextVar `json:"context,omitempty"`
 
 	vars map[string]*ContextVar // Builtins and Context, once checked
+	// names is the route names and the path each names, once checked
+	// (routes.go); errorUses the links the error pages' trees hold
+	names     map[string]string
+	errorUses []*treeUses
 	// Islands are the browser components its trees place, built into a
 	// directory the engine serves (island.go). Nil: none.
 	Islands *Islands `json:"islands,omitempty"`
@@ -74,6 +78,9 @@ type Manifest struct {
 type Route struct {
 	Path      string `json:"path"`
 	Component string `json:"component"`
+	// Name is the route's name, which links name it by (routes.go): ""
+	// for its path's, which the check sets it to.
+	Name string `json:"name,omitempty"`
 	// Layouts are the route's layout chain, by name, outermost first: the
 	// page renders in the last, which renders in the one before (layout.go).
 	Layouts []string `json:"layouts,omitempty"`
@@ -427,6 +434,9 @@ func (m *Manifest) Check() error {
 		}
 		paths[r.Path] = true
 	}
+	if err := m.nameRoutes(); err != nil { // routes.go
+		return fail("%v", err)
+	}
 	if err := m.checkConfig(); err != nil {
 		return fail("%v", err)
 	}
@@ -454,7 +464,10 @@ func (m *Manifest) Check() error {
 	if err := m.checkLayouts(); err != nil {
 		return err
 	}
-	return m.checkErrorPages(tpls)
+	if err := m.checkErrorPages(tpls); err != nil {
+		return err
+	}
+	return m.checkLinks() // routes.go
 }
 
 func (c *Component) check(at string, tpls map[string]*Template) error {

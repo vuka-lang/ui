@@ -30,6 +30,9 @@ type Endpoint struct {
 	// Auth is what the endpoint needs of the visitor (identity.go); nil:
 	// open to everyone.
 	Auth *Gate `json:"auth,omitempty"`
+	// Name is the endpoint's route name (routes.go): "" for the page's at
+	// its path, else its path's, which the check sets it to.
+	Name string `json:"name,omitempty"`
 
 	pat pattern
 }
@@ -188,6 +191,10 @@ type Request struct {
 	Body *Body `json:"body,omitempty"`
 	// Visitor is who sends it (the "session" capability).
 	Visitor *Visitor `json:"visitor,omitempty"`
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // Response is the request call's result.

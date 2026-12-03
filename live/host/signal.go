@@ -59,6 +59,9 @@ type Expr struct {
 	Sig   Path
 	Op    string
 	Args  []Expr
+	// Link is a url expression, a link to a route by name (routes.go):
+	// the server's to evaluate.
+	Link *Link
 }
 
 // exprOps are an Expr's operations by their operand count; the runtime's
@@ -273,12 +276,18 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path")
 	if err != nil {
-		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"} or {\"op\",\"args\"})", err)
+		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}
 	x := &Expr{}
 	switch {
+	case m["url"] != nil:
+		if x.Link, err = decodeLink(m, at); err != nil {
+			return nil, err
+		}
+	case m["query"] != nil || m["path"] != nil:
+		return nil, fmt.Errorf("%s: query and path are a link's, {\"url\"}", at)
 	case m["op"] != nil:
 		if len(m) != 2 || m["args"] == nil {
 			return nil, fmt.Errorf("%s: an operation has op and args", at)
@@ -363,6 +372,8 @@ func (d *Dyn) checkChain(at string, tk *tokenizer, sc *scope) error {
 
 func checkExpr(x *Expr, at string, sc *scope) error {
 	switch {
+	case x.Link != nil:
+		return checkLink(x.Link, at, sc)
 	case x.Op != "":
 		for i := range x.Args {
 			if err := checkExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
@@ -517,6 +528,8 @@ func (r *renderer) ref(p Path) map[string]any {
 // value of the server's as a literal, an operation as ["op", …].
 func (r *renderer) exprJSON(x *Expr) (any, error) {
 	switch {
+	case x.Link != nil:
+		return literal(r.link(x.Link))
 	case x.Op != "":
 		out := []any{x.Op}
 		for i := range x.Args {
@@ -552,6 +565,8 @@ func literal(v any) (any, error) {
 // the runtime's ev gives.
 func (r *renderer) eval(x *Expr) any {
 	switch {
+	case x.Link != nil:
+		return r.link(x.Link)
 	case x.Sig != nil:
 		v, _ := Canon(r.sigInit(x.Sig))
 		return v

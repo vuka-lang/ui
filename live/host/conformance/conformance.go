@@ -90,8 +90,11 @@ type App struct {
 // Page is a live page: a route, its component's state, handlers and
 // markup.
 type Page struct {
-	Name   string  `json:"name"` // the component's name
-	Path   string  `json:"path"` // the route, "/rooms/{room}"
+	Name string `json:"name"` // the component's name
+	Path string `json:"path"` // the route, "/rooms/{room}"
+	// Route is the route's name, which links name it by; absent: its
+	// path's (/rooms/{room} is rooms.room beside /rooms, else rooms).
+	Route  string  `json:"route,omitempty"`
 	Markup string  `json:"markup"`
 	Fields []Field `json:"fields,omitempty"`
 	// Mount, Update and Info are the lifecycle hooks' operations; Update
@@ -367,7 +370,7 @@ var Capabilities = []string{
 	"pages", "protocol", "broadcasts", "endpoints", "layouts", "guards",
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
-	"config", "titles", "push", "crons", "identity", "cache",
+	"config", "titles", "push", "crons", "identity", "cache", "routes",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root
