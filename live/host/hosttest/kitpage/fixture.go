@@ -24,11 +24,11 @@ var source string
 var ir []byte
 
 //go:embed kit.html
-var page []byte
+var html []byte
 
 // HTML is the Go page's HTML as it mounts, kit.html: the live root's
 // markup, which a host page of Markup renders byte for byte.
-func HTML() []byte { return page }
+func HTML() []byte { return html }
 
 // Source is kit.vuka.html as written.
 func Source() string { return source }
