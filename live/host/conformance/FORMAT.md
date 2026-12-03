@@ -43,6 +43,7 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `config[]`, `files` | settings tables `{section, fields, defaults}`; project files by name (`vuka.toml`) |
 | `users`, `identity` | the users table by id (records, `perms` the user's perms) and the identity settings (`login`, …) |
 | `api[]` | `{prefix, token_only, cors {origins, methods, headers, expose_headers, credentials, max_age}}`: API prefixes, the manifest's `api` as given |
+| `raw[]` | `{prefix, do}`: raw prefixes, the manifest's `raw`: every request under `prefix` that no page, endpoint or engine route takes, any method, its body read in chunks; `do` ends with `respond`, `stream` or `echo` |
 
 The **markup** is the same in every language: a host writes it as its
 pages' markup unchanged.
@@ -103,6 +104,8 @@ one key:
 | `{"if": E, "then": [ops], "else": [ops]}` | |
 | `{"redirect": E}`, `{"refuse": code, "message": m}` | a guard's answers (none: the page goes through) |
 | `{"respond": {"status", "json": E \| "text": E, "headers": {k: E}}}` | an endpoint's response (none: 204) |
+| `{"stream": {"status", "type": E, "headers": {k: E}, "chunks": [E…], "sse": bool}}` | an endpoint's or raw handler's streamed response (the `stream` cap): each chunk's text sent in order, as the SDK streams a generator's yields; with `sse`, each chunk one server-sent event's data, through the SDK's event-stream helper (`type` then unused) |
+| `{"echo": {"status", "headers": {k: E}}}` | a raw handler's response streaming its request's body back as it reads it, Content-Type the request's (else application/octet-stream) |
 
 ### Expressions
 
@@ -114,6 +117,8 @@ expression of one key:
 info's message member; `true` the whole) · `{"param": name}` (a path
 parameter) · `{"query": name}` (a query parameter's first value) ·
 `{"body": k}` (an endpoint's JSON body member; `""` the whole) ·
+`{"method": true}` (an endpoint's or raw handler's request method) ·
+`{"header": name}` (a raw handler's request header by lower-case name; null when absent) ·
 `{"session": k}` · `{"visitor_id": true}` · `{"user": k}` (the signed-in
 user's record member; `""` its id) · `{"config": "section.key"}` ·
 `{"concat": [E…]}` (texts joined: numbers without a fraction as integers,
@@ -147,7 +152,8 @@ a handler: Go's `web.Route`, Python's `vuka.url`).
 two visitors); `timeout` is the step's limit in milliseconds (10s).
 
 **Expectations.** HTTP: `status`, `location`, `headers` (`"*"` present,
-`"-"` absent), `json` (the body, equal), `contains`/`absent` (the body).
+`"-"` absent), `json` (the body, equal), `contains`/`absent` (the body),
+`length` (the body's bytes).
 Live: `contains`/`absent` (the markup the reply carries; a v2 socket's
 whole message), `raw` (the message's JSON text), `error` (`"*"` any
 error, else a text the error holds; absent: no error), `redirect`,
