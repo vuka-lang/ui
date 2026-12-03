@@ -1,0 +1,59 @@
+{
+  "group": "moves",
+  "capability": "push",
+  "doc": "Pushes from handlers: an event moves the page to another page (navigate) or another URL of its route (patch), fires an event on the window, and returns a value a push's Success reads (result); a move to a URL a script mustn't load is dropped and the call goes on.",
+  "app": {
+    "name": "moves",
+    "pages": [
+      {
+        "name": "List", "path": "/notes",
+        "events": [
+          {"name": "open", "params": [{"name": "id", "kind": "int"}], "do": [{"navigate": {"concat": ["/notes/", {"arg": "id"}]}}]},
+          {"name": "bad", "do": [{"navigate": "javascript:alert(1)"}]}
+        ],
+        "markup": "<main><p class=\"list\">list</p></main>\n"
+      },
+      {
+        "name": "Note", "path": "/notes/{id}",
+        "fields": [{"name": "id", "kind": "int", "url": true}, {"name": "text", "kind": "string"}],
+        "mount": [{"set": "text", "to": {"concat": ["the text of ", {"field": "id"}]}}],
+        "update": [{"set": "text", "to": {"concat": ["the text of ", {"field": "id"}]}}],
+        "events": [
+          {"name": "next", "do": [{"patch": {"concat": ["/notes/", {"add": [{"field": "id"}, 1]}]}}]},
+          {"name": "ping", "do": [{"push_event": "pinged", "detail": {"obj": {"id": {"field": "id"}}}}, {"result": {"obj": {"id": {"field": "id"}, "ok": true}}}]}
+        ],
+        "markup": "<main><p class=\"text\">{text}</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "navigate",
+      "steps": [
+        {"join": "/notes", "as": "a"},
+        {"event": "open", "on": "a", "args": [7], "raw": ["/notes/7"]}
+      ]
+    },
+    {
+      "name": "patch",
+      "steps": [
+        {"join": "/notes/3", "as": "a"},
+        {"event": "next", "on": "a", "raw": ["/notes/4"]}
+      ]
+    },
+    {
+      "name": "events and the result",
+      "steps": [
+        {"join": "/notes/8", "as": "a"},
+        {"event": "ping", "on": "a", "result": {"fields": {"id": 8, "ok": true}}, "raw": ["pinged"]}
+      ]
+    },
+    {
+      "name": "an unsafe URL is dropped",
+      "steps": [
+        {"join": "/notes", "as": "a"},
+        {"event": "bad", "on": "a"}
+      ]
+    }
+  ]
+}

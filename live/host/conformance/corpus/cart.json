@@ -1,0 +1,76 @@
+{
+  "group": "cart",
+  "capability": "sessions",
+  "doc": "The visitor's session, kept by the engine behind its cookie: a page's mount reads it, an event writes it, a reload of the same browser sees the write, another browser is another visitor; an endpoint writes and cycles it (a sign-in), a guard reads it.",
+  "app": {
+    "name": "cart",
+    "pages": [
+      {
+        "name": "Cart", "path": "/",
+        "fields": [{"name": "count", "kind": "int"}],
+        "mount": [{"set": "count", "to": {"or": [{"session": "cart"}, 0]}}],
+        "events": [{"name": "add", "do": [
+          {"set": "count", "to": {"add": [{"field": "count"}, 1]}},
+          {"session_set": "cart", "to": {"field": "count"}}
+        ]}],
+        "markup": "<main><p class=\"count\">{count}</p><button onClick={add()}>+</button></main>\n"
+      },
+      {
+        "name": "Account", "path": "/account", "guards": ["signed_in"],
+        "fields": [{"name": "name", "kind": "string"}],
+        "mount": [{"set": "name", "to": {"session": "user"}}],
+        "markup": "<main><p class=\"name\">{name}</p></main>\n"
+      }
+    ],
+    "guards": [
+      {"name": "signed_in", "do": [{"if": {"not": {"session": "user"}}, "then": [{"redirect": "/?signin"}]}]}
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/signin", "do": [
+        {"session_set": "user", "to": {"body": "name"}},
+        {"cycle": true},
+        {"respond": {"status": 303, "headers": {"Location": "/account"}}}
+      ]},
+      {"method": "POST", "path": "/signout", "do": [
+        {"session_delete": "user"},
+        {"respond": {"status": 303, "headers": {"Location": "/"}}}
+      ]},
+      {"method": "GET", "path": "/me", "do": [
+        {"respond": {"json": {"obj": {"cart": {"session": "cart"}, "user": {"session": "user"}}}}}
+      ]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "the cookie",
+      "doc": "The first response a browser without a live cookie gets sets vk_visitor.",
+      "steps": [
+        {"get": "/", "status": 200, "headers": {"Set-Cookie": "*"}},
+        {"get": "/", "status": 200, "headers": {"Set-Cookie": "-"}}
+      ]
+    },
+    {
+      "name": "survives a reload",
+      "steps": [
+        {"get": "/", "contains": ["<p class=\"count\">0</p>"]},
+        {"join": "/", "as": "a"},
+        {"event": "add", "on": "a", "contains": ["<p class=\"count\">1</p>"]},
+        {"event": "add", "on": "a", "contains": ["<p class=\"count\">2</p>"]},
+        {"get": "/", "contains": ["<p class=\"count\">2</p>"]},
+        {"get": "/", "browser": "other", "contains": ["<p class=\"count\">0</p>"]},
+        {"request": {"method": "GET", "path": "/me"}, "json": {"cart": 2, "user": null}}
+      ]
+    },
+    {
+      "name": "a sign-in writes and cycles",
+      "steps": [
+        {"get": "/account", "status": 302, "location": "/?signin"},
+        {"request": {"method": "POST", "path": "/signin", "json": {"name": "ann"}}, "status": 303, "location": "/account", "headers": {"Set-Cookie": "*"}},
+        {"get": "/account", "status": 200, "contains": ["<p class=\"name\">ann</p>"]},
+        {"get": "/account", "browser": "other", "status": 302},
+        {"request": {"method": "POST", "path": "/signout"}, "status": 303},
+        {"get": "/account", "status": 302}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "group": "cards",
+  "capability": "components",
+  "doc": "Stateless template components (components/): a page renders one in a loop with props and children, and an event a component's markup sends reaches the page with its argument.",
+  "todo": ["embedded live components and Prop[T] (ui#147)"],
+  "app": {
+    "name": "cards",
+    "components": [
+      {"name": "Card", "markup": "<article class=\"card\">\n  <h2>{post.title}</h2>\n  <button onClick={like(post.id)}>Like</button>\n  {children}\n</article>\n"}
+    ],
+    "pages": [
+      {
+        "name": "Board", "path": "/",
+        "fields": [
+          {"name": "posts", "kind": "any", "default": [{"id": 1, "title": "One", "body": "first"}, {"id": 2, "title": "Two", "body": "second"}]},
+          {"name": "likes", "kind": "int"}
+        ],
+        "events": [{"name": "like", "params": [{"name": "id", "kind": "int"}], "do": [{"set": "likes", "to": {"add": [{"field": "likes"}, {"arg": "id"}]}}]}],
+        "markup": "<main>\n  <p class=\"likes\">{likes}</p>\n  for _, p := range posts {\n    <components.Card key={p.id} post={p}>\n      <em>{p.body}</em>\n    </components.Card>\n  }\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "rendered with children",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<h2>One</h2>", "<em>first</em>", "<h2>Two</h2>", "<em>second</em>"]}
+      ]
+    },
+    {
+      "name": "an event from a component",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "like", "on": "a", "args": [2], "contains": ["<p class=\"likes\">2</p>"]},
+        {"event": "like", "on": "a", "args": [1], "contains": ["<p class=\"likes\">3</p>"]}
+      ]
+    }
+  ]
+}

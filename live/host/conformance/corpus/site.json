@@ -1,0 +1,58 @@
+{
+  "group": "site",
+  "capability": "context",
+  "doc": "Context processors: template variables every page and layout reads with no declaration, computed by the host when a render reads them — once per request however often read —, a personal one per visitor, recomputed after an event that refreshes it; the engine's built-ins (request, page, csrfToken) need no host.",
+  "app": {
+    "name": "site",
+    "store": {"site_runs": 0},
+    "context": [
+      {"name": "site", "fields": ["title", "year", "runs"], "count": "site_runs", "value": {"obj": {"title": "Shop", "year": 2026, "runs": {"store": "site_runs"}}}},
+      {"name": "cart", "fields": ["count"], "personal": true, "value": {"obj": {"count": {"or": [{"session": "cart"}, 0]}}}}
+    ],
+    "layouts": [
+      {"name": "site", "markup": "<div class=\"site\">\n  <header><h1>{site.title}</h1><span class=\"cart\">cart={cart.count}</span><span class=\"runs\">runs={site.runs}</span></header>\n  {children}\n  <footer>{site.year}</footer>\n</div>\n"}
+    ],
+    "pages": [
+      {
+        "name": "Index", "path": "/", "layouts": ["site"], "title": "Counter",
+        "fields": [{"name": "count", "kind": "int"}],
+        "events": [
+          {"name": "add", "do": [{"set": "count", "to": {"add": [{"field": "count"}, 1]}}, {"session_set": "cart", "to": {"field": "count"}}, {"refresh": "cart"}]},
+          {"name": "inc", "do": [{"set": "count", "to": {"add": [{"field": "count"}, 1]}}]}
+        ],
+        "markup": "<main><p class=\"count\">{count}</p><p class=\"again\">{site.title}</p></main>\n"
+      },
+      {
+        "name": "Plain", "path": "/plain/{id}",
+        "fields": [{"name": "id", "kind": "int", "url": true}],
+        "markup": "<main>\n  <p class=\"path\">{request.path}</p>\n  <p class=\"q\">{request.query.tab}</p>\n  <p class=\"id\">{request.params.id}</p>\n  <p class=\"page\">{page.title}|{page.component}|{page.route}</p>\n  <form><input type=\"hidden\" name=\"csrf\" value={csrfToken}/></form>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "once per request",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<h1>Shop</h1>", "cart=0", "runs=1", "<footer>2026</footer>", "<p class=\"again\">Shop</p>"]},
+        {"get": "/", "status": 200, "contains": ["runs=2"]}
+      ]
+    },
+    {
+      "name": "a refresh recomputes",
+      "doc": "An event that refreshes the personal variable shows its new value in its own reply; one that doesn't leaves the values as they were.",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "inc", "on": "a", "contains": ["<p class=\"count\">1</p>"]},
+        {"event": "add", "on": "a", "contains": ["<p class=\"count\">2</p>", "cart=2"]},
+        {"get": "/", "contains": ["cart=2"]},
+        {"get": "/", "browser": "other", "contains": ["cart=0"]}
+      ]
+    },
+    {
+      "name": "the built-ins",
+      "steps": [
+        {"get": "/plain/7?tab=all", "status": 200, "contains": ["<p class=\"path\">/plain/7</p>", "<p class=\"q\">all</p>", "<p class=\"id\">7</p>", "<p class=\"page\">site|Plain|/plain/{id}</p>", "name=\"csrf\" value=\""]}
+      ]
+    }
+  ]
+}

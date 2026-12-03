@@ -1,0 +1,46 @@
+{
+  "group": "shop",
+  "capability": "layouts",
+  "doc": "Layouts: a page renders inside its chain, outermost first, each layout reading the wrapped page's state; an event re-renders the chain; a page in a shorter chain, and one in none.",
+  "app": {
+    "name": "shop",
+    "layouts": [
+      {"name": "site", "markup": "<div class=\"site\">\n  <header><h1>{title}</h1></header>\n  <main>{children}</main>\n  if count {\n    <footer>count {count}</footer>\n  }\n</div>\n"},
+      {"name": "panel", "markup": "<section class=\"panel\">{children}</section>\n"}
+    ],
+    "pages": [
+      {
+        "name": "Home", "path": "/", "layouts": ["site", "panel"],
+        "fields": [{"name": "title", "kind": "string", "default": "Shop"}, {"name": "count", "kind": "int"}],
+        "events": [{"name": "inc", "do": [{"set": "count", "to": {"add": [{"field": "count"}, 1]}}]}],
+        "markup": "<p class=\"home\">{count}<button class=\"inc\" onClick={inc()}>+</button></p>\n"
+      },
+      {
+        "name": "Login", "path": "/login", "layouts": ["site"],
+        "fields": [{"name": "title", "kind": "string", "default": "Sign in"}, {"name": "count", "kind": "int"}],
+        "markup": "<p class=\"login\">sign in</p>\n"
+      },
+      {
+        "name": "Bare", "path": "/bare",
+        "markup": "<main><p class=\"bare\">no layout</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the chain",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<header><h1>Shop</h1></header><main><section class=\"panel\"><p class=\"home\">0<button class=\"inc\""], "absent": ["<footer>"]},
+        {"get": "/login", "status": 200, "contains": ["<h1>Sign in</h1></header><main><p class=\"login\">sign in</p></main>"], "absent": ["class=\"panel\""]},
+        {"get": "/bare", "status": 200, "contains": ["<p class=\"bare\">no layout</p>"], "absent": ["class=\"site\""]}
+      ]
+    },
+    {
+      "name": "an event re-renders the chain",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "inc", "on": "a", "contains": ["<footer>count 1</footer>", "<p class=\"home\">1<button"]}
+      ]
+    }
+  ]
+}

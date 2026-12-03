@@ -1,0 +1,33 @@
+{
+  "group": "ticker",
+  "capability": "crons",
+  "doc": "Crons: the engine schedules the app's crons and calls the host at each tick; a tick's publish reaches the live page.",
+  "todo": ["run_cron (the host's request) and a failing run"],
+  "app": {
+    "name": "ticker",
+    "store": {"ticks": 0},
+    "crons": [
+      {"name": "beat", "spec": "@every 1s", "do": [
+        {"store": "ticks", "to": {"add": [{"store": "ticks"}, 1]}},
+        {"publish": "ticks", "data": {"obj": {"n": {"store": "ticks"}}}}
+      ]}
+    ],
+    "pages": [
+      {
+        "name": "Home", "path": "/", "subscribe": "ticks",
+        "fields": [{"name": "n", "kind": "int"}],
+        "info": [{"set": "n", "to": {"data": "n"}}],
+        "markup": "<main><p class=\"n\">ticks {n}</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "ticks reach the page",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"until": "ticks 2", "on": "a", "timeout": 6000}
+      ]
+    }
+  ]
+}

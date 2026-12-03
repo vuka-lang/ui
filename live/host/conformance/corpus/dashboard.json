@@ -1,0 +1,44 @@
+{
+  "group": "dashboard",
+  "capability": "deferred",
+  "doc": "Deferred groups: the page renders with the fallback, the group loads once the socket joins and is patched in — only its own fields taken from the loader —, a failing loader shows the error slot (an exception is an internal error: its message isn't the visitor's outside development), a group loading when seen waits for the browser to say so.",
+  "todo": ["<ui.Suspense for={…}>, a group's wait and minShow timings"],
+  "app": {
+    "name": "dashboard",
+    "pages": [
+      {
+        "name": "Dashboard", "path": "/",
+        "fields": [
+          {"name": "title", "kind": "string", "default": "Orders"},
+          {"name": "orders", "kind": "any", "default": [], "defer": "orders"},
+          {"name": "total", "kind": "int", "defer": "orders"},
+          {"name": "broken", "kind": "any", "default": [], "defer": "broken"},
+          {"name": "comments", "kind": "any", "default": [], "defer": "comments", "when": "visible"}
+        ],
+        "loads": {
+          "orders": [{"set": "orders", "to": ["A-1", "A-2", "A-3"]}, {"set": "total", "to": 3}, {"set": "title", "to": "dropped"}],
+          "broken": [{"fail": "the reports service is down"}],
+          "comments": [{"set": "comments", "to": ["first!"]}]
+        },
+        "markup": "<main>\n  <h1 class=\"title\">{title}</h1>\n  <ui.Await key=\"orders\" delay=\"0s\">\n    <slot:pending><p class=\"pending\">Loading orders</p></slot:pending>\n    <p class=\"total\">{total} orders</p>\n    <ul>\n      for _, o := range orders {\n        <li>{o}</li>\n      }\n    </ul>\n  </ui.Await>\n  <ui.Await key=\"broken\" delay=\"0s\">\n    <slot:pending><p class=\"broken-pending\">Loading reports</p></slot:pending>\n    <slot:error let={err}><p class=\"broken-error\">reports: {err}</p></slot:error>\n    <p class=\"reports\">reports</p>\n  </ui.Await>\n  <ui.Await key=\"comments\" delay=\"0s\">\n    <slot:pending><p class=\"comments-pending\">Loading comments</p></slot:pending>\n    <ul class=\"comments\">\n      for _, c := range comments {\n        <li class=\"comment\">{c}</li>\n      }\n    </ul>\n  </ui.Await>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the fallback first",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<p class=\"pending\">Loading orders</p>", "Loading comments"], "absent": ["<p class=\"total\">"]}
+      ]
+    },
+    {
+      "name": "loaded after the join",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"until": "<p class=\"total\">3 orders</p>", "on": "a", "contains": ["<li>A-1</li><li>A-2</li><li>A-3</li>", "<p class=\"broken-error\">reports: internal error</p>", "<h1 class=\"title\">Orders</h1>"]},
+        {"send": {"type": "loads", "groups": ["comments"]}, "on": "a"},
+        {"until": "<li class=\"comment\">first!</li>", "on": "a", "absent": ["dropped"]}
+      ]
+    }
+  ]
+}

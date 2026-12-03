@@ -1,0 +1,35 @@
+{
+  "group": "development",
+  "capability": "protocol",
+  "dev": true,
+  "doc": "Error mapping in development: a handler's exception, an argument that doesn't convert and a failing endpoint carry their messages to the developer (outside development they are an internal error).",
+  "app": {
+    "name": "development",
+    "pages": [
+      {
+        "name": "Counter", "path": "/",
+        "fields": [{"name": "count", "kind": "int"}],
+        "events": [
+          {"name": "add", "params": [{"name": "n", "kind": "int"}], "do": [{"set": "count", "to": {"add": [{"field": "count"}, {"arg": "n"}]}}]},
+          {"name": "boom", "do": [{"fail": "the handler failed"}]}
+        ],
+        "markup": "<main><p class=\"count\">{count}</p></main>\n"
+      }
+    ],
+    "endpoints": [
+      {"method": "GET", "path": "/api/boom", "do": [{"fail": "the endpoint failed"}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "messages shown",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "boom", "on": "a", "error": "the handler failed"},
+        {"event": "add", "on": "a", "args": ["many"], "error": "many"},
+        {"event": "add", "on": "a", "args": [2], "contains": ["<p class=\"count\">2</p>"]},
+        {"request": {"method": "GET", "path": "/api/boom"}, "status": 500, "contains": ["the endpoint failed"]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "group": "panel",
+  "capability": "signals",
+  "doc": "Browser signals and JS command chains beside host state: a signal renders its initial value with the runtime's bindings and chains, a chain renders as the runtime's commands, the host never holds it — an event's call carries host state only — and a host field's events still patch.",
+  "app": {
+    "name": "panel",
+    "pages": [
+      {
+        "name": "Panel", "path": "/",
+        "fields": [{"name": "count", "kind": "int"}, {"name": "open", "kind": "signal", "of": "bool", "default": false}],
+        "events": [{"name": "inc", "do": [{"set": "count", "to": {"add": [{"field": "count"}, 1]}}]}],
+        "markup": "<main class=\"panel\">\n  <button class=\"toggle\" aria-expanded={open} onClick={open = !open}>menu</button>\n  <button class=\"tone\" onClick={ui.JS.ToggleClass(ui.Ref(\"box\"), \"warm\")}>tone</button>\n  <section ref=\"box\" class=\"box\" hidden={!open}><p class=\"count\">{count}</p></section>\n  <button class=\"inc\" onClick={inc}>+1</button>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the initial value and its bindings",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["aria-expanded=\"false\" data-vk-b-aria-expanded=", "data-vk-js-click=", "state_toggle", "<section data-vk-ref=\"box\" class=\"box\" hidden data-vk-b-hidden=", "toggle_class"]}
+      ]
+    },
+    {
+      "name": "host state patches beside it",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "inc", "on": "a", "contains": ["<p class=\"count\">1</p>"]},
+        {"event": "inc", "on": "a", "contains": ["<p class=\"count\">2</p>"]}
+      ]
+    }
+  ]
+}

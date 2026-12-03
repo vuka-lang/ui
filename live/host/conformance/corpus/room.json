@@ -1,0 +1,37 @@
+{
+  "group": "room",
+  "capability": "presence",
+  "doc": "Presence: each page tracks itself on its room's topic; a page's list shows every member, another page's joining re-renders it, and a page's socket closing drops its member.",
+  "todo": ["the info call's presence diff, untrack"],
+  "app": {
+    "name": "room",
+    "pages": [
+      {
+        "name": "Room", "path": "/room/{room}",
+        "fields": [
+          {"name": "room", "kind": "string", "url": true},
+          {"name": "user", "kind": "string", "url": true},
+          {"name": "topic", "kind": "string"},
+          {"name": "online", "kind": "presence", "topic": "topic"}
+        ],
+        "mount": [
+          {"set": "topic", "to": {"concat": ["room:", {"field": "room"}]}},
+          {"track": {"field": "topic"}, "key": {"field": "user"}, "meta": {"obj": {"name": {"field": "user"}}}}
+        ],
+        "markup": "<main>\n  <ul class=\"online\">\n    for _, p := range online {\n      <li key={p.key}>{p.key}</li>\n    }\n  </ul>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "join and leave",
+      "steps": [
+        {"join": "/room/lobby?user=ada", "as": "ada"},
+        {"join": "/room/lobby?user=bob", "as": "bob", "contains": ["<li>ada</li><li>bob</li>"]},
+        {"until": "<li>ada</li><li>bob</li>", "on": "ada"},
+        {"close": "bob"},
+        {"until": "<ul class=\"online\"><li>ada</li></ul>", "on": "ada"}
+      ]
+    }
+  ]
+}
