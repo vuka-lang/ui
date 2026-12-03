@@ -30,8 +30,10 @@ import (
 // Publish — a serving engine's broadcast, and so its relay, across
 // replicas. An instance showing a topic's list or tracking on it renders
 // again on each diff; one whose host subscribes to the topic also gets the
-// diff as an info call (InfoRequest.Presence) first. The lists are the
-// engine process's own: a replica lists the members its instances track.
+// diff as an info call (InfoRequest.Presence) first. A list is the engine
+// process's members, then the ones other processes' instances track when
+// it is given them (SetOthers): a serving engine's replicas share theirs
+// over its relay (vuka-lang/web#186).
 
 // Track is a result's membership of the instance on a topic, under a key,
 // with the host's meta (any JSON value).
@@ -71,6 +73,7 @@ type Presence struct {
 
 	mu     sync.Mutex
 	topics map[string]map[string][]member // topic → key → its memberships, in join order
+	others func(topic string) []PresenceEntry
 }
 
 type member struct {
@@ -78,13 +81,24 @@ type member struct {
 	meta any
 }
 
-// List is the members of topic, by key.
+// List is the members of topic, by key: this process's, and the other
+// processes' (SetOthers) after them.
 func (p *Presence) List(topic string) []PresenceEntry {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	out := p.local(topic)
+	others := p.others
+	p.mu.Unlock()
+	if others == nil {
+		return out
+	}
+	return mergePresence(out, others(topic))
+}
+
+// local is this process's members of topic, by key; p.mu held.
+func (p *Presence) local(topic string) []PresenceEntry {
 	byKey := p.topics[topic]
 	keys := make([]string, 0, len(byKey))
 	for k := range byKey {
@@ -99,6 +113,59 @@ func (p *Presence) List(topic string) []PresenceEntry {
 		}
 		out[i] = e
 	}
+	return out
+}
+
+// Local is this process's members of every topic it has any on, by topic:
+// what a replica of a serving engine states to the others (vuka-lang/web#186).
+func (p *Presence) Local() map[string][]PresenceEntry {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string][]PresenceEntry, len(p.topics))
+	for topic := range p.topics {
+		out[topic] = p.local(topic)
+	}
+	return out
+}
+
+// SetOthers gives the members other processes' instances track on a
+// topic — a serving engine's other replicas', which its relay keeps
+// (vuka-lang/web#186) — for List to merge after this process's: a key's
+// metas from both, this process's first. Set it before serving.
+func (p *Presence) SetOthers(others func(topic string) []PresenceEntry) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.others = others
+	p.mu.Unlock()
+}
+
+// mergePresence is two lists of a topic as one, by key: a key's metas
+// from a, then from b.
+func mergePresence(a, b []PresenceEntry) []PresenceEntry {
+	if len(b) == 0 {
+		return a
+	}
+	byKey := make(map[string]int, len(a)+len(b))
+	out := make([]PresenceEntry, 0, len(a)+len(b))
+	for _, l := range [][]PresenceEntry{a, b} {
+		for _, e := range l {
+			if len(e.Metas) == 0 {
+				continue
+			}
+			if i, ok := byKey[e.Key]; ok {
+				out[i].Metas = append(out[i].Metas, e.Metas...)
+				continue
+			}
+			byKey[e.Key] = len(out)
+			out = append(out, PresenceEntry{Key: e.Key, Metas: slices.Clone(e.Metas)})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 
