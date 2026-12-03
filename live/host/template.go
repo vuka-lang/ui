@@ -40,7 +40,8 @@ type Template struct {
 	IR       *Tree   `json:"ir"`
 
 	params map[string]ParamKind
-	events []string // the events its sends name, the templates it calls' too
+	events []string  // the events its sends name, the templates it calls' too
+	uses   *treeUses // the variables its tree reads, the templates it calls (cache.go)
 }
 
 // Param is a template's param: its name and its kind.
@@ -220,7 +221,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 		for n := range t.params {
 			fields[n] = StateField{Kind: KindAny}
 		}
-		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t, cvars: m.vars}); err != nil {
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
 			return nil, err
 		}
 		placeIslands(t.IR, t.Name)
@@ -313,6 +314,9 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 		if err := armBalanced(d.Children, at+".children", *tk, sc); err != nil {
 			return err
 		}
+	}
+	if sc != nil && sc.uses != nil {
+		sc.uses.calls[d.Component] = true
 	}
 	if sc == nil || sc.tpls == nil {
 		return nil // no manifest: Render reports the call

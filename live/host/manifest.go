@@ -52,6 +52,12 @@ type Manifest struct {
 	// Islands are the browser components its trees place, built into a
 	// directory the engine serves (island.go). Nil: none.
 	Islands *Islands `json:"islands,omitempty"`
+	// Identity is how the engine signs visitors in (identity.go): with
+	// the "identity" capability. Nil: the defaults.
+	Identity *IdentityConfig `json:"identity,omitempty"`
+	// Crons are the host's functions the engine runs on a schedule
+	// (cron.go).
+	Crons []*Cron `json:"crons,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -68,6 +74,12 @@ type Route struct {
 	// Title is the page's title: its document's, and the template
 	// variable page.title. "": the app's name.
 	Title string `json:"title,omitempty"`
+	// Cache, when set, lets the engine keep the page's mount and serve
+	// its loads from it without calling the host (cache.go).
+	Cache *Cache `json:"cache,omitempty"`
+	// Auth is what the route's page needs of the visitor (identity.go),
+	// checked before its guards; nil: open to everyone.
+	Auth *Gate `json:"auth,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -98,6 +110,7 @@ type Component struct {
 	vars        map[string]*ContextVar // the manifest's (Manifest.Vars)
 	deferredOf  map[string]string      // its deferred fields, by the group each loads in
 	deferGroups []ui.DeferGroup        // its groups, by name
+	uses        *treeUses              // the variables its tree reads, the templates it calls (cache.go)
 }
 
 // Kind is a state field's kind.
@@ -188,6 +201,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Errors     []json.RawMessage `json:"errors"`
 		Context    []*ContextVar     `json:"context"`
 		Islands    json.RawMessage   `json:"islands"`
+		Identity   *IdentityConfig   `json:"identity"`
+		Crons      []*Cron           `json:"crons"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -195,7 +210,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -345,6 +360,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkContext(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkIdentity(); err != nil { // identity.go
+		return fail("%v", err)
+	}
 	tpls, err := m.checkTemplates()
 	if err != nil {
 		return fail("%v", err)
@@ -388,10 +406,16 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkCaches(); err != nil {
+		return fail("%v", err)
+	}
 	if err := m.checkHead(); err != nil {
 		return fail("%v", err)
 	}
 	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkCrons(); err != nil {
 		return fail("%v", err)
 	}
 	if err := m.checkLayouts(); err != nil {
@@ -494,7 +518,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}}
+	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {
 		sc.deferred = map[string]string{}
 	}

@@ -639,6 +639,9 @@ type scope struct {
 	// (streams.go), shared by the scopes nested in it
 	streams map[string]bool
 	cvars   map[string]*ContextVar // the template variables a path may read (context.go); nil: none
+	// the variables the tree reads and the templates it calls (cache.go),
+	// shared by the scopes nested in it; nil: not collected
+	uses *treeUses
 }
 
 func (sc *scope) check(p Path, at string) error {
