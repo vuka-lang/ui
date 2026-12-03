@@ -175,6 +175,9 @@ func newLoads() *Loads {
 // mountLoads gives c, mounting, the state of its deferred groups: none
 // loaded. A group without a loader fails the mount (E0324).
 func mountLoads(c Stateful) error {
+	if gl, ok := c.(GroupLoader); ok {
+		return mountHostLoads(c, gl)
+	}
 	t := reflect.TypeOf(c)
 	groups, err := deferGroups(t)
 	if err != nil || len(groups) == 0 {
@@ -279,6 +282,12 @@ type DeferredLoad struct {
 	wait  time.Duration
 	begun sync.Once
 	fin   chan struct{}
+
+	// a GroupLoader's (defer_host.go): its run, started with the load,
+	// and the apply it returned
+	run   func(context.Context) (func() error, error)
+	apply func() error
+	owner string // its component, for a panic's message
 }
 
 // Run runs the group's loader with ctx; a ctx done first is its error. A
@@ -303,9 +312,17 @@ func (d *DeferredLoad) Run(ctx context.Context) error {
 	d.err = func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = fmt.Errorf("%s's loader of %s panicked: %v", d.page.Type().Elem().Name(), d.g.name, r)
+				owner := d.owner
+				if owner == "" {
+					owner = d.page.Type().Elem().Name()
+				}
+				err = fmt.Errorf("%s's loader of %s panicked: %v", owner, d.g.name, r)
 			}
 		}()
+		if d.run != nil {
+			d.apply, err = d.run(ctx)
+			return err
+		}
 		return liveHooks(d.copy).loads[d.g.name](ctx)
 	}()
 	if d.err == nil {
@@ -317,6 +334,10 @@ func (d *DeferredLoad) Run(ctx context.Context) error {
 // Apply gives the page what Run loaded, or records its error: text, when
 // not nil, is the error's message for the browser (else ErrorOf's).
 func (d *DeferredLoad) Apply(text func(error) string) {
+	if d.err == nil && d.run != nil && d.apply != nil {
+		// a GroupLoader's result, given to it where its events run
+		d.err = d.apply()
+	}
 	d.l.mu.Lock()
 	defer d.l.mu.Unlock()
 	if d.err != nil {
@@ -328,6 +349,9 @@ func (d *DeferredLoad) Apply(text func(error) string) {
 		return
 	}
 	for _, f := range d.g.fields {
+		if d.run != nil {
+			break
+		}
 		to, from := settable(d.page.Elem().Field(f.Index)), settable(d.copy.Elem().Field(f.Index))
 		if s, ok := to.Addr().Interface().(streamer); ok {
 			s.deferMerge(from.Addr().Interface())
@@ -495,6 +519,9 @@ func StartAllDeferred(c Stateful) []*DeferredLoad {
 }
 
 func startDeferred(c Stateful, pick func(deferGroup) bool) []*DeferredLoad {
+	if gl, ok := c.(GroupLoader); ok {
+		return startHostLoads(c, gl, pick)
+	}
 	x := reflect.ValueOf(c)
 	if groups, err := deferGroups(x.Type()); err != nil || len(groups) == 0 {
 		return nil

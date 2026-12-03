@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/vuka-lang/ui/v2"
 )
 
 // The component manifest (vuka-lang/vuka docs/design/host-engine.md, "The
@@ -33,6 +35,31 @@ type Manifest struct {
 	CSS string `json:"css,omitempty"`
 	// Assets is a directory of static files the engine serves (assets.go).
 	Assets string `json:"assets,omitempty"`
+	// Head is markup every page's <head> holds, and Lang its <html>'s
+	// lang (page.go).
+	Head *Tree  `json:"head,omitempty"`
+	Lang string `json:"lang,omitempty"`
+	// Config are the tables of vuka.toml the app reads (config.go), which
+	// the engine resolves; ConfigFile is the project's vuka.toml, absolute
+	// or relative to the engine's working directory. "": none.
+	Config     []ConfigSection `json:"config,omitempty"`
+	ConfigFile string          `json:"config_file,omitempty"`
+	// Errors are the app's error pages (errorpage.go).
+	Errors []*ErrorPage `json:"errors,omitempty"`
+	// Context is the host's template variables, which every tree reads
+	// by name beside the built-ins (context.go).
+	Context []*ContextVar `json:"context,omitempty"`
+
+	vars map[string]*ContextVar // Builtins and Context, once checked
+	// Islands are the browser components its trees place, built into a
+	// directory the engine serves (island.go). Nil: none.
+	Islands *Islands `json:"islands,omitempty"`
+	// Identity is how the engine signs visitors in (identity.go): with
+	// the "identity" capability. Nil: the defaults.
+	Identity *IdentityConfig `json:"identity,omitempty"`
+	// Crons are the host's functions the engine runs on a schedule
+	// (cron.go).
+	Crons []*Cron `json:"crons,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -46,6 +73,15 @@ type Route struct {
 	// Guards are the host's guards the route's page passes before it
 	// mounts, in order, by name (guard.go).
 	Guards []string `json:"guards,omitempty"`
+	// Title is the page's title: its document's, and the template
+	// variable page.title. "": the app's name.
+	Title string `json:"title,omitempty"`
+	// Cache, when set, lets the engine keep the page's mount and serve
+	// its loads from it without calling the host (cache.go).
+	Cache *Cache `json:"cache,omitempty"`
+	// Auth is what the route's page needs of the visitor (identity.go),
+	// checked before its guards; nil: open to everyone.
+	Auth *Gate `json:"auth,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -59,9 +95,24 @@ type Component struct {
 	// showing it with the same key and URL render a broadcast once. Nil:
 	// never shared.
 	Key *Key `json:"key,omitempty"`
+	// Deferred are its deferred groups, by name: fields of its state
+	// loaded after its first render (deferred.go).
+	Deferred map[string]*DeferredGroup `json:"deferred,omitempty"`
+	// Title and Crumbs are the page's title and breadcrumbs, read from
+	// its URL fields (page.go).
+	Title  *Text      `json:"title,omitempty"`
+	Crumbs []CrumbDef `json:"crumbs,omitempty"`
+	// OnChange: the host takes the change call after a write of a bound
+	// field (bind.go); without it the engine applies writes alone.
+	OnChange bool `json:"on_change,omitempty"`
 
-	events map[string]bool
-	urls   []urlField // the fields bound from the URL, by name
+	events      map[string]bool
+	urls        []urlField             // the fields bound from the URL, by name
+	signals     map[string]StateField  // the fields of kind signal
+	vars        map[string]*ContextVar // the manifest's (Manifest.Vars)
+	deferredOf  map[string]string      // its deferred fields, by the group each loads in
+	deferGroups []ui.DeferGroup        // its groups, by name
+	uses        *treeUses              // the variables its tree reads, the templates it calls (cache.go)
 }
 
 // Kind is a state field's kind.
@@ -73,6 +124,20 @@ const (
 	KindFloat  Kind = "float"
 	KindBool   Kind = "bool"
 	KindAny    Kind = "any"
+	// KindSignal is a browser signal: the browser keeps it, from Initial,
+	// and the host never sees it — it is in no state the engine sends or
+	// takes (signal.go).
+	KindSignal Kind = "signal"
+	// KindUpload is an upload field: files a visitor sends, which the
+	// engine keeps and shows, and the host reads in its events (upload.go).
+	KindUpload Kind = "upload"
+	// KindStream is a stream (streams.go): rows the engine sends once and
+	// forgets, which the host changes by operations in its results, never
+	// in its state.
+	KindStream Kind = "stream"
+	// KindPresence is a presence list (presence.go): the members of a
+	// topic, which the engine puts in the state it renders.
+	KindPresence Kind = "presence"
 )
 
 // StateField is a field of a component's state: its kind, and URL, the
@@ -80,6 +145,28 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// Initial is a signal's value before the browser writes it: any JSON
+	// (null when absent).
+	Initial any `json:"initial,omitempty"`
+	// An upload field's (KindUpload): what it accepts, as the HTML
+	// attribute lists it; the largest file in bytes (DefaultUploadMax when
+	// 0); how many files it holds at once (1 when 0).
+	Accept     string `json:"accept,omitempty"`
+	MaxSize    int64  `json:"max_size,omitempty"`
+	MaxEntries int    `json:"max_entries,omitempty"`
+	// A stream's: Key, the path in a row of its key, which its row's
+	// element renders in data-vk-row; Limit, the most rows the browser
+	// keeps (0: no limit), and Trim, the end the limit trims ("start",
+	// "end"; "": the end away from where rows go in), as the stream starts
+	// at each mount.
+	Key   Path   `json:"key,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	Trim  string `json:"trim,omitempty"`
+	// A presence list's: the topic whose members it holds, a const or the
+	// text of the state at a path.
+	Topic *Key `json:"topic,omitempty"`
+	// Bind, when set, makes the field one a bindvalue writes (bind.go).
+	Bind *Bind `json:"bind,omitempty"`
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -110,6 +197,15 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
 		Assets     *string           `json:"assets"`
+		Head       json.RawMessage   `json:"head"`
+		Lang       *string           `json:"lang"`
+		Config     []json.RawMessage `json:"config"`
+		ConfigFile string            `json:"config_file"`
+		Errors     []json.RawMessage `json:"errors"`
+		Context    []*ContextVar     `json:"context"`
+		Islands    json.RawMessage   `json:"islands"`
+		Identity   *IdentityConfig   `json:"identity"`
+		Crons      []*Cron           `json:"crons"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -117,13 +213,36 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons}
+	cfg, err := decodeConfig(raw.Config)
+	if err != nil {
+		return nil, fmt.Errorf("host: manifest: %v", err)
+	}
+	m.Config = cfg
 	if raw.CSS != nil {
 		if *raw.CSS == "" {
 			return nil, fmt.Errorf("host: manifest: \"css\": an empty path (leave the key out for no stylesheet)")
 		}
 		m.CSS = *raw.CSS
 	}
+	if raw.Lang != nil {
+		if *raw.Lang == "" {
+			return nil, fmt.Errorf("host: manifest: \"lang\": empty (leave the key out for none)")
+		}
+		m.Lang = *raw.Lang
+	}
+	if len(raw.Head) > 0 && !isNull(raw.Head) {
+		t, err := decodeTree(raw.Head, "head")
+		if err != nil {
+			return nil, fmt.Errorf("host: manifest: %v", err)
+		}
+		m.Head = t
+	}
+	islands, err := decodeIslands(raw.Islands)
+	if err != nil {
+		return nil, err
+	}
+	m.Islands = islands
 	assets, err := decodeAssets(raw.Assets)
 	if err != nil {
 		return nil, err
@@ -131,11 +250,16 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	m.Assets = assets
 	for i, rc := range raw.Components {
 		var c struct {
-			Name   string                `json:"name"`
-			IR     json.RawMessage       `json:"ir"`
-			State  map[string]StateField `json:"state"`
-			Events []string              `json:"events"`
-			Key    json.RawMessage       `json:"key"`
+			Name     string                    `json:"name"`
+			IR       json.RawMessage           `json:"ir"`
+			State    map[string]StateField     `json:"state"`
+			Events   []string                  `json:"events"`
+			Key      json.RawMessage           `json:"key"`
+			Deferred map[string]*DeferredGroup `json:"deferred"`
+			Title    json.RawMessage           `json:"title"`
+			Crumbs   json.RawMessage           `json:"crumbs"`
+			// bind.go
+			OnChange bool `json:"on_change"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -144,7 +268,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -160,6 +284,16 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			}
 			comp.Key = k
 		}
+		if len(c.Title) > 0 && !isNull(c.Title) {
+			if comp.Title, err = decodeText(c.Title, at+".title"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
+		}
+		if len(c.Crumbs) > 0 && !isNull(c.Crumbs) {
+			if comp.Crumbs, err = decodeCrumbs(c.Crumbs, at+".crumbs"); err != nil {
+				return nil, fmt.Errorf("host: manifest: %v", err)
+			}
+		}
 		m.Components = append(m.Components, comp)
 	}
 	ls, err := decodeLayouts(raw.Layouts)
@@ -167,6 +301,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, err
 	}
 	m.Layouts = ls
+	if m.Errors, err = decodeErrorPages(raw.Errors); err != nil {
+		return nil, err
+	}
 	for i, rt := range raw.Templates {
 		t, err := decodeTemplate(rt, fmt.Sprintf("templates[%d]", i))
 		if err != nil {
@@ -228,6 +365,12 @@ func (m *Manifest) Check() error {
 	if m.Name == "" {
 		return fail("missing \"name\"")
 	}
+	if err := m.checkContext(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkIdentity(); err != nil { // identity.go
+		return fail("%v", err)
+	}
 	tpls, err := m.checkTemplates()
 	if err != nil {
 		return fail("%v", err)
@@ -246,6 +389,7 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second component named %s", at, c.Name)
 		}
 		names[c.Name] = true
+		c.vars = m.vars
 		if err := c.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
@@ -264,10 +408,28 @@ func (m *Manifest) Check() error {
 		}
 		paths[r.Path] = true
 	}
+	if err := m.checkConfig(); err != nil {
+		return fail("%v", err)
+	}
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
-	return m.checkLayouts()
+	if err := m.checkCaches(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkHead(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkCrons(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkLayouts(); err != nil {
+		return err
+	}
+	return m.checkErrorPages(tpls)
 }
 
 func (c *Component) check(at string, tpls map[string]*Template) error {
@@ -286,11 +448,46 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	}
 	params := map[string]string{}
 	c.urls = nil
+	c.signals = map[string]StateField{}
 	for name, f := range c.State {
 		switch f.Kind {
-		case KindString, KindInt, KindFloat, KindBool, KindAny:
+		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence, KindHTML:
+			if f.Kind == KindHTML && f.URL != "" {
+				return fmt.Errorf("%s.state.%s: markup (kind html) binds from no URL: the host sets it", at, name)
+			}
+			if f.Accept != "" || f.MaxSize != 0 || f.MaxEntries != 0 {
+				return fmt.Errorf("%s.state.%s: accept, max_size and max_entries are an upload field's, and this one is %s", at, name, f.Kind)
+			}
+			if f.Initial != nil {
+				return fmt.Errorf("%s.state.%s: initial is a signal's; a %s field's value is the host's", at, name, f.Kind)
+			}
+		case KindUpload:
+			if err := f.checkUpload(); err != nil {
+				return fmt.Errorf("%s.state.%s: %v", at, name, err)
+			}
+			if f.Initial != nil {
+				return fmt.Errorf("%s.state.%s: initial is a signal's; a %s field's value is the host's", at, name, f.Kind)
+			}
+		case KindSignal:
+			if f.URL != "" {
+				return fmt.Errorf("%s.state.%s: a signal binds from no URL: the browser keeps it", at, name)
+			}
+			if err := c.checkField(at+".state."+name, f); err != nil {
+				return err
+			}
+			v, err := Canon(f.Initial)
+			if err != nil {
+				return fmt.Errorf("%s.state.%s.initial: %v", at, name, err)
+			}
+			f.Initial = v
+			c.State[name] = f
+			c.signals[name] = f
+			continue
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool or any", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, html, signal, stream, presence or upload", at, name, f.Kind)
+		}
+		if err := c.checkField(at+".state."+name, f); err != nil {
+			return err
 		}
 		if f.URL == "" {
 			continue
@@ -302,21 +499,55 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		c.urls = append(c.urls, urlField{field: name, param: f.URL, kind: f.Kind})
 	}
 	sort.Slice(c.urls, func(i, j int) bool { return c.urls[i].field < c.urls[j].field })
+	if err := c.checkBinds(at); err != nil {
+		return err
+	}
 	if c.Key != nil {
 		if (c.Key.Const == nil) == (c.Key.Path == nil) {
 			return fmt.Errorf("%s.key: a key has const or path, one of them", at)
 		}
 		if c.Key.Path != nil {
-			if _, ok := c.State[c.Key.Path[0]]; !ok {
+			f, ok := c.State[c.Key.Path[0]]
+			if !ok {
 				return fmt.Errorf("%s.key.path: the state declares no field %q", at, c.Key.Path[0])
 			}
+			if f.Kind == KindSignal {
+				return fmt.Errorf("%s.key.path: %s is a signal, which the browser keeps: a key is the host's state", at, c.Key.Path[0])
+			}
 		}
+	}
+	if err := c.checkDeferred(at); err != nil {
+		return err
+	}
+	if err := c.checkPage(at); err != nil {
+		return err
 	}
 	state := c.State
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	return c.IR.compile(at+".ir", &scope{fields: state, events: c.events, tpls: tpls})
+	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
+	if sc.deferred == nil {
+		sc.deferred = map[string]string{}
+	}
+	for g := range c.Deferred {
+		sc.groups[g] = true
+	}
+	if err := c.IR.compile(at+".ir", sc); err != nil {
+		return err
+	}
+	placeIslands(c.IR, c.Name)
+	return nil
+}
+
+// hasUploads reports whether the component has an upload field.
+func (c *Component) hasUploads() bool {
+	for _, f := range c.State {
+		if f.Kind == KindUpload {
+			return true
+		}
+	}
+	return false
 }
 
 // checkState checks a state a host returned against the component's
@@ -333,6 +564,12 @@ func (c *Component) checkState(st map[string]any) error {
 		if !ok {
 			return fmt.Errorf("host: %s's state has %q, a field its manifest doesn't declare", c.Name, k)
 		}
+		if f.Kind == KindSignal {
+			return fmt.Errorf("host: %s's state has %q, a signal: the browser keeps it, and the host never returns it", c.Name, k)
+		}
+		if f.Kind == KindUpload {
+			return fmt.Errorf("host: %s's state has %q, an upload field: the engine keeps it, and a host returns none", c.Name, k)
+		}
 		v := st[k]
 		if v == nil || f.Kind == KindAny {
 			continue
@@ -340,7 +577,7 @@ func (c *Component) checkState(st map[string]any) error {
 		ok = false
 		switch x := v.(type) {
 		case string:
-			ok = f.Kind == KindString
+			ok = f.Kind == KindString || f.Kind == KindHTML
 		case bool:
 			ok = f.Kind == KindBool
 		case float64:
@@ -359,6 +596,8 @@ func kindName(k Kind) string {
 		return "an int"
 	case KindAny:
 		return "any"
+	case KindHTML:
+		return "markup (a string, kind html)"
 	}
 	return "a " + string(k)
 }

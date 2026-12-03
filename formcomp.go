@@ -555,8 +555,7 @@ func (b boundField) errorNode(ctx context.Context, e forms.Error, shows bool, cl
 		bb := b
 		return renderPartWidget(w, map[string]any{"Model": FieldRef{bound: &bb}, "Message": b.st.message(ctx, e), "Attrs": attrs})
 	}
-	return El("p", attrs,
-		El("span", []Attr{{"class", "vk-sr-only"}}, Text(tr(ctx, "form.error"))), Text(" "+b.st.message(ctx, e)))
+	return fieldErrorEl(ctx, cls, b.st.id(b.f.path)+"-error", key, b.st.message(ctx, e))
 }
 
 // control is the field's control.
@@ -858,16 +857,8 @@ func summaryOf(ctx context.Context, b boundField, slot, title string, class ...s
 	if len(errs)+len(rowItems) == 0 || !st.submitted && len(st.failed) == 0 {
 		return El("div", []Attr{{"id", st.identity() + "-summary-" + cmpOr(slot, "at")}, {"hidden", true}})
 	}
-	var items []Node
 	sum := st.summaryOf(ctx, errs, title)
 	sum.Items = append(sum.Items, rowItems...)
-	for _, it := range sum.Items {
-		if it.Href == "" {
-			items = append(items, El("li", nil, Text(it.Text)))
-			continue
-		}
-		items = append(items, El("li", nil, El("a", []Attr{{"href", it.Href}}, Text(it.Text))))
-	}
 	st.shownSummary = sum
 	cls := "vk-summary"
 	if len(class) > 0 {
@@ -877,10 +868,7 @@ func summaryOf(ctx context.Context, b boundField, slot, title string, class ...s
 	if w, ok := appSummaryWidget.Load().(reflect.Value); ok && w.IsValid() {
 		return renderPartWidget(w, map[string]any{"Title": sum.Title, "Items": sum.Items, "Attrs": attrs})
 	}
-	return El("div", attrs,
-		El("div", []Attr{{"role", "alert"}},
-			El("h2", []Attr{{"class", "vk-summary__title"}}, Text(cmpOr(title, tr(ctx, "form.problem")))),
-			El("ul", []Attr{{"class", "vk-summary__list"}}, items...)))
+	return summaryEl(ctx, cls, st.identity(), title, sum.Items)
 }
 
 // summaryOf is the summary of errs, the errors the form shows: each linking

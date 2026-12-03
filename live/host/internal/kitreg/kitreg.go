@@ -1,0 +1,68 @@
+// Package kitreg lists the ui kit's components a host page renders: the
+// one list both the engine (package live/host, which renders them) and
+// the schema generator (kitgen, which writes the props the vuka compiler
+// checks a host template against) read, so the two can't disagree.
+package kitreg
+
+import (
+	"reflect"
+
+	"github.com/vuka-lang/ui/v2"
+)
+
+// Entry is a kit component: its tag's name, the Go type a tag's props
+// fill (a struct), and, for a component that is a func taking that
+// struct (ui.Link), the func; nil when the struct is the component.
+type Entry struct {
+	Name string
+	Type reflect.Type
+	Func func(props any) ui.Node
+}
+
+// Kit is every kit component a host page renders, by tag. A generic
+// component is its instantiation over any: a host's rows are JSON values.
+var Kit = []Entry{
+	{Name: "ui.ActionMenu", Type: reflect.TypeFor[ui.ActionMenu]()},
+	{Name: "ui.Alert", Type: reflect.TypeFor[ui.Alert]()},
+	{Name: "ui.Badge", Type: reflect.TypeFor[ui.Badge]()},
+	{Name: "ui.Button", Type: reflect.TypeFor[ui.Button]()},
+	{Name: "ui.Card", Type: reflect.TypeFor[ui.Card]()},
+	{Name: "ui.Checkbox", Type: reflect.TypeFor[ui.Checkbox]()},
+	{Name: "ui.DataTable", Type: reflect.TypeFor[ui.DataTable[any]]()},
+	{Name: "ui.Dialog", Type: reflect.TypeFor[ui.Dialog]()},
+	{Name: "ui.Field", Type: reflect.TypeFor[ui.Field]()},
+	{Name: "ui.Image", Type: reflect.TypeFor[ui.Image]()},
+	{Name: "ui.Input", Type: reflect.TypeFor[ui.Input]()},
+	{Name: "ui.Link", Type: reflect.TypeFor[ui.LinkProps](), Func: func(p any) ui.Node { return ui.Link(p.(ui.LinkProps)) }},
+	{Name: "ui.Modal", Type: reflect.TypeFor[ui.Modal]()},
+	{Name: "ui.Password", Type: reflect.TypeFor[ui.Password]()},
+	{Name: "ui.Select", Type: reflect.TypeFor[ui.Select]()},
+	{Name: "ui.Skeleton", Type: reflect.TypeFor[ui.Skeleton]()},
+	{Name: "ui.Submit", Type: reflect.TypeFor[ui.Submit]()},
+	{Name: "ui.Table", Type: reflect.TypeFor[ui.Table[any]]()},
+	{Name: "ui.Tabs", Type: reflect.TypeFor[ui.Tabs]()},
+	{Name: "ui.Textarea", Type: reflect.TypeFor[ui.Textarea]()},
+	{Name: "ui.Tile", Type: reflect.TypeFor[ui.Tile]()},
+	{Name: "ui.Toast", Type: reflect.TypeFor[ui.Toast]()},
+	{Name: "ui.ToastContainer", Type: reflect.TypeFor[ui.ToastContainer]()},
+}
+
+// Unavailable are the kit's components a host page can't render, and why:
+// what the compiler says of a tag naming one.
+var Unavailable = map[string]string{
+	"ui.ModalOf": "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>",
+	"ui.Form":    "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
+	"ui.FormFor": "a Go form binds a Go struct: use a <form onSubmit={…}> of the page's own",
+}
+
+// EventArgs is how many values a component passes the handler of an event
+// prop, by component and field: what its docs say it is called with (a
+// pager's page number, a search box's text). One not listed passes none.
+var EventArgs = map[string]int{
+	"ui.DataTable.OnPage":      1,
+	"ui.DataTable.OnSize":      1,
+	"ui.DataTable.OnSearch":    1,
+	"ui.DataTable.OnSort":      1,
+	"ui.DataTable.OnSelectAll": 1,
+	"ui.Table.OnSelectAll":     1,
+}

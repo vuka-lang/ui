@@ -24,6 +24,12 @@ type Endpoint struct {
 	Method string          `json:"method"`
 	Path   string          `json:"path"`
 	Params map[string]Kind `json:"params,omitempty"`
+	// Cache, when set on a GET endpoint, lets the engine keep its
+	// response and answer hits without calling the host (cache.go).
+	Cache *Cache `json:"cache,omitempty"`
+	// Auth is what the endpoint needs of the visitor (identity.go); nil:
+	// open to everyone.
+	Auth *Gate `json:"auth,omitempty"`
 
 	pat pattern
 }
@@ -180,6 +186,8 @@ type Request struct {
 	Headers map[string]string `json:"headers"`
 	// Body is the request's body; nil when it has none.
 	Body *Body `json:"body,omitempty"`
+	// Visitor is who sends it (the "session" capability).
+	Visitor *Visitor `json:"visitor,omitempty"`
 }
 
 // Response is the request call's result.
@@ -191,6 +199,13 @@ type Response struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// Body is the response's body; nil for none.
 	Body *Body `json:"body,omitempty"`
+	// Session is the visitor's session's changes (SessionWrite),
+	// cycling it among them: the cookie rides this response.
+	Session *SessionWrite `json:"session,omitempty"`
+
+	// Flash are messages for the visitor, set before the response is
+	// written: a redirect's land on the page it goes to (messages.go).
+	Flash []Flash `json:"flash,omitempty"`
 }
 
 // BodyKind is how a body travels in a frame.
