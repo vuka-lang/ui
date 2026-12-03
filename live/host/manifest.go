@@ -464,6 +464,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	c.urls = nil
 	c.signals = map[string]StateField{}
 	for name, f := range c.State {
+		if name == CtxName {
+			return fmt.Errorf("%s.state.ctx: ctx is the engine's template built-in (ctx.user, ctx.can(\"perm\")), so no state field takes its name: name the field otherwise", at)
+		}
 		switch f.Kind {
 		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence, KindHTML:
 			if f.Kind == KindHTML && f.URL != "" {

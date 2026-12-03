@@ -235,6 +235,11 @@ func (d *Dyn) checkExprNode(at string, tk *tokenizer, sc *scope) error {
 // against the scope; a signal's read is the browser's, never the server's.
 func checkServerExpr(x *Expr, at string, sc *scope) error {
 	switch {
+	case x.Op == "can":
+		if sc != nil && sc.cvars != nil && sc.cvars[CtxName] != nil && sc.uses != nil {
+			sc.uses.vars[CtxName] = true
+		}
+		return checkServerExpr(&x.Args[0], at+".args[0]", sc)
 	case x.Op != "":
 		for i := range x.Args {
 			if err := checkServerExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
@@ -322,6 +327,8 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return nil, err
 	}
 	switch x.Op {
+	case "can":
+		return r.can(a)
 	case "!":
 		return !truthy(a), nil
 	case "neg":

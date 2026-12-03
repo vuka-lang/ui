@@ -76,6 +76,7 @@ func TestExprErrors(t *testing.T) {
 		{`{"op":"+","args":[{"p":["l"]},{"lit":1}]}`, "+: adds two numbers or joins strings and numbers, not a []interface {} and a number"},
 		{`{"op":"+","args":[{"p":["t"]},{"lit":"x"}]}`, "+: adds two numbers or joins strings and numbers, not a boolean and a string"},
 		{`{"op":"-","args":[{"p":["s"]},{"lit":1}]}`, "-: subtracts two numbers, not a string and a number"},
+		{`{"op":"can","args":[{"p":["n"]}]}`, "can: takes a perm's name, a string, not a number"},
 	} {
 		_, err := host.Render(exprTree(t, tc.x), state(t, st), "")
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
