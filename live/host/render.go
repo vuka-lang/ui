@@ -56,8 +56,9 @@ type renderer struct {
 	// (kit.go); nil outside a session
 	events func(ctx context.Context, name string, args []any) error
 
-	of  ui.Deferring // the instance whose groups an await shows (await.go); nil outside one
-	def *Component   // its component
+	of   ui.Deferring   // the instance whose groups an await shows (await.go); nil outside one
+	def  *Component     // its component
+	host *HostComponent // the instance whose forms a <ui.Form> renders (form.go); nil outside one
 
 	cvars map[string]*ContextVar // the template variables a path may read (context.go)
 	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
@@ -586,9 +587,13 @@ type node struct {
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	st := n.state
+	if n.of != nil && n.of.def != nil && n.of.def.HasForms() {
+		st = n.of.withForms(ctx, st) // its forms as they stand (form.go)
+	}
 	if n.page != nil {
-		st = make(map[string]any, len(n.state)+1)
-		for k, v := range n.state {
+		base := st
+		st = make(map[string]any, len(base)+1)
+		for k, v := range base {
 			st[k] = v
 		}
 		st[PageRoot] = n.page
@@ -599,7 +604,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		r.sigs = n.def.signals
 	}
 	if n.of != nil {
-		r.of, r.def = n.of, n.of.def
+		r.of, r.def, r.host = n.of, n.of.def, n.of
 	}
 	t, err := r.tree(n.t)
 	if err == nil && len(n.forms) > 0 {
