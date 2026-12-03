@@ -24,6 +24,9 @@ type Endpoint struct {
 	Method string          `json:"method"`
 	Path   string          `json:"path"`
 	Params map[string]Kind `json:"params,omitempty"`
+	// Cache, when set on a GET endpoint, lets the engine keep its
+	// response and answer hits without calling the host (cache.go).
+	Cache *Cache `json:"cache,omitempty"`
 	// Auth is what the endpoint needs of the visitor (identity.go); nil:
 	// open to everyone.
 	Auth *Gate `json:"auth,omitempty"`

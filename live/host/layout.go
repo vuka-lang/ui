@@ -37,6 +37,7 @@ type Layout struct {
 
 	reads []string               // the state fields it reads, sorted (checkLayouts)
 	vars  map[string]*ContextVar // the manifest's (Manifest.Vars)
+	uses  *treeUses              // the variables its tree reads, the templates it calls (cache.go)
 }
 
 // Reads is the fields of the page's state the layout reads, sorted; set
@@ -142,7 +143,7 @@ func (l *Layout) check(at string) error {
 		return fmt.Errorf("%s: missing \"ir\"", at)
 	}
 	slots := 0
-	sc := &scope{events: map[string]bool{}, slots: &slots, reads: map[string]bool{}, cvars: l.vars}
+	sc := &scope{events: map[string]bool{}, slots: &slots, reads: map[string]bool{}, cvars: l.vars, uses: l.collectUses()}
 	if err := l.IR.compile(at+".ir", sc); err != nil {
 		return err
 	}

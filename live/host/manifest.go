@@ -74,6 +74,9 @@ type Route struct {
 	// Title is the page's title: its document's, and the template
 	// variable page.title. "": the app's name.
 	Title string `json:"title,omitempty"`
+	// Cache, when set, lets the engine keep the page's mount and serve
+	// its loads from it without calling the host (cache.go).
+	Cache *Cache `json:"cache,omitempty"`
 	// Auth is what the route's page needs of the visitor (identity.go),
 	// checked before its guards; nil: open to everyone.
 	Auth *Gate `json:"auth,omitempty"`
@@ -107,6 +110,7 @@ type Component struct {
 	vars        map[string]*ContextVar // the manifest's (Manifest.Vars)
 	deferredOf  map[string]string      // its deferred fields, by the group each loads in
 	deferGroups []ui.DeferGroup        // its groups, by name
+	uses        *treeUses              // the variables its tree reads, the templates it calls (cache.go)
 }
 
 // Kind is a state field's kind.
@@ -402,6 +406,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkEndpoints(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.checkCaches(); err != nil {
+		return fail("%v", err)
+	}
 	if err := m.checkHead(); err != nil {
 		return fail("%v", err)
 	}
@@ -511,7 +518,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}}
+	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {
 		sc.deferred = map[string]string{}
 	}

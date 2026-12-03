@@ -152,7 +152,11 @@ func (sc *scope) contextRead(p Path) *ContextVar {
 	if _, isField := sc.fields[p[0]]; isField && sc.slots == nil {
 		return nil
 	}
-	return sc.cvars[p[0]]
+	v := sc.cvars[p[0]]
+	if v != nil && sc.uses != nil {
+		sc.uses.vars[v.Name] = true
+	}
+	return v
 }
 
 // Value is a context call's result as the variable's value: an object
