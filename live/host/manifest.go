@@ -52,6 +52,9 @@ type Manifest struct {
 	// Islands are the browser components its trees place, built into a
 	// directory the engine serves (island.go). Nil: none.
 	Islands *Islands `json:"islands,omitempty"`
+	// Identity is how the engine signs visitors in (identity.go): with
+	// the "identity" capability. Nil: the defaults.
+	Identity *IdentityConfig `json:"identity,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -68,6 +71,9 @@ type Route struct {
 	// Title is the page's title: its document's, and the template
 	// variable page.title. "": the app's name.
 	Title string `json:"title,omitempty"`
+	// Auth is what the route's page needs of the visitor (identity.go),
+	// checked before its guards; nil: open to everyone.
+	Auth *Gate `json:"auth,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -188,6 +194,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Errors     []json.RawMessage `json:"errors"`
 		Context    []*ContextVar     `json:"context"`
 		Islands    json.RawMessage   `json:"islands"`
+		Identity   *IdentityConfig   `json:"identity"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -195,7 +202,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -343,6 +350,9 @@ func (m *Manifest) Check() error {
 		return fail("missing \"name\"")
 	}
 	if err := m.checkContext(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkIdentity(); err != nil { // identity.go
 		return fail("%v", err)
 	}
 	tpls, err := m.checkTemplates()

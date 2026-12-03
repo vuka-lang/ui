@@ -19,9 +19,14 @@ type Visitor struct {
 	// Values are the session's values, as results' session writes left
 	// them; an empty object for none.
 	Values map[string]any `json:"values"`
-	// User is the signed-in identity, when the engine knows one; null
-	// until host apps have engine-side sign-in.
-	User any `json:"user"`
+	// User is the signed-in identity (identity.go), when the host
+	// declared the "identity" capability and the visitor is signed in;
+	// null otherwise.
+	User *User `json:"user"`
+	// Call names the call being served, for the host's login_wait while
+	// it runs: a request's, an event's and a mount's, under the
+	// "identity" capability (identity.go).
+	Call string `json:"call,omitempty"`
 }
 
 // SessionWrite is a result's "session": the changes the engine makes to
@@ -35,9 +40,17 @@ type SessionWrite struct {
 	Set    map[string]any `json:"set,omitempty"`
 	Delete []string       `json:"delete,omitempty"`
 	Cycle  bool           `json:"cycle,omitempty"`
+
+	// SignIn, SignOut and Login are the "identity" capability's
+	// (identity.go): a sign-in (a cycle that also signs the session in),
+	// a sign-out (the session ended, a new one begun) and a password
+	// check's outcome for the login throttle.
+	SignIn  *SignIn       `json:"sign_in,omitempty"`
+	SignOut bool          `json:"sign_out,omitempty"`
+	Login   *LoginAttempt `json:"login,omitempty"`
 }
 
 // Empty reports whether w changes nothing.
 func (w *SessionWrite) Empty() bool {
-	return w == nil || len(w.Set) == 0 && len(w.Delete) == 0 && !w.Cycle
+	return w == nil || len(w.Set) == 0 && len(w.Delete) == 0 && !w.Cycle && w.SignIn == nil && !w.SignOut && w.Login == nil
 }
