@@ -1,0 +1,43 @@
+{
+  "group": "search",
+  "capability": "bind",
+  "doc": "Bound fields: bind:value renders the field's value and the binding; a write from the browser is applied by the engine — converted to the field's kind, re-rendered, no host call — and, for a page declaring on_change, followed by one change call naming the field.",
+  "todo": ["element reads (this.value, this.checked, this.<attr>) as event arguments: the runner sends what the browser would read, not the read"],
+  "app": {
+    "name": "search",
+    "pages": [
+      {
+        "name": "Search", "path": "/",
+        "fields": [{"name": "q", "kind": "string", "bind": 0}, {"name": "hits", "kind": "int"}],
+        "events": [{"name": "count", "do": [{"set": "hits", "to": {"len": {"field": "q"}}}]}],
+        "markup": "<main>\n  <input class=\"q\" bind:value={q}/>\n  <p class=\"echo\">q={q}</p>\n  <p class=\"hits\">hits={hits}</p>\n  <button onClick={count()}>count</button>\n</main>\n"
+      },
+      {
+        "name": "Watch", "path": "/watch",
+        "fields": [{"name": "n", "kind": "int", "bind": 0}, {"name": "said", "kind": "string"}],
+        "on_change": [{"set": "said", "to": {"concat": ["changed to ", {"field": "n"}]}}],
+        "markup": "<main>\n  <input class=\"n\" bind:value={n}/>\n  <p class=\"said\">{said}</p>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the engine applies a write",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["class=\"q\"", "value=\"\""]},
+        {"join": "/", "as": "a"},
+        {"event": "vkbind.q", "on": "a", "kind": "input", "value": "apple", "contains": ["q=apple"]},
+        {"event": "count", "on": "a", "contains": ["hits=5", "q=apple"]}
+      ]
+    },
+    {
+      "name": "on_change hears each write",
+      "steps": [
+        {"join": "/watch", "as": "a"},
+        {"event": "vkbind.n", "on": "a", "kind": "input", "value": "7", "contains": ["<p class=\"said\">changed to 7</p>"]},
+        {"event": "vkbind.n", "on": "a", "kind": "input", "value": "seven", "error": "*"},
+        {"event": "vkbind.n", "on": "a", "kind": "input", "value": "8", "contains": ["changed to 8"]}
+      ]
+    }
+  ]
+}

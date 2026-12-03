@@ -1,0 +1,36 @@
+{
+  "group": "avatar",
+  "capability": "uploads",
+  "doc": "Uploads: the engine renders an upload field's control, takes the file over its upload route under the field's rules — refusing a file too large or of a type it doesn't accept before the host hears of it — and hands the stored file to the next event, which reads it over read_upload.",
+  "todo": ["the multipart form of the upload route, a field's max_entries"],
+  "app": {
+    "name": "avatar",
+    "pages": [
+      {
+        "name": "Profile", "path": "/",
+        "fields": [{"name": "avatar", "kind": "upload", "accept": "text/plain,.txt", "max_size": 64}, {"name": "got", "kind": "string"}],
+        "events": [{"name": "save", "do": [{"read_uploads": "avatar", "into": "got"}, {"set": "got", "to": {"concat": ["[", {"field": "got"}, "]"]}}]}],
+        "markup": "<main>\n  <input type=\"file\" upload={avatar}/>\n  <p class=\"got\">got={got}</p>\n  <button onClick={save()}>save</button>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a file reaches the event",
+      "steps": [
+        {"join": "/", "as": "a", "contains": ["name=\"_vk_file.avatar\""]},
+        {"upload": {"on": "a", "field": "avatar", "name": "a.txt", "type": "text/plain", "data": "hello"}, "status": 200, "contains": ["\"name\":\"a.txt\""]},
+        {"event": "save", "on": "a", "contains": ["got=[a.txt:5:hello]"]}
+      ]
+    },
+    {
+      "name": "refused files",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"upload": {"on": "a", "field": "avatar", "name": "big.txt", "type": "text/plain", "data": "0123456789012345678901234567890123456789012345678901234567890123456789"}, "status": 413},
+        {"upload": {"on": "a", "field": "avatar", "name": "a.pdf", "type": "application/pdf", "data": "%PDF-1.4\n"}, "status": 415},
+        {"event": "save", "on": "a", "contains": ["got=[]"]}
+      ]
+    }
+  ]
+}

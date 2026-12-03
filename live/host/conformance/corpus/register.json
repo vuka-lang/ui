@@ -1,0 +1,39 @@
+{
+  "group": "register",
+  "capability": "form_errors",
+  "doc": "Field errors from a submit handler: shown as a struct form shows them — each before its control, the controls marked, the summary at the top of the form with the form's own message — the state left as the engine sent it; the next submit without errors clears them.",
+  "app": {
+    "name": "register",
+    "pages": [
+      {
+        "name": "Register", "path": "/",
+        "fields": [{"name": "emails", "kind": "any", "default": ["taken@example.com"]}, {"name": "count", "kind": "int", "default": 1}],
+        "events": [{"name": "save", "form": [{"name": "email", "kind": "string"}, {"name": "name", "kind": "string"}], "do": [
+          {"set": "count", "to": 100},
+          {"if": {"eq": [{"form": "email"}, "taken@example.com"]},
+           "then": [{"invalid": {"email": "That email address is already registered", "": "Please fix the form"}}],
+           "else": [{"set": "emails", "to": {"append": [{"field": "emails"}, {"form": "email"}]}}, {"set": "count", "to": {"len": {"field": "emails"}}}]}
+        ]}],
+        "markup": "<section class=\"register\">\n  <form onSubmit={save}>\n    <label for=\"email\">Email</label>\n    <input type=\"email\" name=\"email\" id=\"email\"/>\n    <input name=\"name\"/>\n    <button>Create account</button>\n  </form>\n  <p class=\"count\">{count}</p>\n</section>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "errors, then success",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "save", "on": "a", "form": {"email": ["taken@example.com"], "name": ["Ann"]}, "contains": [
+          "data-vk-form=\"register-save\"",
+          "id=\"register-save-summary\"",
+          "Please fix the form",
+          "href=\"#email\"",
+          "That email address is already registered",
+          "aria-invalid=\"true\"",
+          "<p class=\"count\">1</p>"
+        ]},
+        {"event": "save", "on": "a", "form": {"email": ["new@example.com"], "name": ["Ann"]}, "contains": ["<p class=\"count\">2</p>"], "absent": ["register-save-summary", "aria-invalid"]}
+      ]
+    }
+  ]
+}

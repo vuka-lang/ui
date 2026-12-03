@@ -1,0 +1,54 @@
+{
+  "group": "accounts",
+  "capability": "identity",
+  "doc": "Identity: the engine signs visitors in as Go's auth module does, the host loading users (load_user) and writing sign-in and sign-out; gates on routes and endpoints redirect an anonymous page visit to the login page, answer other anonymous requests 401 and a user without the perm 403; handlers read the signed-in user.",
+  "todo": ["the login throttle (login reports, login_wait), refresh_user, roles, live_recheck"],
+  "app": {
+    "name": "accounts",
+    "users": {"7": {"name": "Ann", "perms": ["orders.read"]}, "8": {"name": "Bob"}},
+    "identity": {"login": "/login"},
+    "pages": [
+      {"name": "Login", "path": "/login", "markup": "<main><p>sign in</p></main>\n"},
+      {
+        "name": "Account", "path": "/account", "auth": "user",
+        "fields": [{"name": "who", "kind": "string"}],
+        "mount": [{"set": "who", "to": {"concat": [{"user": ""}, " ", {"user": "name"}]}}],
+        "markup": "<main><p class=\"who\">{who}</p></main>\n"
+      },
+      {"name": "Orders", "path": "/orders", "auth": "perm:orders.read", "markup": "<main><p>orders</p></main>\n"}
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/login", "do": [{"sign_in": {"body": "id"}}, {"respond": {"status": 303, "headers": {"Location": "/account"}}}]},
+      {"method": "POST", "path": "/logout", "do": [{"sign_out": true}, {"respond": {"status": 303, "headers": {"Location": "/"}}}]},
+      {"method": "GET", "path": "/api/me", "auth": "user", "do": [{"respond": {"json": {"obj": {"id": {"user": ""}, "name": {"user": "name"}}}}}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "gates",
+      "steps": [
+        {"get": "/account", "status": 302, "location": "/login?next=%2Faccount"},
+        {"request": {"method": "GET", "path": "/api/me"}, "status": 401}
+      ]
+    },
+    {
+      "name": "sign in and out",
+      "steps": [
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "7"}}, "status": 303, "location": "/account"},
+        {"get": "/account", "status": 200, "contains": ["<p class=\"who\">7 Ann</p>"]},
+        {"get": "/orders", "status": 200},
+        {"request": {"method": "GET", "path": "/api/me"}, "status": 200, "json": {"id": "7", "name": "Ann"}},
+        {"request": {"method": "POST", "path": "/logout"}, "status": 303},
+        {"get": "/account", "status": 302}
+      ]
+    },
+    {
+      "name": "a missing perm",
+      "steps": [
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "8"}}, "status": 303},
+        {"get": "/account", "status": 200, "contains": ["8 Bob"]},
+        {"get": "/orders", "status": 403}
+      ]
+    }
+  ]
+}

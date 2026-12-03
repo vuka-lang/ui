@@ -1,0 +1,41 @@
+{
+  "group": "chat",
+  "capability": "streams",
+  "doc": "Streams: rows the engine sends once and forgets — the mount's insert renders every row, an event's reply carries only the row it inserted or the key it deleted, never the list.",
+  "todo": ["prepend, insert_at, reset and limit"],
+  "app": {
+    "name": "chat",
+    "pages": [
+      {
+        "name": "Chat", "path": "/",
+        "fields": [{"name": "count", "kind": "int"}, {"name": "messages", "kind": "stream", "key": "id"}],
+        "mount": [
+          {"stream_insert": "messages", "rows": [{"id": 1, "text": "message 1"}, {"id": 2, "text": "message 2"}, {"id": 3, "text": "message 3"}]},
+          {"set": "count", "to": 3}
+        ],
+        "events": [
+          {"name": "add", "params": [{"name": "text", "kind": "string"}], "do": [
+            {"set": "count", "to": {"add": [{"field": "count"}, 1]}},
+            {"stream_insert": "messages", "rows": {"list": [{"obj": {"id": {"add": [1000, {"field": "count"}]}, "text": {"arg": "text"}}}]}}
+          ]},
+          {"name": "remove", "params": [{"name": "id", "kind": "int"}], "do": [
+            {"set": "count", "to": {"add": [{"field": "count"}, -1]}},
+            {"stream_delete": "messages", "key": {"arg": "id"}}
+          ]}
+        ],
+        "markup": "<section>\n  <ul class=\"log\">\n    for _, m := range messages.Rows() {\n      <li key={m.id}>{m.text}<button onClick={remove(m.id)}>x</button></li>\n    }\n  </ul>\n  <p class=\"count\">{count}</p>\n</section>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "rows once",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["data-vk-stream=\"messages\"", "message 1", "message 2", "message 3"]},
+        {"join": "/", "as": "a", "v2": true},
+        {"event": "add", "on": "a", "args": ["hello stream"], "contains": ["hello stream", "1004"], "absent": ["message 1"]},
+        {"event": "remove", "on": "a", "args": [2], "raw": ["[\"d\",\"2\"]"], "absent": ["message 1", "message 3"]}
+      ]
+    }
+  ]
+}

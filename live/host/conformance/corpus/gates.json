@@ -1,0 +1,44 @@
+{
+  "group": "gates",
+  "capability": "guards",
+  "doc": "Guards run before a guarded page mounts, in the route's order: one lets the page through, redirects it or refuses it with a code the engine maps to a status; a live navigation to a guarded page gets the redirect.",
+  "app": {
+    "name": "gates",
+    "pages": [
+      {"name": "Home", "path": "/", "markup": "<p class=\"home\">home</p>\n"},
+      {
+        "name": "Account", "path": "/accounts/{id}", "guards": ["signed_in", "owner"],
+        "fields": [{"name": "id", "kind": "int", "url": true}],
+        "markup": "<main><p class=\"account\">account {id}</p></main>\n"
+      }
+    ],
+    "guards": [
+      {"name": "signed_in", "do": [
+        {"if": {"not": {"query": "user"}}, "then": [{"redirect": {"concat": ["/login?next=/accounts/", {"param": "id"}]}}]}
+      ]},
+      {"name": "owner", "do": [
+        {"if": {"eq": [{"param": "id"}, "404"]}, "then": [{"refuse": "not_found", "message": "no such account"}]},
+        {"if": {"not": {"eq": [{"param": "id"}, "7"]}}, "then": [{"refuse": "forbidden", "message": "not your account"}]}
+      ]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "pass, redirect, refuse",
+      "steps": [
+        {"get": "/accounts/7?user=ann", "status": 200, "contains": ["<p class=\"account\">account 7</p>"]},
+        {"get": "/accounts/7", "status": 302, "location": "/login?next=/accounts/7"},
+        {"get": "/accounts/8?user=ann", "status": 403, "contains": ["not your account"]},
+        {"get": "/accounts/404?user=ann", "status": 404}
+      ]
+    },
+    {
+      "name": "a live navigation is guarded",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"navigate": "/accounts/7", "on": "a", "redirect": "/login?next=/accounts/7"},
+        {"navigate": "/accounts/7?user=ann", "on": "a", "contains": ["account 7"]}
+      ]
+    }
+  ]
+}
