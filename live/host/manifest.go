@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"slices"
@@ -60,6 +61,9 @@ type Manifest struct {
 	// Crons are the host's functions the engine runs on a schedule
 	// (cron.go).
 	Crons []*Cron `json:"crons,omitempty"`
+	// Forms is how the app's forms render, app-wide (form.go): ui.Config's
+	// switches and the message catalogue. Nil: the defaults.
+	Forms *FormsConfig `json:"forms,omitempty"`
 	// DB is the app's database, which components' reads run against
 	// (reads.go). Nil: none, and no component reads.
 	DB *DB `json:"db,omitempty"`
@@ -114,12 +118,13 @@ type Component struct {
 	Mount *EngineMount `json:"mount,omitempty"`
 
 	events      map[string]bool
-	urls        []urlField             // the fields bound from the URL, by name
-	signals     map[string]StateField  // the fields of kind signal
-	vars        map[string]*ContextVar // the manifest's (Manifest.Vars)
-	deferredOf  map[string]string      // its deferred fields, by the group each loads in
-	deferGroups []ui.DeferGroup        // its groups, by name
-	uses        *treeUses              // the variables its tree reads, the templates it calls (cache.go)
+	urls        []urlField                  // the fields bound from the URL, by name
+	signals     map[string]StateField       // the fields of kind signal
+	vars        map[string]*ContextVar      // the manifest's (Manifest.Vars)
+	deferredOf  map[string]string           // its deferred fields, by the group each loads in
+	deferGroups []ui.DeferGroup             // its groups, by name
+	uses        *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
+	formTypes   map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
 }
 
 // Kind is a state field's kind.
@@ -174,6 +179,8 @@ type StateField struct {
 	Topic *Key `json:"topic,omitempty"`
 	// Bind, when set, makes the field one a bindvalue writes (bind.go).
 	Bind *Bind `json:"bind,omitempty"`
+	// Form is a form field's declaration (KindForm, form.go).
+	Form *FormDecl `json:"form,omitempty"`
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -213,6 +220,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Islands    json.RawMessage   `json:"islands"`
 		Identity   *IdentityConfig   `json:"identity"`
 		Crons      []*Cron           `json:"crons"`
+		Forms      *FormsConfig      `json:"forms"`
 		DB         *DB               `json:"db"`
 	}
 	if err := strict(data, &raw); err != nil {
@@ -221,7 +229,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, DB: raw.DB}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -437,6 +445,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkCrons(); err != nil {
 		return fail("%v", err)
 	}
+	if err := m.Forms.check(); err != nil { // form.go
+		return fail("forms: %v", err)
+	}
 	if err := m.checkReads(); err != nil { // reads.go
 		return fail("%v", err)
 	}
@@ -463,8 +474,23 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	params := map[string]string{}
 	c.urls = nil
 	c.signals = map[string]StateField{}
+	c.formTypes = nil
+	for _, name := range slices.Sorted(maps.Keys(c.State)) {
+		f := c.State[name]
+		if f.Form != nil && f.Kind != KindForm {
+			return fmt.Errorf("%s.state.%s: form declares a form field's form, and this one is %s", at, name, f.Kind)
+		}
+		if f.Kind != KindForm {
+			continue
+		}
+		if err := c.checkForm(at+".state."+name, name, f); err != nil {
+			return err
+		}
+	}
 	for name, f := range c.State {
 		switch f.Kind {
+		case KindForm:
+			continue
 		case KindString, KindInt, KindFloat, KindBool, KindAny, KindStream, KindPresence, KindHTML:
 			if f.Kind == KindHTML && f.URL != "" {
 				return fmt.Errorf("%s.state.%s: markup (kind html) binds from no URL: the host sets it", at, name)
@@ -498,7 +524,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			c.signals[name] = f
 			continue
 		default:
-			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, html, signal, stream, presence or upload", at, name, f.Kind)
+			return fmt.Errorf("%s.state.%s: kind %q, not string, int, float, bool, any, html, signal, stream, presence, upload or form", at, name, f.Kind)
 		}
 		if err := c.checkField(at+".state."+name, f); err != nil {
 			return err

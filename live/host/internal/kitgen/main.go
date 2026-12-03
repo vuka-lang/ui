@@ -78,9 +78,17 @@ var (
 	fallthroughType = reflect.TypeFor[ui.Fallthrough]()
 )
 
-// goOnly are fields whose Go type fits a host kind but which take a Go
-// value all the same: a struct form's field.
-var goOnly = map[string]bool{"For": true}
+// goOnly are fields, by component, whose Go type fits a host kind but
+// which take a Go value all the same: a form's ui.JS chains, its Bound
+// (the compiler's list of a FormFor's Go paths) and CSRF node.
+var goOnly = map[string]bool{
+	"ui.Form.OnSuccess": true, "ui.Form.OnError": true, "ui.Form.OnInvalid": true,
+	"ui.Form.Bound": true, "ui.Form.CSRF": true,
+}
+
+// formProps are fields taking a form, or a field of one: on a host page,
+// a path to a form field of the state (for={signup}, for={signup.email}).
+var formProps = map[string]bool{"For": true}
 
 func main() {
 	consts, err := enumConsts("../..")
@@ -121,7 +129,7 @@ func main() {
 
 // prop is field f as a prop.
 func prop(comp string, f reflect.StructField, consts map[string][][2]string) Prop {
-	p := Prop{Name: attrName(f.Name), Field: f.Name, Kind: kind(f, consts), Required: f.Tag.Get("vuka") == "required"}
+	p := Prop{Name: attrName(f.Name), Field: f.Name, Kind: kind(comp, f, consts), Required: f.Tag.Get("vuka") == "required"}
 	t := f.Type
 	switch p.Kind {
 	case "event":
@@ -150,10 +158,13 @@ func prop(comp string, f reflect.StructField, consts map[string][][2]string) Pro
 }
 
 // kind is how a host tag sets field f.
-func kind(f reflect.StructField, consts map[string][][2]string) string {
+func kind(comp string, f reflect.StructField, consts map[string][][2]string) string {
 	t := f.Type
-	if goOnly[f.Name] {
+	if goOnly[comp+"."+f.Name] {
 		return "go"
+	}
+	if formProps[f.Name] && t == anyType {
+		return "form"
 	}
 	switch {
 	case t == nodeType:

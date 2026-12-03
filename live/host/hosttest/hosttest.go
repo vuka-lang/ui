@@ -40,6 +40,9 @@ type Behavior struct {
 	// Uploads are events that read the event's files (uploads.go), by
 	// name, beside Events.
 	Uploads map[string]func(state map[string]any, args []any, files Files) (map[string]any, error)
+	// Choices answers the choices call: a form's field's choices, given
+	// the form's values (hostforms.go).
+	Choices func(state map[string]any, form, field string, values map[string]any) ([]host.FormChoice, error)
 }
 
 // Call is one call the engine made.

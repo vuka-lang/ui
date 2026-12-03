@@ -107,7 +107,7 @@ func isForm(t reflect.Type) bool {
 		return false
 	}
 	f, ok := t.FieldByName("FormState")
-	return ok && f.Anonymous && f.Type == formStateType
+	return ok && f.Type == formStateType && (f.Anonymous || isHostForm(t))
 }
 
 func buildFormType(t reflect.Type) *formType {
@@ -313,6 +313,9 @@ func (ft *formType) byGoPath(name string) *formField {
 
 func (ft *formType) addFields(t reflect.Type, index []int, offset uintptr, path, goPath string) {
 	attrs := vuka.FieldAttrsOf(t)
+	if a, ok := hostAttrs.Load(t); ok { // a host form's (formhost.go)
+		attrs = a.(map[string][]any)
+	}
 	for i := 0; i < t.NumField(); i++ {
 		sf := t.Field(i)
 		if sf.Type == formStateType || !sf.IsExported() && !sf.Anonymous {
