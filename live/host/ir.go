@@ -406,6 +406,9 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		if !isIdent(d.As) {
 			return fmt.Errorf("%s.as: %q isn't a name", at, d.As)
 		}
+		if d.As == CtxName {
+			return fmt.Errorf("%s.as: ctx is the engine's template built-in (ctx.user, ctx.can(\"perm\")), so no loop's item takes its name: name the item otherwise", at)
+		}
 		if k, ok := m["key"]; ok && !isNull(k) {
 			if d.Key, err = decodePath(k, at+".key"); err != nil {
 				return err

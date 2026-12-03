@@ -1,0 +1,71 @@
+{
+  "group": "ctx",
+  "capability": "identity",
+  "doc": "The ctx built-in: markup reads the signed-in visitor — {ctx.user.name}, if ctx.user, if ctx.can(\"perm\") — from the identity the engine holds, with no host call; anonymous, ctx.user is null and can is false; perms match as gates do (wildcards); a cached page reading ctx is kept per visitor.",
+  "app": {
+    "name": "ctx",
+    "users": {"7": {"name": "Ann", "perms": ["orders.*"]}, "8": {"name": "Bob"}},
+    "identity": {"login": "/login"},
+    "layouts": [
+      {"name": "site", "markup": "<div>\n  <header>\n    if ctx.user {\n      <span class=\"who\">{ctx.user.name}</span>\n    } else {\n      <a class=\"signin\" href=\"/login\">Sign in</a>\n    }\n  </header>\n  {children}\n</div>\n"}
+    ],
+    "components": [
+      {"name": "Orders", "markup": "if ctx.can(\"orders.read\") {\n  <a class=\"orders\" href=\"/orders\">Orders</a>\n}\n"}
+    ],
+    "pages": [
+      {"name": "Login", "path": "/login", "markup": "<main><p>sign in</p></main>\n"},
+      {
+        "name": "Home", "path": "/", "layouts": ["site"],
+        "markup": "<main>\n  <components.Orders/>\n  if ctx.user {\n    <p class=\"hello\">Hello, {ctx.user.name}</p>\n  }\n</main>\n"
+      },
+      {
+        "name": "Cached", "path": "/cached", "cache": {"ttl": 60},
+        "markup": "<main>\n  if ctx.user {\n    <p class=\"who\">{ctx.user.name}</p>\n  } else {\n    <p class=\"anon\">anonymous</p>\n  }\n</main>\n"
+      }
+    ],
+    "endpoints": [
+      {"method": "POST", "path": "/login", "do": [{"sign_in": {"body": "id"}}, {"respond": {"status": 303, "headers": {"Location": "/"}}}]},
+      {"method": "POST", "path": "/logout", "do": [{"sign_out": true}, {"respond": {"status": 303, "headers": {"Location": "/"}}}]}
+    ]
+  },
+  "cases": [
+    {
+      "name": "anonymous",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<a class=\"signin\" href=\"/login\">Sign in</a>"], "absent": ["class=\"who\"", "class=\"orders\"", "Hello"]}
+      ]
+    },
+    {
+      "name": "signed in",
+      "doc": "The layout, a template component and the page read ctx; Ann's orders.* grants orders.read, Bob has no perms; a sign-out makes the visitor anonymous again.",
+      "steps": [
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "7"}}, "status": 303},
+        {"get": "/", "status": 200, "contains": ["<span class=\"who\">Ann</span>", "<a class=\"orders\" href=\"/orders\">Orders</a>", "<p class=\"hello\">Hello, Ann</p>"], "absent": ["Sign in"]},
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "8"}}, "browser": "bob", "status": 303},
+        {"get": "/", "browser": "bob", "status": 200, "contains": ["<span class=\"who\">Bob</span>", "Hello, Bob"], "absent": ["class=\"orders\"", "Ann"]},
+        {"request": {"method": "POST", "path": "/logout"}, "status": 303},
+        {"get": "/", "status": 200, "contains": ["Sign in"], "absent": ["Ann", "class=\"orders\""]}
+      ]
+    },
+    {
+      "name": "a live page",
+      "steps": [
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "7"}}, "status": 303},
+        {"join": "/", "as": "a", "contains": ["Hello, Ann", "class=\"orders\""]}
+      ]
+    },
+    {
+      "name": "cached per visitor",
+      "doc": "A cached page reading ctx is one visitor's: no visitor sees another's name.",
+      "steps": [
+        {"get": "/cached", "status": 200, "contains": ["anonymous"]},
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "7"}}, "status": 303},
+        {"get": "/cached", "status": 200, "contains": ["<p class=\"who\">Ann</p>"], "absent": ["anonymous"]},
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "8"}}, "browser": "bob", "status": 303},
+        {"get": "/cached", "browser": "bob", "status": 200, "contains": ["<p class=\"who\">Bob</p>"], "absent": ["Ann"]},
+        {"get": "/cached", "browser": "carol", "status": 200, "contains": ["anonymous"], "absent": ["Ann", "Bob"]},
+        {"get": "/cached", "status": 200, "contains": ["<p class=\"who\">Ann</p>"]}
+      ]
+    }
+  ]
+}
