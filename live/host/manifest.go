@@ -33,6 +33,8 @@ type Manifest struct {
 	// absolute or relative to the engine's working directory. Every page
 	// links it as a Go app's pages link theirs. "": none.
 	CSS string `json:"css,omitempty"`
+	// Assets is a directory of static files the engine serves (assets.go).
+	Assets string `json:"assets,omitempty"`
 	// Head is markup every page's <head> holds, and Lang its <html>'s
 	// lang (page.go).
 	Head *Tree  `json:"head,omitempty"`
@@ -194,6 +196,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Endpoints  []*Endpoint       `json:"endpoints"`
 		Templates  []json.RawMessage `json:"templates"`
 		CSS        *string           `json:"css"`
+		Assets     *string           `json:"assets"`
 		Head       json.RawMessage   `json:"head"`
 		Lang       *string           `json:"lang"`
 		Config     []json.RawMessage `json:"config"`
@@ -240,6 +243,11 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, err
 	}
 	m.Islands = islands
+	assets, err := decodeAssets(raw.Assets)
+	if err != nil {
+		return nil, err
+	}
+	m.Assets = assets
 	for i, rc := range raw.Components {
 		var c struct {
 			Name     string                    `json:"name"`
