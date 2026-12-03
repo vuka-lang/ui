@@ -44,6 +44,10 @@ type GuardRequest struct {
 	Params    map[string]string `json:"params"`
 	State     map[string]any    `json:"state"`
 	Visitor   *Visitor          `json:"visitor,omitempty"` // the "session" capability: who asks, read-only
+	// Base is the mount prefix of the request the call is made for
+	// (routes.go): what a link the host writes carries, as web.Route's
+	// does in a Go handler. "" at the root or without a request.
+	Base string `json:"base,omitempty"`
 }
 
 // GuardResult is guard's result, one of: {"ok": true}, the page may
@@ -162,7 +166,7 @@ func (a *App) GuardRoute(ctx context.Context, routePath, rawURL string) error {
 		st = map[string]any{}
 	}
 	for _, g := range r.Guards {
-		res, err := gb.Guard(ctx, GuardRequest{Guard: g, Component: c.Name, Route: r.Path, URL: u.RequestURI(), Params: params, State: st})
+		res, err := gb.Guard(ctx, GuardRequest{Guard: g, Component: c.Name, Route: r.Path, URL: u.RequestURI(), Params: params, State: st, Base: base(ctx)})
 		if err != nil {
 			return err
 		}

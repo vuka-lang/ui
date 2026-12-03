@@ -48,6 +48,8 @@ const KindHTML Kind = "html"
 // MarshalJSON writes an expression as the IR holds it.
 func (x Expr) MarshalJSON() ([]byte, error) {
 	switch {
+	case x.Link != nil:
+		return x.Link.marshal()
 	case x.Op != "":
 		return json.Marshal(struct {
 			Op   string `json:"op"`
@@ -235,6 +237,8 @@ func (d *Dyn) checkExprNode(at string, tk *tokenizer, sc *scope) error {
 // against the scope; a signal's read is the browser's, never the server's.
 func checkServerExpr(x *Expr, at string, sc *scope) error {
 	switch {
+	case x.Link != nil:
+		return checkLink(x.Link, at, sc)
 	case x.Op == "can":
 		if sc != nil && sc.cvars != nil && sc.cvars[CtxName] != nil && sc.uses != nil {
 			sc.uses.vars[CtxName] = true
@@ -314,6 +318,8 @@ func (e *EvalError) Error() string { return e.Op + ": " + e.Why }
 // float64, a string, []any or map[string]any.
 func (r *renderer) value(x *Expr) (any, error) {
 	switch {
+	case x.Link != nil:
+		return r.link(x.Link), nil
 	case x.Sig != nil:
 		return nil, fmt.Errorf("a signal (%s) is the browser's, and this expression renders on the server", strings.Join(x.Sig, "."))
 	case x.P != nil:

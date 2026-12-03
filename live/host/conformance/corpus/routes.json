@@ -1,0 +1,45 @@
+{
+  "group": "routes",
+  "capability": "routes",
+  "doc": "Named routes: every route has a name — its path's segments with dots, parameters left out unless two paths need them (orders, orders.order), / is index — or the one it declares. Markup links by name with route(…) and routePath(…), path parameters escaped and the query's zero values left out; a handler links by name with the SDK's reverse and moves the page there.",
+  "app": {
+    "name": "routes",
+    "pages": [
+      {
+        "name": "Orders", "path": "/orders",
+        "fields": [{"name": "id", "kind": "int", "default": 7}, {"name": "code", "kind": "string", "default": "a b/ç"}],
+        "events": [
+          {"name": "open", "params": [{"name": "id", "kind": "int"}], "do": [{"navigate": {"url": {"name": "orders.order", "args": [{"arg": "id"}], "query": {"tab": "items", "page": 0}}}}]},
+          {"name": "home", "do": [{"navigate": {"url": {"name": "home"}}}]}
+        ],
+        "markup": "<main>\n  <a class=\"one\" href={route(\"orders.order\", id)}>one</a>\n  <a class=\"code\" href={route(\"orders.order\", code, query{\"tab\": \"items\", \"page\": 0})}>code</a>\n  <a class=\"home\" href={route(\"home\")}>home</a>\n  <p class=\"path\">{routePath(\"orders.order\", id + 1, query{\"page\": 2})}</p>\n</main>\n"
+      },
+      {
+        "name": "Order", "path": "/orders/{order}",
+        "fields": [{"name": "order", "kind": "string", "url": true}, {"name": "tab", "kind": "string", "url": true}, {"name": "page", "kind": "int", "url": true}],
+        "markup": "<main><p class=\"order\">order {order} {tab} {page}</p><a class=\"back\" href={route(\"orders\")}>back</a></main>\n"
+      },
+      {
+        "name": "Home", "path": "/", "route": "home",
+        "markup": "<main><p class=\"home\">home</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "links in markup",
+      "steps": [
+        {"get": "/orders", "status": 200, "contains": ["href=\"/orders/7\"", "href=\"/orders/a%20b%2F%C3%A7?tab=items\"", "href=\"/\"", "/orders/8?page=2"]},
+        {"get": "/orders/a%20b%2F%C3%A7?tab=items", "status": 200, "contains": ["order a b/ç items 0", "href=\"/orders\""]}
+      ]
+    },
+    {
+      "name": "a handler links by name",
+      "steps": [
+        {"join": "/orders", "as": "a"},
+        {"event": "open", "on": "a", "args": [9], "raw": ["/orders/9?tab=items"]},
+        {"event": "home", "on": "a", "raw": ["\"href\":\"/\""]}
+      ]
+    }
+  ]
+}

@@ -88,6 +88,7 @@ func (m *Manifest) checkCaches() error {
 type treeUses struct {
 	vars  map[string]bool
 	calls map[string]bool
+	links []linkUse // its links to routes by name (routes.go)
 }
 
 func newUses() *treeUses { return &treeUses{vars: map[string]bool{}, calls: map[string]bool{}} }

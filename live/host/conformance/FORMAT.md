@@ -49,8 +49,13 @@ pages' markup unchanged.
 
 ### Pages
 
-`{name, path, markup, fields, mount, update, info, events, loads,
+`{name, path, route, markup, fields, mount, update, info, events, loads,
 on_change, subscribe, key, layouts, guards, title, crumbs, auth, cache}`.
+
+- `route`: the route's name, which links name it by (absent: its path's,
+  as the engine names it: `/rooms/{room}` is `rooms.room` beside `/rooms`,
+  else `rooms`). Markup links by name with `route("rooms.room", id,
+  query{"tab": t})` and `routePath(…)`, as a Go page's does.
 
 - `fields[]`: `{name, kind, default}`. Host state kinds `int`, `float`,
   `string`, `bool`, `any`, `html`; `url: true` binds it from the route's
@@ -115,7 +120,10 @@ user's record member; `""` its id) · `{"config": "section.key"}` ·
 booleans `true`/`false`, null as nothing) · `{"add": [E…]}` ·
 `{"eq": [E, E]}` · `{"not": E}` · `{"or": [E…]}` (the first truthy) ·
 `{"len": E}` · `{"obj": {k: E}}` · `{"list": [E…]}` ·
-`{"append": [E, E]}` (a list with one more item).
+`{"append": [E, E]}` (a list with one more item) · `{"url": {"name": n,
+"args": [E…], "query": {k: E}}}` (the link to the route named `n`, its
+path parameters in order and its query, as the SDK's reverse writes it in
+a handler: Go's `web.Route`, Python's `vuka.url`).
 
 ## Cases
 

@@ -283,6 +283,7 @@ func TestExprRoundTrip(t *testing.T) {
 // renders or fails against any state, never panicking.
 func FuzzExpr(f *testing.F) {
 	f.Add(`{"s":["<p","",">","</p>"],"d":[{"t":"attr","name":"title","x":{"op":"+","args":[{"p":["a"]},{"lit":1}]},"omit":true},{"t":"style","style":{"p":["s"]},"props":[{"name":"--w","x":{"op":"neg","args":[{"p":["a"]}]}}]},{"t":"expr","x":{"op":"&&","args":[{"op":"len","args":[{"p":["l"]}]},{"op":"<","args":[{"p":["a"]},{"p":["b"]}]}]},"esc":"text"}]}`, `{"a":1,"b":"x","l":[1],"s":"color: red"}`)
+	f.Add(`{"s":["<a","",">","</a>"],"d":[{"t":"attr","name":"href","x":{"url":"x","args":[{"p":["a"]}],"query":{"q":{"p":["l"]}}}},{"t":"attr","name":"title","x":{"url":"y","path":true}},{"t":"expr","x":{"op":"+","args":[{"url":"z"},{"p":["b"]}]},"esc":"text"}]}`, `{"a":1,"b":"x","l":[1,"a"]}`)
 	f.Add(`{"s":["<p class=\"","\">","</p>"],"d":[{"t":"cat","parts":[{"p":["a"]},{"lit":" on","if":{"op":"!","args":[{"p":["b"]}]}}],"classes":true},{"t":"if","c":{"op":">=","args":[{"p":["a"]},{"lit":2}]},"then":{"s":["y"],"d":[]},"else":null}]}`, `{"a":"q","b":null}`)
 	f.Fuzz(func(t *testing.T, ir, st string) {
 		tr, err := host.DecodeTree([]byte(ir))

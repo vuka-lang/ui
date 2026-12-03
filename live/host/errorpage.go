@@ -73,6 +73,7 @@ func decodeErrorPages(raws []json.RawMessage) ([]*ErrorPage, error) {
 // without, each tree reading only the error's state and binding no
 // events.
 func (m *Manifest) checkErrorPages(tpls map[string]*Template) error {
+	m.errorUses = nil
 	seen := map[int]bool{}
 	for i, p := range m.Errors {
 		at := fmt.Sprintf("errors[%d]", i)
@@ -95,7 +96,9 @@ func (m *Manifest) checkErrorPages(tpls map[string]*Template) error {
 		if p.IR == nil {
 			return fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
-		if err := p.IR.compile(at+".ir", &scope{fields: errorState, events: map[string]bool{}, tpls: tpls, noVars: true}); err != nil {
+		u := newUses()
+		m.errorUses = append(m.errorUses, u)
+		if err := p.IR.compile(at+".ir", &scope{fields: errorState, events: map[string]bool{}, tpls: tpls, noVars: true, uses: u}); err != nil {
 			return fmt.Errorf("host: manifest: %v", err)
 		}
 	}

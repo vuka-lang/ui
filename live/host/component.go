@@ -112,7 +112,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st)})
+	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st), Base: base(ctx)})
 	if err != nil {
 		return err
 	}
@@ -259,7 +259,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if params == nil {
 		params = map[string]string{}
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params})
+	res, err := ub.Update(ctx, UpdateRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params, Base: base(ctx)})
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,7 @@ func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, e
 	if args == nil {
 		args = []any{}
 	}
-	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args}
+	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args, Base: base(ctx)}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)
 	}
@@ -468,13 +468,13 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		if err != nil {
 			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
 		}
-		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx)}
 	} else {
 		data, err := Canon(msg)
 		if err != nil {
 			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 		}
-		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data}
+		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx)}
 	}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {
