@@ -122,8 +122,8 @@ func TestClassListValues(t *testing.T) {
 		}
 	}
 	for ir, msg := range map[string]string{
-		`{"t":"cat","merge":"tw","parts":[]}`:                                 `not "tailwind"`,
-		`{"t":"cat","merge":"tailwind","classes":true,"parts":[]}`:            "not both",
+		`{"t":"cat","merge":"tw","parts":[]}`:                                    `not "tailwind"`,
+		`{"t":"cat","merge":"tailwind","classes":true,"parts":[]}`:               "not both",
 		`{"t":"cat","merge":"tailwind","parts":[{"lit":"a","if":{"lit":true}}]}`: "has no condition",
 	} {
 		_, err := host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[{"name":"C","ir":{"s":["<p class=\"","\"></p>"],"d":[` + ir + `]},"state":{},"events":[]}]}`))
