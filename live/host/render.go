@@ -109,6 +109,13 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		}
 		return escape(d.hc, s)
 	case TCat:
+		if d.Merge != "" {
+			s, err := r.catMerge(d)
+			if err != nil {
+				return nil, &RenderError{"class list", err}
+			}
+			return escape(d.hc, s)
+		}
 		if d.Classes {
 			s, err := r.catClasses(d)
 			if err != nil {

@@ -1,0 +1,34 @@
+<script lang="go">
+package vendoredpage
+
+import (
+	"github.com/vuka-lang/ui/v2"
+
+	"github.com/vuka-lang/ui/v2/live/host/hosttest/vendoredpage/design"
+)
+
+// Vendored is the Go page of the vendored components' parity fixture: its
+// markup, each design. written ui., is a host page's.
+type Vendored struct {
+	ui.Live
+	tone  design.ButtonVariant
+	label string
+}
+</script>
+
+<main>
+  <div class="grid gap-4">
+    <design.Button>Save</design.Button>
+    <design.Button variant="outline" size="sm" class="w-full px-2">Cancel</design.Button>
+    <design.Button variant="destructive" type="submit" disabled>Delete</design.Button>
+    <design.Button variant="ghost" size="icon" id="more" class="rounded-full">…</design.Button>
+    <design.Button variant={tone} class="bg-red-600 hover:bg-red-700">{label}</design.Button>
+    <design.Badge variant="secondary" class="ml-2">Draft</design.Badge>
+    <design.Card title="Team" description="Who can see this." class="max-w-sm p-4">
+      <design.Label for="email" class="mb-1">Email</design.Label>
+      <design.Input id="email" name="email" type="email" placeholder="you@example.com" class="h-10" />
+      <design.Input name="q" value={label} invalid />
+    </design.Card>
+    <design.Alert variant="destructive" title="Payment failed">Your card was declined.</design.Alert>
+  </div>
+</main>

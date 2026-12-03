@@ -63,7 +63,7 @@ const (
 // Dyn is a dynamic of a tree, one of the node types by T:
 //
 //	value   {"t":"v", "p":["user","name"], "esc":"text"}
-//	concat  {"t":"cat", "parts":[<value-or-literal>…]}
+//	concat  {"t":"cat", "parts":[<value-or-literal>…]}  ("merge":"tailwind": a class list, merge.go)
 //	if      {"t":"if", "c":<cond>, "then":<tree>, "else":<tree-or-null>}
 //	for     {"t":"for", "over":["items"], "as":"it", "key":["id"], "tree":<tree>}
 //	send    {"t":"send", "event":"Add", "args":[<value-or-literal>…], "on":"click"}
@@ -122,6 +122,7 @@ type Dyn struct {
 	Style   *Expr       `json:"-"`
 	Props   []StyleProp `json:"-"`
 	Classes bool        `json:"-"`
+	Merge   string      `json:"-"` // a cat's merge: MergeTailwind (merge.go)
 	// an upload's: the upload field it is the control of, and the classes
 	// its box adds
 	Field string `json:"field,omitempty"`
@@ -372,6 +373,9 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			if err := json.Unmarshal(c, &d.Classes); err != nil {
 				return fmt.Errorf("%s.classes: want a bool", at)
 			}
+		}
+		if err := d.decodeMerge(m, at); err != nil {
+			return err
 		}
 		for i, o := range d.Parts {
 			if o.If != nil && !d.Classes {
