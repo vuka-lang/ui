@@ -150,6 +150,10 @@ type StateResult struct {
 	// run again on their next read (context.go): the render after the
 	// call shows their new values.
 	Refresh []string `json:"refresh,omitempty"`
+	// Reread names reads of the component (reads.go) the engine runs
+	// again over the result's state before the render after the call: an
+	// event that wrote what they read.
+	Reread []string `json:"reread,omitempty"`
 	// Errors are field errors an event's handler found (formerrors.go):
 	// by the submitted field's name, "" for the form's own; only an
 	// event submitting a form carries them. Absent (or empty), the

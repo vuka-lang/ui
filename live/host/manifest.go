@@ -58,6 +58,9 @@ type Manifest struct {
 	// Crons are the host's functions the engine runs on a schedule
 	// (cron.go).
 	Crons []*Cron `json:"crons,omitempty"`
+	// DB is the app's database, which components' reads run against
+	// (reads.go). Nil: none, and no component reads.
+	DB *DB `json:"db,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -103,6 +106,10 @@ type Component struct {
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
+	// Reads are queries the engine runs to fill fields of its state, and
+	// Mount, when set, its mount without the host (reads.go).
+	Reads []*Read      `json:"reads,omitempty"`
+	Mount *EngineMount `json:"mount,omitempty"`
 
 	events      map[string]bool
 	urls        []urlField             // the fields bound from the URL, by name
@@ -203,6 +210,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Islands    json.RawMessage   `json:"islands"`
 		Identity   *IdentityConfig   `json:"identity"`
 		Crons      []*Cron           `json:"crons"`
+		DB         *DB               `json:"db"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -210,7 +218,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, DB: raw.DB}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -252,6 +260,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Crumbs   json.RawMessage           `json:"crumbs"`
 			// bind.go
 			OnChange bool `json:"on_change"`
+			// reads.go
+			Reads []*Read      `json:"reads"`
+			Mount *EngineMount `json:"mount"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -260,7 +271,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Reads: c.Reads, Mount: c.Mount}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -416,6 +427,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkCrons(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkReads(); err != nil { // reads.go
 		return fail("%v", err)
 	}
 	if err := m.checkLayouts(); err != nil {

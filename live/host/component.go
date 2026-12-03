@@ -156,6 +156,10 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if len(res.Errors) > 0 {
 		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
 	}
+	if len(res.Reread) > 0 {
+		// an engine running reads takes reread before the result gets here
+		return fmt.Errorf("host: %s's result rereads %s: no engine runs the component's reads", h.def.Name, strings.Join(res.Reread, ", "))
+	}
 	p, err := h.checkPushes(res.Pushes, what == "event", what)
 	if err != nil {
 		return err
