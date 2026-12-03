@@ -55,6 +55,9 @@ type Manifest struct {
 	// Identity is how the engine signs visitors in (identity.go): with
 	// the "identity" capability. Nil: the defaults.
 	Identity *IdentityConfig `json:"identity,omitempty"`
+	// Crons are the host's functions the engine runs on a schedule
+	// (cron.go).
+	Crons []*Cron `json:"crons,omitempty"`
 }
 
 // Route renders Component at Path: segments, each literal or a path
@@ -195,6 +198,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Context    []*ContextVar     `json:"context"`
 		Islands    json.RawMessage   `json:"islands"`
 		Identity   *IdentityConfig   `json:"identity"`
+		Crons      []*Cron           `json:"crons"`
 	}
 	if err := strict(data, &raw); err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -202,7 +206,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -402,6 +406,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkIslands(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkCrons(); err != nil {
 		return fail("%v", err)
 	}
 	if err := m.checkLayouts(); err != nil {
