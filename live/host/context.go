@@ -297,6 +297,12 @@ func (r *renderer) contextVar(v *ContextVar) any {
 	if src, ok := ui.VarSourceOf(r.ctx).(varValuer); ok && r.ctx != nil {
 		if x, err := src.VarValue(r.ctx, v.Name); err == nil {
 			out, _ = Canon(x)
+		} else if development() && r.fail != nil && *r.fail == nil {
+			// a failed context call is loud in development: the render
+			// fails with the host's (located) message instead of showing
+			// the variable empty (vuka-lang/web#218). In production the
+			// variable stays empty, as before.
+			*r.fail = &RenderError{"the template variable " + v.Name, err}
 		}
 	}
 	if r.got == nil {

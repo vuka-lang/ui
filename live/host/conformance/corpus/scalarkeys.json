@@ -1,0 +1,35 @@
+{
+  "group": "scalarkeys",
+  "capability": "pages",
+  "doc": "A loop over scalars keyed by the item itself: key={n} compiles to the empty key path and the engine keys each item by its own value, so items move instead of rewriting.",
+  "app": {
+    "name": "scalarkeys",
+    "pages": [
+      {
+        "name": "Tags", "path": "/",
+        "fields": [{"name": "names", "kind": "any", "default": ["Alpha", "Beta", "Gamma"]}],
+        "events": [
+          {"name": "swap", "do": [{"set": "names", "to": ["Gamma", "Beta", "Alpha"]}]},
+          {"name": "drop", "do": [{"set": "names", "to": ["Alpha", "Gamma"]}]}
+        ],
+        "markup": "<main>\n  <ul class=\"names\">\n    for _, n := range names {\n      <li key={n}>{n}</li>\n    }\n  </ul>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "scalar items keyed by value render",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["<li>Alpha</li><li>Beta</li><li>Gamma</li>"]}
+      ]
+    },
+    {
+      "name": "scalar items keyed by value move and drop",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "swap", "on": "a", "contains": ["<li>Gamma</li><li>Beta</li><li>Alpha</li>"]},
+        {"event": "drop", "on": "a", "contains": ["<li>Alpha</li><li>Gamma</li>"], "absent": ["Beta"]}
+      ]
+    }
+  ]
+}

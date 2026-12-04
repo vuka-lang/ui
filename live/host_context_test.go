@@ -215,7 +215,7 @@ func TestHostContextPersonalNotShared(t *testing.T) {
 	var cs []*livetest.Client
 	for i := range 3 {
 		p := newProcs(map[string]func() any{
-			"site": func() any { return map[string]any{"title": "Shop"} },
+			"site": func() any { return map[string]any{"title": "Shop", "year": nil} },
 			"cart": func() any { return map[string]any{"count": 100 + i} },
 		})
 		cs = append(cs, contextClient(t, app, p))
@@ -234,8 +234,8 @@ func TestHostContextPersonalNotShared(t *testing.T) {
 
 	shared := strings.Replace(contextManifest, `"personal":true`, `"personal":false`, 1)
 	app2, _ := contextApp(t, shared, nil)
-	a := contextClient(t, app2, newProcs(map[string]func() any{"site": func() any { return map[string]any{"title": "Shop"} }, "cart": func() any { return map[string]any{"count": 1} }}))
-	b := contextClient(t, app2, newProcs(map[string]func() any{"site": func() any { return map[string]any{"title": "Shop"} }, "cart": func() any { return map[string]any{"count": 1} }}))
+	a := contextClient(t, app2, newProcs(map[string]func() any{"site": func() any { return map[string]any{"title": "Shop", "year": nil} }, "cart": func() any { return map[string]any{"count": 1} }}))
+	b := contextClient(t, app2, newProcs(map[string]func() any{"site": func() any { return map[string]any{"title": "Shop", "year": nil} }, "cart": func() any { return map[string]any{"count": 1} }}))
 	ga, _, oka := live.BroadcastKeyOf(a.S)
 	gb, _, okb := live.BroadcastKeyOf(b.S)
 	if !oka || !okb || ga != gb {
@@ -323,4 +323,46 @@ func joinHost(t *testing.T, s *live.Session) *livetest.Client {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// failingSource is a variable source whose context calls fail: what web's
+// store answers when the host's processor raised.
+type failingSource struct{ err error }
+
+func (f *failingSource) VarVersion(context.Context, string) uint64 { return 0 }
+func (f *failingSource) VarValue(context.Context, string) (any, error) {
+	return nil, f.err
+}
+func (f *failingSource) RefreshVars(context.Context, ...string) {}
+
+// A failed context call is loud in development: the render fails with the
+// host's (located) message instead of showing the variable empty
+// (vuka-lang/web#218). In production the variable stays empty, as before.
+func TestHostContextFailureLoud(t *testing.T) {
+	app, _ := contextApp(t, contextManifest, nil)
+	src := &failingSource{err: fmt.Errorf("host: internal: app.py:4: the context processor site raised")}
+
+	t.Setenv("VUKA_ENV", "development")
+	s, err := app.NewSession(ui.WithVarSource(context.Background(), src), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if _, err := livetest.Join(s, 2); err == nil || !strings.Contains(err.Error(), "the template variable site") || !strings.Contains(err.Error(), "app.py:4") {
+		t.Fatalf("development: %v", err)
+	}
+
+	t.Setenv("VUKA_ENV", "")
+	s2, err := app.NewSession(ui.WithVarSource(context.Background(), src), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s2.Close)
+	c, err := livetest.Join(s2, 2)
+	if err != nil {
+		t.Fatalf("production: %v", err)
+	}
+	if html := c.HTML(); !strings.Contains(html, "<header></header>") {
+		t.Fatalf("production renders the variable empty: %s", html)
+	}
 }
