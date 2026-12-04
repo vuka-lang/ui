@@ -68,6 +68,7 @@ type App struct {
 	Endpoints  []Endpoint  `json:"endpoints,omitempty"`
 	Context    []Processor `json:"context,omitempty"`
 	Crons      []Cron      `json:"crons,omitempty"`
+	Jobs       []JobDef    `json:"jobs,omitempty"`
 	// Head is the document's head file (layouts/head.vuka.html): markup
 	// every page's <head> holds.
 	Head string `json:"head,omitempty"`
@@ -254,6 +255,19 @@ type Cron struct {
 	Do   []Op   `json:"do"`
 }
 
+// JobDef is a function the engine runs from a queue: Params are its
+// arguments in order, as an event's; Retries how many more attempts a
+// failed run gets; Timeout and Unique in seconds.
+type JobDef struct {
+	Name    string  `json:"name"`
+	Queue   string  `json:"queue,omitempty"`
+	Retries int     `json:"retries,omitempty"`
+	Timeout float64 `json:"timeout,omitempty"`
+	Unique  float64 `json:"unique,omitempty"`
+	Params  []Param `json:"params,omitempty"`
+	Do      []Op    `json:"do"`
+}
+
 // ConfigSection is a settings table the app declares: its fields' kinds
 // and defaults.
 type ConfigSection struct {
@@ -404,7 +418,7 @@ var Capabilities = []string{
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
 	"config", "titles", "push", "crons", "identity", "cache", "api", "routes",
-	"streamed", "raw",
+	"streamed", "raw", "jobs",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root
@@ -540,6 +554,16 @@ func (g *Group) Check() error {
 			return fmt.Errorf("cron %s: %w", c.Name, err)
 		}
 	}
+	jobNames := map[string]bool{}
+	for _, j := range g.App.Jobs {
+		if !identRe.MatchString(j.Name) || jobNames[j.Name] {
+			return fmt.Errorf("job %q: a name is an identifier, given once", j.Name)
+		}
+		jobNames[j.Name] = true
+		if err := checkOps(j.Do); err != nil {
+			return fmt.Errorf("job %s: %w", j.Name, err)
+		}
+	}
 	names := map[string]bool{}
 	for _, c := range g.Cases {
 		if c.Name == "" || names[c.Name] {
@@ -564,7 +588,7 @@ var Ops = []string{
 	"session_delete", "cycle", "navigate", "patch", "push_event", "result",
 	"refresh", "stream_insert", "stream_delete", "track", "sign_in",
 	"sign_out", "if", "redirect", "refuse", "respond", "read_uploads",
-	"stream", "echo",
+	"stream", "echo", "enqueue", "cancel_job", "permanent",
 }
 
 func checkOps(ops []Op) error {

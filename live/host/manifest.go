@@ -65,6 +65,9 @@ type Manifest struct {
 	// Crons are the host's functions the engine runs on a schedule
 	// (cron.go).
 	Crons []*Cron `json:"crons,omitempty"`
+	// Jobs are the host's functions the engine runs from a queue
+	// (job.go).
+	Jobs []*Job `json:"jobs,omitempty"`
 	// Forms is how the app's forms render, app-wide (form.go): ui.Config's
 	// switches and the message catalogue. Nil: the defaults.
 	Forms *FormsConfig `json:"forms,omitempty"`
@@ -233,6 +236,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		Islands    json.RawMessage   `json:"islands"`
 		Identity   *IdentityConfig   `json:"identity"`
 		Crons      []*Cron           `json:"crons"`
+		Jobs       []*Job            `json:"jobs"`
 		Forms      *FormsConfig      `json:"forms"`
 		DB         *DB               `json:"db"`
 		API        []*API            `json:"api"`
@@ -244,7 +248,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if raw.V == nil {
 		return nil, fmt.Errorf("host: manifest: missing \"v\"")
 	}
-	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Forms: raw.Forms, DB: raw.DB, API: raw.API, Raw: raw.Raw}
+	m := &Manifest{V: *raw.V, Name: raw.Name, Routes: raw.Routes, Endpoints: raw.Endpoints, ConfigFile: raw.ConfigFile, Context: raw.Context, Identity: raw.Identity, Crons: raw.Crons, Jobs: raw.Jobs, Forms: raw.Forms, DB: raw.DB, API: raw.API, Raw: raw.Raw}
 	cfg, err := decodeConfig(raw.Config)
 	if err != nil {
 		return nil, fmt.Errorf("host: manifest: %v", err)
@@ -461,6 +465,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkCrons(); err != nil {
+		return fail("%v", err)
+	}
+	if err := m.checkJobs(); err != nil { // job.go
 		return fail("%v", err)
 	}
 	if err := m.Forms.check(); err != nil { // form.go
