@@ -1,0 +1,105 @@
+{
+  "group": "mailer",
+  "capability": "jobs",
+  "doc": "Background jobs: an enqueue runs the job with its args, a failed run is retried with the attempt spent, a permanent failure is not, unique enqueues coalesce, and a pending job can be read and cancelled.",
+  "todo": ["job_list", "progress and a stop mid-run", "a lost worker's takeover (an engine test)", "the enqueuer's identity on the run"],
+  "app": {
+    "name": "mailer",
+    "store": {"runs": 0, "tries": 0, "jid": "", "j2": ""},
+    "jobs": [
+      {"name": "send", "params": [{"name": "to", "kind": "string"}], "do": [
+        {"store": "runs", "to": {"add": [{"store": "runs"}, 1]}},
+        {"publish": "jobs", "data": {"obj": {"text": {"concat": ["sent ", {"arg": "to"}, " ", {"store": "runs"}]}}}}
+      ]},
+      {"name": "flaky", "retries": 2, "do": [
+        {"if": {"eq": [{"store": "tries"}, 0]}, "then": [
+          {"store": "tries", "to": 1},
+          {"fail": "the first try goes down"}
+        ]},
+        {"publish": "jobs", "data": {"obj": {"text": {"concat": ["attempt ", {"attempt": true}]}}}}
+      ]},
+      {"name": "doomed", "retries": 3, "do": [
+        {"store": "runs", "to": {"add": [{"store": "runs"}, 1]}},
+        {"permanent": "the address is bad"}
+      ]},
+      {"name": "digest", "unique": 60, "do": [
+        {"store": "runs", "to": {"add": [{"store": "runs"}, 1]}},
+        {"publish": "jobs", "data": {"obj": {"text": {"concat": ["digest ", {"store": "runs"}]}}}}
+      ]},
+      {"name": "slow", "do": [
+        {"publish": "jobs", "data": {"obj": {"text": "slow ran"}}}
+      ]}
+    ],
+    "pages": [
+      {
+        "name": "Home", "path": "/", "subscribe": "jobs",
+        "fields": [{"name": "text", "kind": "string"}, {"name": "state", "kind": "string"}],
+        "info": [{"set": "text", "to": {"data": "text"}}],
+        "events": [
+          {"name": "Send", "params": [{"name": "to", "kind": "string"}], "do": [
+            {"enqueue": "send", "args": [{"arg": "to"}]}
+          ]},
+          {"name": "Flaky", "do": [{"enqueue": "flaky"}]},
+          {"name": "Doom", "do": [{"enqueue": "doomed", "into": "jid"}]},
+          {"name": "Digest", "do": [
+            {"enqueue": "digest", "into": "jid"},
+            {"enqueue": "digest", "into": "j2"}
+          ]},
+          {"name": "Later", "do": [{"enqueue": "slow", "delay": 60, "into": "jid"}]},
+          {"name": "Cancel", "do": [{"cancel_job": {"store": "jid"}}]},
+          {"name": "Check", "do": [
+            {"set": "state", "to": {"concat": ["state ", {"job_state": {"store": "jid"}}, " runs ", {"store": "runs"}, " same ", {"eq": [{"store": "jid"}, {"store": "j2"}]}]}}
+          ]}
+        ],
+        "markup": "<main><p class=\"t\">msg {text}</p><p class=\"s\">{state}</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "an enqueued job runs with its args",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "Send", "on": "a", "args": ["pat"]},
+        {"until": "sent pat 1", "on": "a", "timeout": 6000}
+      ]
+    },
+    {
+      "name": "a failed run is retried with the attempt spent",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "Flaky", "on": "a"},
+        {"until": "attempt 2", "on": "a", "timeout": 8000}
+      ]
+    },
+    {
+      "name": "a permanent failure is not retried",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "Doom", "on": "a"},
+        {"wait": 1500},
+        {"event": "Check", "on": "a", "contains": ["state failed runs 1"]}
+      ]
+    },
+    {
+      "name": "unique enqueues coalesce on one job",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "Digest", "on": "a"},
+        {"until": "digest 1", "on": "a", "timeout": 6000},
+        {"wait": 800},
+        {"event": "Check", "on": "a", "contains": ["runs 1 same true"]}
+      ]
+    },
+    {
+      "name": "a delayed job waits and can be cancelled",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "Later", "on": "a"},
+        {"event": "Check", "on": "a", "contains": ["state pending"]},
+        {"event": "Cancel", "on": "a"},
+        {"event": "Check", "on": "a", "contains": ["state cancelled"]}
+      ]
+    }
+  ]
+}

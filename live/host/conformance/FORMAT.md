@@ -37,6 +37,7 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `endpoints[]` | `{method, path, params, do, auth, cache, limit}`: request/response routes; `params` gives path parameters their kinds |
 | `context[]` | `{name, fields, value, personal, count}`: template variables; `value` is the expression the processor returns, `count` a store key each run adds one to |
 | `crons[]` | `{name, spec, do}` |
+| `jobs[]` | `{name, queue, retries, timeout, unique, params, do}`: queued functions the engine runs (the `jobs` cap); `params` are the job's arguments in order, as an event's; `retries` more attempts for a failed run; `timeout` and `unique` in seconds |
 | `head` | the document head file's markup (`layouts/head.vuka.html`) |
 | `errors` | error pages by status (`"404"`) or `"default"`, markup reading `status`, `statusText`, `message` |
 | `store` | the host's own memory (a module's globals), shared by every call: keys and starting values |
@@ -112,6 +113,9 @@ one key:
 | `{"respond": {"status", "json": E \| "text": E, "headers": {k: E}}}` | an endpoint's response (none: 204) |
 | `{"stream": {"status", "type": E, "headers": {k: E}, "chunks": [E…], "sse": bool}}` | an endpoint's or raw handler's streamed response (the `stream` cap): each chunk's text sent in order, as the SDK streams a generator's yields; with `sse`, each chunk one server-sent event's data, through the SDK's event-stream helper (`type` then unused) |
 | `{"echo": {"status", "headers": {k: E}}}` | a raw handler's response streaming its request's body back as it reads it, Content-Type the request's (else application/octet-stream) |
+| `{"enqueue": job, "args": [E…], "delay": seconds, "into": k}` | enqueues the job named `job` (the SDK's enqueue, the engine's `job_enqueue`); `args` its arguments, `delay` seconds from now, `into` a store key the job's id is kept under |
+| `{"cancel_job": E, "into": k}` | cancels the job whose id is E (the engine's `job_cancel`); `into` a store key for whether it was cancelled |
+| `{"permanent": msg}` | the handler raises a permanent failure: the run fails and is not retried, whatever `retries` has left |
 
 ### Expressions
 
@@ -131,6 +135,10 @@ user's record member; `""` its id) · `{"config": "section.key"}` ·
 booleans `true`/`false`, null as nothing) · `{"add": [E…]}` ·
 `{"eq": [E, E]}` · `{"not": E}` · `{"or": [E…]}` (the first truthy) ·
 `{"len": E}` · `{"obj": {k: E}}` · `{"list": [E…]}` ·
+`{"attempt": true}` (a job run's attempt, 1 the first) ·
+`{"job_state": E}` (the state of the job whose id is E, through the
+engine's `job_get`: `pending`, `running`, `done`, `failed` or
+`cancelled`; null for none) ·
 `{"append": [E, E]}` (a list with one more item) · `{"url": {"name": n,
 "args": [E…], "query": {k: E}}}` (the link to the route named `n`, its
 path parameters in order and its query, as the SDK's reverse writes it in
