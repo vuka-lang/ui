@@ -34,7 +34,7 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `layouts[]` | `{name, markup}`: markup around pages, `{children}` where the page renders; a page names its chain |
 | `components[]` | `{name, markup}`: stateless template components, `<components.Name …>` in markup (`components/<name>.vuka.html`) |
 | `guards[]` | `{name, do}`: operations run before a guarded page mounts |
-| `endpoints[]` | `{method, path, params, do, auth, cache}`: request/response routes; `params` gives path parameters their kinds |
+| `endpoints[]` | `{method, path, params, do, auth, cache, limit}`: request/response routes; `params` gives path parameters their kinds |
 | `context[]` | `{name, fields, value, personal, count}`: template variables; `value` is the expression the processor returns, `count` a store key each run adds one to |
 | `crons[]` | `{name, spec, do}` |
 | `jobs[]` | `{name, queue, retries, timeout, unique, params, do}`: queued functions the engine runs (the `jobs` cap); `params` are the job's arguments in order, as an event's; `retries` more attempts for a failed run; `timeout` and `unique` in seconds |
@@ -43,8 +43,13 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `store` | the host's own memory (a module's globals), shared by every call: keys and starting values |
 | `config[]`, `files` | settings tables `{section, fields, defaults}`; project files by name (`vuka.toml`) |
 | `users`, `identity` | the users table by id (records, `perms` the user's perms) and the identity settings (`login`, …) |
-| `api[]` | `{prefix, token_only, cors {origins, methods, headers, expose_headers, credentials, max_age}}`: API prefixes, the manifest's `api` as given |
-| `raw[]` | `{prefix, do}`: raw prefixes, the manifest's `raw`: every request under `prefix` that no page, endpoint or engine route takes, any method, its body read in chunks; `do` ends with `respond`, `stream` or `echo` |
+| `api[]` | `{prefix, token_only, cors {origins, methods, headers, expose_headers, credentials, max_age}, limit}`: API prefixes, the manifest's `api` as given |
+| `raw[]` | `{prefix, do, limit}`: raw prefixes, the manifest's `raw`: every request under `prefix` that no page, endpoint or engine route takes, any method, its body read in chunks; `do` ends with `respond`, `stream` or `echo` |
+
+A `limit` — on a page, an endpoint, an API prefix or a raw prefix — is the
+manifest's rate limit as given: `{rate, per, burst, key, events}`, the
+engine admitting `rate` (+ `burst`) requests of one client per fixed
+window of `per` and refusing the rest with 429.
 
 The **markup** is the same in every language: a host writes it as its
 pages' markup unchanged.
@@ -52,7 +57,8 @@ pages' markup unchanged.
 ### Pages
 
 `{name, path, route, markup, fields, mount, update, info, events, loads,
-on_change, subscribe, key, layouts, guards, title, crumbs, auth, cache}`.
+on_change, subscribe, key, layouts, guards, title, crumbs, auth, cache,
+limit}`.
 
 - `route`: the route's name, which links name it by (absent: its path's,
   as the engine names it: `/rooms/{room}` is `rooms.room` beside `/rooms`,

@@ -53,7 +53,7 @@ func TestAPIManifestRefuses(t *testing.T) {
 	for _, tc := range []struct{ name, from, to, want string }{
 		{"not a path", `"prefix": "/feeds"`, `"prefix": "feeds"`, `prefix "feeds" isn't a path prefix`},
 		{"twice", `"prefix": "/feeds"`, `"prefix": "/api"`, "a second api for the prefix"},
-		{"says nothing", `{"prefix": "/feeds", "cors": {"origins": ["*"]}}`, `{"prefix": "/feeds"}`, "neither token_only nor cors"},
+		{"says nothing", `{"prefix": "/feeds", "cors": {"origins": ["*"]}}`, `{"prefix": "/feeds"}`, "neither token_only, cors nor limit"},
 		{"no origins", `"origins": ["*"]`, `"origins": []`, "no origins"},
 		{"max_age", `"max_age": "10m"`, `"max_age": "soon"`, `max_age: "soon" isn't a duration`},
 		{"a page under token_only", `"prefix": "/api/", "token_only": true`, `"prefix": "/shop", "token_only": true`, "the page route /shop/{id} lies under a token-only prefix"},

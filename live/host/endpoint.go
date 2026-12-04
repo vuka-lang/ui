@@ -30,6 +30,9 @@ type Endpoint struct {
 	// Auth is what the endpoint needs of the visitor (identity.go); nil:
 	// open to everyone.
 	Auth *Gate `json:"auth,omitempty"`
+	// Limit is the endpoint's rate limit (limit.go), checked before its
+	// gate; nil: its API prefix's, else the app's.
+	Limit *Limit `json:"limit,omitempty"`
 	// Name is the endpoint's route name (routes.go): "" for the page's at
 	// its path, else its path's, which the check sets it to.
 	Name string `json:"name,omitempty"`

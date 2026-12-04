@@ -1,0 +1,423 @@
+{
+  "group": "limits",
+  "capability": "limits",
+  "doc": "Rate limits: a route's, an endpoint's or a prefix's limit admits rate (+ burst) requests of one client per fixed window and the engine refuses the rest with 429 and Retry-After before the host hears of them; counters key by the signed-in user (the client address when nobody is) or by the address alone, and a route's limit may count its live events.",
+  "todo": [
+    "the window turning over (a fresh window admits again: pinned in the engine's own tests on a fake clock)",
+    "the app-wide [server.ratelimit] default (engine-resolved configuration: pinned in the engine's own tests)"
+  ],
+  "app": {
+    "name": "limits",
+    "users": {
+      "1": {
+        "name": "Ada"
+      }
+    },
+    "identity": {
+      "login": "/login"
+    },
+    "pages": [
+      {
+        "name": "Login",
+        "path": "/login",
+        "markup": "<main><p>sign in</p></main>\n"
+      },
+      {
+        "name": "Home",
+        "path": "/",
+        "markup": "<main><p>home</p></main>\n"
+      },
+      {
+        "name": "Reports",
+        "path": "/reports",
+        "limit": {
+          "rate": 1,
+          "per": "1h"
+        },
+        "markup": "<main><p>the report</p></main>\n"
+      },
+      {
+        "name": "Clicker",
+        "path": "/clicker",
+        "limit": {
+          "rate": 3,
+          "per": "1h",
+          "events": true
+        },
+        "fields": [
+          {
+            "name": "count",
+            "kind": "int",
+            "default": 0
+          }
+        ],
+        "events": [
+          {
+            "name": "bump",
+            "do": [
+              {
+                "set": "count",
+                "to": {
+                  "add": [
+                    {
+                      "field": "count"
+                    },
+                    1
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "markup": "<main><p class=\"count\">{count}</p><button onClick={bump()}>bump</button></main>\n"
+      }
+    ],
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/login",
+        "do": [
+          {
+            "sign_in": {
+              "body": "id"
+            }
+          },
+          {
+            "respond": {
+              "status": 204
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/ping",
+        "do": [
+          {
+            "respond": {
+              "json": "pong"
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/scarce",
+        "limit": {
+          "rate": 1,
+          "per": "1h",
+          "burst": 1
+        },
+        "do": [
+          {
+            "respond": {
+              "json": "ok"
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/shared",
+        "limit": {
+          "rate": 1,
+          "per": "1h",
+          "key": "ip"
+        },
+        "do": [
+          {
+            "respond": {
+              "json": "ok"
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/mine",
+        "limit": {
+          "rate": 1,
+          "per": "1h"
+        },
+        "do": [
+          {
+            "respond": {
+              "json": "mine"
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/a",
+        "do": [
+          {
+            "respond": {
+              "json": "a"
+            }
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/b",
+        "do": [
+          {
+            "respond": {
+              "json": "b"
+            }
+          }
+        ]
+      }
+    ],
+    "api": [
+      {
+        "prefix": "/api/",
+        "limit": {
+          "rate": 2,
+          "per": "1h"
+        }
+      }
+    ],
+    "raw": [
+      {
+        "prefix": "/hooks/",
+        "limit": {
+          "rate": 1,
+          "per": "1h"
+        },
+        "do": [
+          {
+            "respond": {
+              "status": 200,
+              "text": "hook"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "an endpoint's limit",
+      "doc": "rate 1 + burst 1 admits two hits of a window; the third is a 429 with Retry-After and the message, the host never called for it; an endpoint without a limit stays open.",
+      "steps": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/scarce"
+          },
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/scarce"
+          },
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/scarce"
+          },
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          },
+          "contains": [
+            "too many requests"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/ping"
+          },
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "a page's limit",
+      "doc": "A route's limit covers its renders: the second GET of the window is a 429 with Retry-After; other routes keep their own budgets.",
+      "steps": [
+        {
+          "get": "/reports",
+          "status": 200,
+          "contains": [
+            "the report"
+          ]
+        },
+        {
+          "get": "/reports",
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          }
+        },
+        {
+          "get": "/",
+          "status": 200,
+          "contains": [
+            "home"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a prefix's shared budget",
+      "doc": "An API prefix's limit is one budget for the endpoints under it: two hits spend it whichever paths they take.",
+      "steps": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/a"
+          },
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/b"
+          },
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/a"
+          },
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a raw prefix's limit",
+      "doc": "A raw prefix's limit covers the requests the host answers whole.",
+      "steps": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hooks/pay"
+          },
+          "status": 200,
+          "contains": [
+            "hook"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hooks/pay"
+          },
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          }
+        }
+      ]
+    },
+    {
+      "name": "keyed by the client address",
+      "doc": "key \"ip\" counts the address alone: two browsers on one address share the budget.",
+      "steps": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/shared"
+          },
+          "browser": "a",
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/shared"
+          },
+          "browser": "b",
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          }
+        }
+      ]
+    },
+    {
+      "name": "keyed by the signed-in user",
+      "doc": "The default key is the signed-in user, the client address when nobody is: a user spending their budget leaves the anonymous address's untouched.",
+      "steps": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/login",
+            "json": {
+              "id": "1"
+            }
+          },
+          "browser": "a",
+          "status": 204
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/mine"
+          },
+          "browser": "a",
+          "status": 200
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/mine"
+          },
+          "browser": "a",
+          "status": 429,
+          "headers": {
+            "Retry-After": "*"
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/mine"
+          },
+          "browser": "b",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "a route's events count",
+      "doc": "A route's limit with events counts the page's live events with its renders: the mount and two events spend rate 3, the next event is refused with the message and the page keeps its state.",
+      "steps": [
+        {
+          "join": "/clicker",
+          "as": "c"
+        },
+        {
+          "event": "bump",
+          "on": "c",
+          "contains": [
+            "<p class=\"count\">1</p>"
+          ]
+        },
+        {
+          "event": "bump",
+          "on": "c",
+          "contains": [
+            "<p class=\"count\">2</p>"
+          ]
+        },
+        {
+          "event": "bump",
+          "on": "c",
+          "error": "too many requests"
+        }
+      ]
+    }
+  ]
+}

@@ -99,6 +99,20 @@ type App struct {
 type RawHandler struct {
 	Prefix string `json:"prefix"`
 	Do     []Op   `json:"do"`
+	Limit  *Limit `json:"limit,omitempty"`
+}
+
+// Limit is a route's, an endpoint's or a prefix's rate limit, as the
+// manifest has it: Rate (+ Burst) requests of one client per window of
+// Per; Key "" or "user" counts the signed-in user (the client address
+// when nobody is), "ip" the address alone; Events, on a page, counts its
+// live events too.
+type Limit struct {
+	Rate   int    `json:"rate"`
+	Per    string `json:"per,omitempty"`
+	Burst  int    `json:"burst,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Events bool   `json:"events,omitempty"`
 }
 
 // API is one of the app's API prefixes: the manifest's "api" entry a host
@@ -107,6 +121,7 @@ type API struct {
 	Prefix    string `json:"prefix"`
 	TokenOnly bool   `json:"token_only,omitempty"`
 	CORS      *CORS  `json:"cors,omitempty"`
+	Limit     *Limit `json:"limit,omitempty"`
 }
 
 // CORS is an API prefix's cross-origin settings, as the manifest has them.
@@ -158,6 +173,8 @@ type Page struct {
 	Auth string `json:"auth,omitempty"`
 	// Cache keeps the page's mount: its ttl in seconds and tags.
 	Cache *Cache `json:"cache,omitempty"`
+	// Limit is the route's rate limit.
+	Limit *Limit `json:"limit,omitempty"`
 }
 
 // Field is a state field. Kind is int, float, string, bool, any or html
@@ -235,6 +252,7 @@ type Endpoint struct {
 	Do     []Op              `json:"do"`
 	Auth   string            `json:"auth,omitempty"`
 	Cache  *Cache            `json:"cache,omitempty"`
+	Limit  *Limit            `json:"limit,omitempty"`
 }
 
 // Processor is a template variable's processor: Value is what it gives
@@ -418,7 +436,7 @@ var Capabilities = []string{
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
 	"config", "titles", "push", "crons", "identity", "cache", "api", "routes",
-	"streamed", "raw", "jobs",
+	"streamed", "raw", "jobs", "limits",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root

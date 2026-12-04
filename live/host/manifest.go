@@ -105,6 +105,9 @@ type Route struct {
 	// Auth is what the route's page needs of the visitor (identity.go),
 	// checked before its guards; nil: open to everyone.
 	Auth *Gate `json:"auth,omitempty"`
+	// Limit is the route's rate limit (limit.go), checked before its gate;
+	// nil: the app's, if it has one.
+	Limit *Limit `json:"limit,omitempty"`
 }
 
 // Component is a host component: its template, the fields of its state,
@@ -480,6 +483,9 @@ func (m *Manifest) Check() error {
 		return fail("%v", err)
 	}
 	if err := m.checkRaw(); err != nil { // stream.go
+		return fail("%v", err)
+	}
+	if err := m.checkLimits(); err != nil { // limit.go
 		return fail("%v", err)
 	}
 	if err := m.checkTokens(); err != nil { // tokens.go

@@ -39,6 +39,9 @@ type Raw struct {
 	// Prefix covers its path and every path under it ("/hooks/": /hooks
 	// and /hooks/…; "/": every path).
 	Prefix string `json:"prefix"`
+	// Limit is the prefix's rate limit (limit.go); nil: a covering API
+	// prefix's, else the app's.
+	Limit *Limit `json:"limit,omitempty"`
 }
 
 // Covers reports whether the request path p lies under the prefix.
