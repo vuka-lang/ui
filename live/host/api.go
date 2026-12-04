@@ -32,6 +32,10 @@ type API struct {
 	// CORS lets other origins call the routes under the prefix
 	// (web.CORS); nil: same-origin only.
 	CORS *CORS `json:"cors,omitempty"`
+	// Limit is the prefix's rate limit (limit.go): one budget shared by
+	// the endpoints and raw requests under it, unless one declares its
+	// own. Nil: the app's, if it has one.
+	Limit *Limit `json:"limit,omitempty"`
 }
 
 // CORS is an API's "cors": web.CORSConfig, with its defaults.
@@ -117,8 +121,8 @@ func (m *Manifest) checkAPI() error {
 			return fmt.Errorf("%s: a second api for the prefix", at)
 		}
 		seen[base] = true
-		if !a.TokenOnly && a.CORS == nil {
-			return fmt.Errorf("%s: neither token_only nor cors: an api says one of them", at)
+		if !a.TokenOnly && a.CORS == nil && a.Limit == nil {
+			return fmt.Errorf("%s: neither token_only, cors nor limit: an api says one of them", at)
 		}
 		if c := a.CORS; c != nil {
 			if len(c.Origins) == 0 {
