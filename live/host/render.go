@@ -62,6 +62,7 @@ type renderer struct {
 
 	cvars map[string]*ContextVar // the template variables a path may read (context.go)
 	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
+	fail  *error                 // the render's deferred failure (a failed context call in development), shared by its renderers
 
 	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 	// the instance's streams, and the batch each stream node rendered,
@@ -80,6 +81,9 @@ func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
 	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
 	for i := range t.D {
 		v, err := r.dyn(&t.D[i])
+		if err == nil && r.fail != nil && *r.fail != nil {
+			err = *r.fail
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -104,11 +108,14 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		if d.Esc == EscHTML || d.raw {
 			return r.htmlValue(d)
 		}
-		s, err := text(r.path(d.P))
-		if err != nil {
-			return nil, &RenderError{"value " + strings.Join(d.P, "."), err}
+		v, err := r.strictValue(d.P)
+		if err == nil {
+			var s string
+			if s, err = text(v); err == nil {
+				return escape(d.hc, s)
+			}
 		}
-		return escape(d.hc, s)
+		return nil, &RenderError{d.label("value " + strings.Join(d.P, ".")), err}
 	case TCat:
 		if d.Merge != "" {
 			s, err := r.catMerge(d)
@@ -126,13 +133,13 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		}
 		var b strings.Builder
 		for _, o := range d.Parts {
-			v, err := r.operandValue(o)
+			v, err := r.strictOperandValue(o)
 			if err != nil {
-				return nil, &RenderError{"concat", err}
+				return nil, &RenderError{d.label("concat"), err}
 			}
 			s, err := text(v)
 			if err != nil {
-				return nil, &RenderError{"concat", err}
+				return nil, &RenderError{d.label("concat"), err}
 			}
 			b.WriteString(s)
 		}
@@ -333,6 +340,102 @@ func (r *renderer) path(p Path) any {
 		}
 	}
 	return lookup(r.state, p)
+}
+
+// label is the node's render-error name: what, plus the template
+// position the node carries ("file:line", the IR's "at"), when it does.
+func (d *Dyn) label(what string) string {
+	if d.At == "" {
+		return what
+	}
+	return what + " (" + d.At + ")"
+}
+
+// strictValue is the value p names for a rendered value: resolution as
+// path's, but below its root a segment that reads a member of a string,
+// number or boolean, a member an object doesn't have, or a named member
+// of a list is an error — a rendered spot never goes silently empty on a
+// mistyped member. Null still reads (and renders) as nothing: null is the
+// host's explicit "no value", absence is a mistake. Conditions, loop
+// sources, keys and event arguments keep path's null semantics.
+func (r *renderer) strictValue(p Path) (any, error) {
+	if p[0] == CtxName {
+		// the engine's built-in: ctx.user's record fields are the host's
+		// users loader's, free-form, so an absent one reads as nothing
+		return r.path(p), nil
+	}
+	for i := len(r.vars) - 1; i >= 0; i-- {
+		if r.vars[i].name == p[0] {
+			return strictLookup(r.vars[i].item, p[1:], p[0])
+		}
+	}
+	if v := r.cvars[p[0]]; v != nil && r.ctx != nil {
+		if _, inState := r.state[p[0]]; !inState || r.page != nil {
+			return strictLookup(r.contextVar(v), p[1:], p[0])
+		}
+	}
+	if v, ok := r.state[p[0]]; ok {
+		return strictLookup(v, p[1:], p[0])
+	}
+	return lookup(r.state, p), nil
+}
+
+// strictOperandValue is operandValue with strictValue's member reads:
+// a concat's parts.
+func (r *renderer) strictOperandValue(o Operand) (any, error) {
+	if o.X == nil && o.El == nil && !o.IsLit && len(o.P) > 0 {
+		return r.strictValue(o.P)
+	}
+	return r.operandValue(o)
+}
+
+// strictLookup is lookup from the named root, erring on member reads of
+// what has no such member (strictValue above).
+func strictLookup(v any, p Path, walked string) (any, error) {
+	for _, seg := range p {
+		switch x := normalNumber(v).(type) {
+		case nil:
+			return nil, nil
+		case map[string]any:
+			e, ok := x[seg]
+			if !ok {
+				return nil, fmt.Errorf("%s is an object with no member %q%s", walked, seg, didYouMean(seg, keys(x)))
+			}
+			v = e
+		case string, float64, bool:
+			return nil, fmt.Errorf("%s is %s (%s), which has no member %q", walked, jsonType(x), preview(x), seg)
+		case []any:
+			i, err := strconv.Atoi(seg)
+			if err != nil {
+				return nil, fmt.Errorf("%s is a list, which has no member %q", walked, seg)
+			}
+			if i < 0 || i >= len(x) {
+				v = nil
+			} else {
+				v = x[i]
+			}
+		default:
+			v = lookup(v, Path{seg})
+		}
+		walked += "." + seg
+	}
+	return v, nil
+}
+
+// preview is a value as a render error shows it: its text, quoted for a
+// string, cut short when long.
+func preview(v any) string {
+	s, err := text(v)
+	if err != nil {
+		return "?"
+	}
+	if len(s) > 40 {
+		s = s[:40] + "…"
+	}
+	if _, ok := normalNumber(v).(string); ok {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 // lookup is the value at p in v: an object's member, a list's element by
@@ -599,7 +702,8 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		st[PageRoot] = n.page
 	}
 	got := map[string]any{} // the render's variables, read once
-	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, events: n.events}
+	var fail error
+	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, fail: &fail, events: n.events}
 	if n.def != nil {
 		r.sigs = n.def.signals
 	}
@@ -613,7 +717,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(ctx, n.layouts, t, st, n.id, got)
+	return wrapLayouts(ctx, n.layouts, t, st, n.id, got, &fail)
 }
 
 func (n *node) RootTag() int {

@@ -133,7 +133,7 @@ func TestRenderLists(t *testing.T) {
 				{"t":"v","p":["title"],"esc":"text"}]}}]}}]}`)
 	st := state(t, `{"on":false,"title":"T","groups":[
 		{"id":1,"name":"g1","items":[{"sku":"a"},{"sku":"b"}]},
-		{"id":"two","name":"g2","items":[{"sku":"c"},{"nosku":true}]}]}`)
+		{"id":"two","name":"g2","items":[{"sku":"c"},{"sku":null,"nosku":true}]}]}`)
 	tr, err := host.Render(ir, st, "")
 	if err != nil {
 		t.Fatal(err)

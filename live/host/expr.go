@@ -594,12 +594,16 @@ func (r *renderer) catClasses(d *Dyn) (string, error) {
 // htmlValue renders a v node writing markup: a field of kind html's
 // string, as is.
 func (r *renderer) htmlValue(d *Dyn) (any, error) {
-	switch v := r.path(d.P).(type) {
+	v, err := r.strictValue(d.P)
+	if err != nil {
+		return nil, &RenderError{d.label("value " + strings.Join(d.P, ".")), err}
+	}
+	switch v := v.(type) {
 	case nil:
 		return "", nil
 	case string:
 		return v, nil
 	default:
-		return nil, &RenderError{"value " + strings.Join(d.P, "."), fmt.Errorf("markup is a string, not %s", jsonType(v))}
+		return nil, &RenderError{d.label("value " + strings.Join(d.P, ".")), fmt.Errorf("markup is a string, not %s", jsonType(v))}
 	}
 }

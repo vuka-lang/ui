@@ -249,10 +249,10 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 
 // wrapLayouts renders page in ls, innermost first: each layout's tree,
 // its slot the tree inside it; got is the render's variables read so far.
-func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any) (*ui.Tree, error) {
+func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any, fail *error) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
-		r := &renderer{id: id, state: state, page: t, ctx: ctx, cvars: ls[i].vars, got: got}
+		r := &renderer{id: id, state: state, page: t, ctx: ctx, cvars: ls[i].vars, got: got, fail: fail}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
 			return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)

@@ -189,9 +189,15 @@ var errUnsafeMove = errors.New("a URL a script mustn't load")
 // devDropped logs, in development (VUKA_ENV=development, VUKA_DEV=1,
 // under vuka run), what a result pushed and the engine dropped.
 func devDropped(format string, args ...any) {
-	if os.Getenv("VUKA_ENV") == "development" || os.Getenv("VUKA_DEV") == "1" || os.Getenv("VUKA_DEV_DIR") != "" {
+	if development() {
 		log.Printf(format, args...)
 	}
+}
+
+// development reports whether the app runs in development (VUKA_ENV=
+// development, VUKA_DEV=1, under vuka run).
+func development() bool {
+	return os.Getenv("VUKA_ENV") == "development" || os.Getenv("VUKA_DEV") == "1" || os.Getenv("VUKA_DEV_DIR") != ""
 }
 
 // checkPushedOp checks one op of a result's js: [name, {args}], an op the

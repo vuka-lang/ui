@@ -78,6 +78,18 @@ func (d Dyn) MarshalJSON() ([]byte, error) {
 	if d.T == TIsland && d.Island != nil {
 		return d.Island.marshal(d.Children)
 	}
+	if d.T == TFor && d.Key != nil && len(d.Key) == 0 {
+		// "key": [] (the item keys itself) survives the round trip,
+		// which omitempty would drop
+		return json.Marshal(struct {
+			T    string `json:"t"`
+			Over Path   `json:"over"`
+			As   string `json:"as"`
+			Key  Path   `json:"key"`
+			Tree *Tree  `json:"tree"`
+			At   string `json:"at,omitempty"`
+		}{d.T, d.Over, d.As, d.Key, d.Tree, d.At})
+	}
 	if d.T != TCall {
 		return json.Marshal(dynJSON(d))
 	}
@@ -367,8 +379,8 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	for name, o := range d.Bind {
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, of: r.of, def: r.def, host: r.host}
-	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host}
+	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail}
 	return inner.tree(d.tpl.IR)
 }
 

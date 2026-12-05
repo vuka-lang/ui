@@ -84,6 +84,7 @@ type Dyn struct {
 	T     string    `json:"t"`
 	P     Path      `json:"p,omitempty"`
 	Esc   string    `json:"esc,omitempty"`
+	At    string    `json:"at,omitempty"` // "file:line": the node's template position, named in render errors
 	Parts []Operand `json:"parts,omitempty"`
 	C     *Cond     `json:"c,omitempty"`
 	Then  *Tree     `json:"then,omitempty"`
@@ -311,10 +312,10 @@ func decodeTree(data []byte, at string) (*Tree, error) {
 
 // nodeFields are each node type's fields, the required first.
 var nodeFields = map[string]struct{ required, optional []string }{
-	TValue:    {[]string{"t", "p", "esc"}, nil},
-	TCat:      {[]string{"t", "parts"}, nil},
+	TValue:    {[]string{"t", "p", "esc"}, []string{"at"}},
+	TCat:      {[]string{"t", "parts"}, []string{"at"}},
 	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key"}},
+	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at"}},
 	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
 	TSlot:     {[]string{"t"}, nil},
@@ -354,6 +355,12 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 		return nil
 	}
+	optAt := func() error {
+		if a, ok := m["at"]; ok && !isNull(a) {
+			return str("at", &d.At)
+		}
+		return nil
+	}
 	switch d.T {
 	case TValue:
 		if d.P, err = decodePath(m["p"], at+".p"); err != nil {
@@ -364,6 +371,9 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 		if d.Esc != EscText && d.Esc != EscAttr && d.Esc != EscHTML {
 			return fmt.Errorf("%s.esc: %q, not text, attr or html", at, d.Esc)
+		}
+		if err := optAt(); err != nil {
+			return err
 		}
 	case TCat:
 		if d.Parts, err = decodeOperands(m["parts"], at+".parts"); err != nil {
@@ -381,6 +391,9 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			if o.If != nil && !d.Classes {
 				return fmt.Errorf("%s.parts[%d]: a part with a condition (if) is a class list's: the cat has classes", at, i)
 			}
+		}
+		if err := optAt(); err != nil {
+			return err
 		}
 	case TIf:
 		c, err := decodeCond(m["c"], at+".c")
@@ -410,11 +423,14 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			return fmt.Errorf("%s.as: ctx is the engine's template built-in (ctx.user, ctx.can(\"perm\")), so no loop's item takes its name: name the item otherwise", at)
 		}
 		if k, ok := m["key"]; ok && !isNull(k) {
-			if d.Key, err = decodePath(k, at+".key"); err != nil {
+			if d.Key, err = decodeItemKey(k, at+".key"); err != nil {
 				return err
 			}
 		}
 		if d.Tree, err = decodeTree(m["tree"], at+".tree"); err != nil {
+			return err
+		}
+		if err := optAt(); err != nil {
 			return err
 		}
 	case TSend, TSubmit:
@@ -483,6 +499,19 @@ func decodePath(raw json.RawMessage, at string) (Path, error) {
 		}
 	}
 	return p, nil
+}
+
+// decodeItemKey is a for's key: a path relative to the item, or [] —
+// present and empty — for the item itself (key={it}, a list of scalars).
+func decodeItemKey(raw json.RawMessage, at string) (Path, error) {
+	var p Path
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, fmt.Errorf("%s: a path is a list of strings: %v", at, err)
+	}
+	if len(p) == 0 {
+		return Path{}, nil
+	}
+	return decodePath(raw, at)
 }
 
 func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {

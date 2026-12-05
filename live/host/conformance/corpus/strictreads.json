@@ -1,0 +1,47 @@
+{
+  "group": "strictreads",
+  "capability": "context",
+  "dev": true,
+  "doc": "Rendered values are strict about member reads: a member of a scalar loop item and a member an object doesn't have fail the render with an error naming the path and the value, never a silent empty spot; reading through an explicit null still renders as nothing.",
+  "app": {
+    "name": "strictreads",
+    "context": [
+      {"name": "items", "fields": ["all"], "value": {"obj": {"all": ["Alpha", "Beta"]}}},
+      {"name": "profile", "fields": ["user"], "value": {"obj": {"user": {"obj": {"name": "Ann", "title": null}}}}}
+    ],
+    "pages": [
+      {
+        "name": "Scalars", "path": "/",
+        "markup": "<main>\n  <ul>\n    for _, item := range items.all {\n      <li key={item}>{item.name}</li>\n    }\n  </ul>\n</main>\n"
+      },
+      {
+        "name": "Member", "path": "/member",
+        "markup": "<main><p class=\"who\">{profile.user.nmae}</p></main>\n"
+      },
+      {
+        "name": "Null", "path": "/null",
+        "markup": "<main><p class=\"title\">{profile.user.title}</p></main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a member read of a scalar item fails loud",
+      "steps": [
+        {"get": "/", "status": 500, "contains": ["item.name", "a string"]}
+      ]
+    },
+    {
+      "name": "a missing member read fails loud",
+      "steps": [
+        {"get": "/member", "status": 500, "contains": ["nmae", "no member"]}
+      ]
+    },
+    {
+      "name": "an explicit null renders as nothing",
+      "steps": [
+        {"get": "/null", "status": 200, "contains": ["<p class=\"title\"></p>"]}
+      ]
+    }
+  ]
+}
