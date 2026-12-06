@@ -80,7 +80,8 @@
       "name": "ownership: signed out, user.id binds NULL and matches nothing",
       "steps": [
         {"join": "/", "as": "a"},
-        {"event": "mine", "on": "a", "args": [1], "contains": ["1:One:open"]}
+        {"event": "mine", "on": "a", "args": [1]},
+        {"get": "/", "status": 200, "contains": ["1:One:open"]}
       ]
     },
     {
