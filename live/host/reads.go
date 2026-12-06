@@ -301,6 +301,13 @@ func (c *Component) checkMount(at string) error {
 // are all named: a first word other than SELECT or WITH, a second
 // statement after a ;, a ? or $1 placeholder, an unterminated quote.
 func ParseSQL(sql string) ([]SQLPart, error) {
+	return parseSQL(sql, false)
+}
+
+// parseSQL is ParseSQL (write false) and ParseWriteSQL (write true,
+// writes.go): one scanner, the statement's first word and a write's
+// RETURNING judged by mode.
+func parseSQL(sql string, write bool) ([]SQLPart, error) {
 	var parts []SQLPart
 	var text strings.Builder
 	flush := func() {
@@ -388,12 +395,18 @@ func ParseSQL(sql string) ([]SQLPart, error) {
 			ended = true
 			i++
 			continue
-		case first == "" && identByte(c, false):
+		case identByte(c, false):
 			j := i
 			for j < len(sql) && identByte(sql[j], true) {
 				j++
 			}
-			first = strings.ToLower(sql[i:j])
+			w := strings.ToLower(sql[i:j])
+			if first == "" {
+				first = w
+			}
+			if write && w == "returning" {
+				return nil, fmt.Errorf("RETURNING at byte %d: a write returns no rows (reread a read for the new ones)", i)
+			}
 			text.WriteString(sql[i:j])
 			i = j
 			continue
@@ -402,12 +415,22 @@ func ParseSQL(sql string) ([]SQLPart, error) {
 		i++
 	}
 	flush()
+	if write {
+		switch first {
+		case "insert", "update", "delete":
+		case "":
+			return nil, fmt.Errorf("empty: a write is an INSERT, UPDATE or DELETE")
+		default:
+			return nil, fmt.Errorf("%s: a write is an INSERT, UPDATE or DELETE; a query is a read's (reads)", strings.ToUpper(first))
+		}
+		return parts, nil
+	}
 	switch first {
 	case "select", "with":
 	case "":
 		return nil, fmt.Errorf("empty: a read is a SELECT")
 	default:
-		return nil, fmt.Errorf("%s: a read is a SELECT (or WITH … SELECT); writes are the host's", strings.ToUpper(first))
+		return nil, fmt.Errorf("%s: a read is a SELECT (or WITH … SELECT); a mutation is a write's (writes)", strings.ToUpper(first))
 	}
 	return parts, nil
 }

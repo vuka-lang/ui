@@ -135,6 +135,9 @@ type Component struct {
 	// Mount, when set, its mount without the host (reads.go).
 	Reads []*Read      `json:"reads,omitempty"`
 	Mount *EngineMount `json:"mount,omitempty"`
+	// Writes are mutations the engine runs in their events' place
+	// (writes.go).
+	Writes []*Write `json:"writes,omitempty"`
 
 	events      map[string]bool
 	urls        []urlField                  // the fields bound from the URL, by name
@@ -301,6 +304,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			// reads.go
 			Reads []*Read      `json:"reads"`
 			Mount *EngineMount `json:"mount"`
+			// writes.go
+			Writes []*Write `json:"writes"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -309,7 +314,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Reads: c.Reads, Mount: c.Mount}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -479,6 +484,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkReads(); err != nil { // reads.go
 		return fail("%v", err)
 	}
+	if err := m.checkWrites(); err != nil { // writes.go
+		return fail("%v", err)
+	}
 	if err := m.checkAPI(); err != nil { // api.go
 		return fail("%v", err)
 	}
@@ -513,6 +521,24 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			return fmt.Errorf("%s.events: %s twice", at, e)
 		}
 		c.events[e] = true
+	}
+	writes := map[string]bool{}
+	for i, w := range c.Writes {
+		wat := fmt.Sprintf("%s.writes[%d]", at, i)
+		if w == nil {
+			return fmt.Errorf("%s: null", wat)
+		}
+		if !isIdent(w.Name) {
+			return fmt.Errorf("%s.name: %q isn't a write's name: a letter or _, then letters, digits and _", wat, w.Name)
+		}
+		if writes[w.Name] {
+			return fmt.Errorf("%s (%s): a second write named %s", wat, w.Name, w.Name)
+		}
+		writes[w.Name] = true
+		if c.events[w.Name] {
+			return fmt.Errorf("%s (%s): the host takes an event %s too (events): a write's event is the engine's alone", wat, w.Name, w.Name)
+		}
+		c.events[w.Name] = true // the IR binds it like any event
 	}
 	params := map[string]string{}
 	c.urls = nil

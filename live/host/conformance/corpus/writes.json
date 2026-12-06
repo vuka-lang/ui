@@ -1,0 +1,103 @@
+{
+  "group": "writes",
+  "capability": "writes",
+  "doc": "Engine-run writes: a declared mutation takes its event with no host call — its parameters bound from the event's arguments, a submit's form, the visitor and the URL, never spliced into the SQL — and its reread shows the new rows in the event's reply. A visitor parameter keeps ownership in the WHERE clause: signed out, user.id binds NULL and matches nothing.",
+  "todo": [
+    "reads-only coverage (engine mount, one-row loads, config parameters) as its own group",
+    "a URL-bound field parameter and a config parameter of a write",
+    "a write on a cached page purging by tag"
+  ],
+  "app": {
+    "name": "writes",
+    "db": {
+      "seed": [
+        "create table orders(id integer primary key, title text not null, status text not null default 'open', owner text)",
+        "insert into orders(id, title, status, owner) values (1, 'One', 'open', 'u1')",
+        "insert into orders(id, title, status, owner) values (2, 'Two', 'open', null)"
+      ]
+    },
+    "users": {
+      "u1": {"name": "Ada"}
+    },
+    "identity": {"login": "/login"},
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/login",
+        "do": [{"sign_in": {"body": "id"}}]
+      }
+    ],
+    "pages": [
+      {
+        "name": "Board",
+        "path": "/",
+        "fields": [
+          {
+            "name": "rows",
+            "kind": "any",
+            "query": {"sql": "select id, title, status from orders order by id"}
+          }
+        ],
+        "writes": [
+          {
+            "name": "archive",
+            "sql": "update orders set status = 'done' where id = :id",
+            "params": {"id": {"arg": 0}},
+            "reread": ["rows"]
+          },
+          {
+            "name": "mine",
+            "sql": "update orders set status = 'done' where id = :id and owner = :me",
+            "params": {"id": {"arg": 0}, "me": {"visitor": "user.id"}},
+            "reread": ["rows"]
+          },
+          {
+            "name": "add",
+            "sql": "insert into orders(title, owner) values (:title, :me)",
+            "params": {"title": {"form": "title"}, "me": {"visitor": "id"}},
+            "reread": ["rows"]
+          }
+        ],
+        "markup": "<main>\n  for _, o := range rows {\n    <p class=\"row\">{o.id}:{o.title}:{o.status}</p>\n    <button class=\"a\" onClick={archive(o.id)}>archive</button>\n    <button class=\"m\" onClick={mine(o.id)}>mine</button>\n  }\n  <form onSubmit={add}>\n    <input name=\"title\"/>\n    <button>add</button>\n  </form>\n</main>\n"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the page lists the queried rows",
+      "steps": [
+        {"get": "/", "status": 200, "contains": ["1:One:open", "2:Two:open"]}
+      ]
+    },
+    {
+      "name": "an event's write runs and its reread shows it",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "archive", "on": "a", "args": [2], "contains": ["1:One:open", "2:Two:done"]}
+      ]
+    },
+    {
+      "name": "ownership: signed out, user.id binds NULL and matches nothing",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "mine", "on": "a", "args": [1]},
+        {"get": "/", "status": 200, "contains": ["1:One:open"]}
+      ]
+    },
+    {
+      "name": "ownership: the signed-in visitor's row is written",
+      "steps": [
+        {"request": {"method": "POST", "path": "/login", "json": {"id": "u1"}}, "status": 204},
+        {"join": "/", "as": "a"},
+        {"event": "mine", "on": "a", "args": [1], "contains": ["1:One:done"]}
+      ]
+    },
+    {
+      "name": "a form's insert, its fields bound by name",
+      "steps": [
+        {"join": "/", "as": "a"},
+        {"event": "add", "on": "a", "form": {"title": ["Three"]}, "contains": ["3:Three:open"]}
+      ]
+    }
+  ]
+}

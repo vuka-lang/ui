@@ -86,6 +86,10 @@ type App struct {
 	// (the identity capability): each a record with optional "perms".
 	Users    map[string]map[string]any `json:"users,omitempty"`
 	Identity map[string]any            `json:"identity,omitempty"`
+	// DB is the app's database: an SQLite file (app.db beside the app) the
+	// host creates and seeds at startup, declares as its [db], and runs
+	// its pages' queries and writes against.
+	DB *DBApp `json:"db,omitempty"`
 	// API declares path prefixes other clients call: token-only routes
 	// and CORS (the manifest's "api", as given).
 	API []API `json:"api,omitempty"`
@@ -134,6 +138,46 @@ type CORS struct {
 	MaxAge        string   `json:"max_age,omitempty"`
 }
 
+// DBApp is the app's database: the statements seeding it, run in order on
+// a fresh file.
+type DBApp struct {
+	Seed []string `json:"seed"`
+}
+
+// Query is a field's declared read (the manifest's "reads"): the engine
+// fills the field with its rows — every row, or with One the first or
+// null. Params gives each :name placeholder its source; a placeholder
+// not named binds the URL field of its name.
+type Query struct {
+	SQL    string            `json:"sql"`
+	Params map[string]Source `json:"params,omitempty"`
+	One    bool              `json:"one,omitempty"`
+}
+
+// WriteDef is a page's declared write (the manifest's "writes"): a
+// mutation the engine runs when the event of its name fires, then its
+// Reread queries, with no host call.
+type WriteDef struct {
+	Name   string            `json:"name"`
+	SQL    string            `json:"sql"`
+	Params map[string]Source `json:"params,omitempty"`
+	Reread []string          `json:"reread,omitempty"`
+}
+
+// Source is a query's or a write's parameter source, one of: Arg, the
+// event's argument at that position (writes only); Form, a field of the
+// submit's form (writes only); Field, a URL-bound field (Default its
+// value when the URL leaves it out); Visitor ("id", "user.id",
+// "values.<key>"); Config, a dotted settings key.
+type Source struct {
+	Arg     *int   `json:"arg,omitempty"`
+	Form    string `json:"form,omitempty"`
+	Field   string `json:"field,omitempty"`
+	Default any    `json:"default,omitempty"`
+	Visitor string `json:"visitor,omitempty"`
+	Config  string `json:"config,omitempty"`
+}
+
 // Page is a live page: a route, its component's state, handlers and
 // markup.
 type Page struct {
@@ -152,6 +196,9 @@ type Page struct {
 	Info   []Op `json:"info,omitempty"`
 	// Events are the page's events, by the name its markup sends.
 	Events []Event `json:"events,omitempty"`
+	// Writes are the page's declared writes (the app's db), each taking
+	// the event of its name.
+	Writes []WriteDef `json:"writes,omitempty"`
 	// Loads are the deferred groups' loaders, by group.
 	Loads map[string][]Op `json:"loads,omitempty"`
 	// OnChange, when set, runs after each bound field's write.
@@ -205,6 +252,9 @@ type Field struct {
 	Accept     string `json:"accept,omitempty"`
 	MaxSize    int64  `json:"max_size,omitempty"`
 	MaxEntries int    `json:"max_entries,omitempty"`
+	// Query, on a field of kind any, is the declared read that fills it
+	// (the app's db).
+	Query *Query `json:"query,omitempty"`
 }
 
 // Event is one of a page's events: its arguments, in order, and its
@@ -436,7 +486,7 @@ var Capabilities = []string{
 	"components", "kit", "signals", "bind", "form_errors", "deferred", "streams",
 	"presence", "uploads", "flash", "error_pages", "sessions", "context",
 	"config", "titles", "push", "crons", "identity", "cache", "api", "routes",
-	"streamed", "raw", "jobs", "limits",
+	"streamed", "raw", "jobs", "limits", "writes",
 }
 
 // Load reads every group of fsys's corpus/*.json (or *.json at its root
@@ -525,6 +575,14 @@ func (g *Group) Check() error {
 			if !slices.Contains(fieldKinds, f.Kind) {
 				return fmt.Errorf("page %s: field %s: kind %q isn't one of %v", p.Name, f.Name, f.Kind, fieldKinds)
 			}
+			if f.Query != nil {
+				if f.Kind != "any" {
+					return fmt.Errorf("page %s: field %s: a query fills a field of kind any, not %s", p.Name, f.Name, f.Kind)
+				}
+				if g.App.DB == nil {
+					return fmt.Errorf("page %s: field %s: a query needs the app's db", p.Name, f.Name)
+				}
+			}
 		}
 		events := map[string]bool{}
 		for _, e := range p.Events {
@@ -534,6 +592,15 @@ func (g *Group) Check() error {
 			events[e.Name] = true
 			if err := checkOps(e.Do); err != nil {
 				return fmt.Errorf("page %s: event %s: %w", p.Name, e.Name, err)
+			}
+		}
+		for _, w := range p.Writes {
+			if !identRe.MatchString(w.Name) || events[w.Name] {
+				return fmt.Errorf("page %s: write %q: a name is an identifier, given once, and no event's", p.Name, w.Name)
+			}
+			events[w.Name] = true
+			if g.App.DB == nil {
+				return fmt.Errorf("page %s: write %s: a write needs the app's db", p.Name, w.Name)
 			}
 		}
 		for what, ops := range map[string][]Op{"mount": p.Mount, "update": p.Update, "info": p.Info, "on_change": p.OnChange} {
