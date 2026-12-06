@@ -41,6 +41,7 @@ over HTTP and the live socket, and reports each case's pass or failure.
 | `head` | the document head file's markup (`layouts/head.vuka.html`) |
 | `errors` | error pages by status (`"404"`) or `"default"`, markup reading `status`, `statusText`, `message` |
 | `store` | the host's own memory (a module's globals), shared by every call: keys and starting values |
+| `db` | `{seed: [sql…]}`: the app's database — an SQLite file (`app.db` beside the app) the host creates fresh and seeds with the statements in order, declares as its `[db]`, and runs its pages' `query` fields and `writes` against |
 | `config[]`, `files` | settings tables `{section, fields, defaults}`; project files by name (`vuka.toml`) |
 | `users`, `identity` | the users table by id (records, `perms` the user's perms) and the identity settings (`login`, …) |
 | `api[]` | `{prefix, token_only, cors {origins, methods, headers, expose_headers, credentials, max_age}, limit}`: API prefixes, the manifest's `api` as given |
@@ -56,9 +57,9 @@ pages' markup unchanged.
 
 ### Pages
 
-`{name, path, route, markup, fields, mount, update, info, events, loads,
-on_change, subscribe, key, layouts, guards, title, crumbs, auth, cache,
-limit}`.
+`{name, path, route, markup, fields, mount, update, info, events, writes,
+loads, on_change, subscribe, key, layouts, guards, title, crumbs, auth,
+cache, limit}`.
 
 - `route`: the route's name, which links name it by (absent: its path's,
   as the engine names it: `/rooms/{room}` is `rooms.room` beside `/rooms`,
@@ -79,6 +80,17 @@ limit}`.
 - `events[]`: `{name, params, do}` — `params` `[{name, kind}]` are the
   event's arguments in order; `form` in place of `params` makes it a
   form's submit taking the form's fields.
+- `writes[]`: `{name, sql, params, reread}` — the page's declared writes
+  (engine-run; the app's `db`), each taking the event of its name with no
+  host call: one `INSERT`, `UPDATE` or `DELETE` whose `:name` placeholders
+  bind from `params`, then the reads `reread` names run again. A field of
+  kind `any` may declare `query: {sql, params, one}`, the declared read
+  that fills it (`params` as a write's, without `arg`/`form`; a
+  placeholder not named binds the URL field of its name). A parameter
+  source is one of `{"arg": N}` (the event's argument at that position),
+  `{"form": f}` (a submit's form field), `{"field": f, "default"?: v}` (a
+  URL-bound field), `{"visitor": "id" | "user.id" | "values.<key>"}` or
+  `{"config": "section.key"}`.
 - `subscribe`: the topic template (`"room:{room}"`), re-expanded as the
   page's fields change; `key`: the shared broadcast key (`""` shared by
   URL and state).
