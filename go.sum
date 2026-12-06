@@ -100,6 +100,8 @@ github.com/vuka-lang/vuka/v2 v2.27.0 h1:FgRKVWBK2RMrol9whazAWyogpf1xMfmTwjtd7u5z
 github.com/vuka-lang/vuka/v2 v2.27.0/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
 github.com/vuka-lang/vuka/v2 v2.28.0 h1:TxFE1ePoAcIdPwK+bbFzr69G98o4t8qs/9r0PuZ1Gss=
 github.com/vuka-lang/vuka/v2 v2.28.0/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
+github.com/vuka-lang/vuka/v2 v2.28.2 h1:HBroKP+ibllHd1R2Umu+GGLijYGH9uvX6Iygf8gatYM=
+github.com/vuka-lang/vuka/v2 v2.28.2/go.mod h1:rH7t5WrQ8buhdC6tJV7hCjf24XguTCEikr86umiXU+w=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/net v0.61.0 h1:RR+6j/BTBCrggOLugxa+66R8FvoN6MHlzDlZIbN9YFw=
