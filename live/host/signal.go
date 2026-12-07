@@ -62,6 +62,9 @@ type Expr struct {
 	// Link is a url expression, a link to a route by name (routes.go):
 	// the server's to evaluate.
 	Link *Link
+	// Call is a call expression, a function of the host's run where the
+	// template renders (call.go): the server's to evaluate.
+	Call *CallExpr
 }
 
 // exprOps are an Expr's operations by their operand count; the runtime's
@@ -280,12 +283,18 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then")
 	if err != nil {
 		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}
 	x := &Expr{}
 	switch {
+	case m["call"] != nil:
+		if x.Call, err = decodeCall(m, at); err != nil {
+			return nil, err
+		}
+	case m["then"] != nil:
+		return nil, fmt.Errorf("%s: then is a call's", at)
 	case m["url"] != nil:
 		if x.Link, err = decodeLink(m, at); err != nil {
 			return nil, err
@@ -379,6 +388,8 @@ func (d *Dyn) checkChain(at string, tk *tokenizer, sc *scope) error {
 
 func checkExpr(x *Expr, at string, sc *scope) error {
 	switch {
+	case x.Call != nil:
+		return checkCall(x.Call, at, sc)
 	case x.Link != nil:
 		return checkLink(x.Link, at, sc)
 	case x.Op == "can":
@@ -537,6 +548,12 @@ func (r *renderer) ref(p Path) map[string]any {
 // value of the server's as a literal, an operation as ["op", …].
 func (r *renderer) exprJSON(x *Expr) (any, error) {
 	switch {
+	case x.Call != nil:
+		v, err := r.hostCall(x.Call)
+		if err != nil {
+			return nil, err
+		}
+		return literal(v)
 	case x.Link != nil:
 		return literal(r.link(x.Link))
 	case x.Op != "":
@@ -574,6 +591,9 @@ func literal(v any) (any, error) {
 // the runtime's ev gives.
 func (r *renderer) eval(x *Expr) any {
 	switch {
+	case x.Call != nil:
+		v, _ := r.hostCall(x.Call)
+		return v
 	case x.Link != nil:
 		return r.link(x.Link)
 	case x.Sig != nil:
