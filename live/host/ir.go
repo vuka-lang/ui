@@ -680,7 +680,13 @@ func (sc *scope) check(p Path, at string) error {
 	if p[0] == PageRoot {
 		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
 	}
+	if sc.readsShared(p) {
+		return sc.checkShared(p, at)
+	}
 	if v := sc.contextRead(p); v != nil {
+		if v.Name == SharedName {
+			return fmt.Errorf("%s: path %s: the shared data is read as ctx.shared, not by its own name: ctx.%s", at, strings.Join(p, "."), strings.Join(p, "."))
+		}
 		return v.checkRead(p, at)
 	}
 	if sc != nil && sc.reads != nil && !slices.Contains(sc.loops, p[0]) {

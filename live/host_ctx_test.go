@@ -129,7 +129,7 @@ func TestCtxManifestErrors(t *testing.T) {
 		{"member", page(`{"s":["<p>","</p>"],"d":[{"t":"v","p":["ctx","perms"],"esc":"text"}]}`, `{}`, ""), `has no field "perms"`},
 		{"near member", page(`{"s":["<p>","</p>"],"d":[{"t":"v","p":["ctx","usr","name"],"esc":"text"}]}`, `{}`, ""), "user"},
 		{"whole", page(`{"s":["<p>","</p>"],"d":[{"t":"v","p":["ctx"],"esc":"text"}]}`, `{}`, ""), "ctx is read by its members"},
-		{"operands", page(`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"can","args":[]},"esc":"text"}]}`, `{}`, ""), "can takes 1 operands"},
+		{"operands", page(`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"can","args":[]},"esc":"text"}]}`, `{}`, ""), "can takes a perm, or an ability and a record"},
 		{"signal", page(`{"s":["<p>","</p>"],"d":[{"t":"bind","x":{"op":"can","args":[{"lit":"x"}]}}]}`, `{"on":{"kind":"signal","initial":false}}`, ""), "ctx.can is the server's"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

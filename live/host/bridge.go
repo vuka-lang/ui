@@ -67,6 +67,12 @@ type MountResult struct {
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).
 	Flash []Flash `json:"flash,omitempty"`
+	// Errors and Old are what a form the visitor submitted left behind, for
+	// the page a redirect brought them to (formerrors.go): the field errors
+	// as an event's result gives them, and the input the visitor typed, by
+	// control name. The engine shows them on the page's forms.
+	Errors map[string][]string `json:"errors,omitempty"`
+	Old    map[string]any      `json:"old,omitempty"`
 	// Streams, Track and Untrack are as a StateResult's.
 	Streams map[string][]StreamOp `json:"streams,omitempty"`
 	Track   []Track               `json:"track,omitempty"`
