@@ -108,3 +108,74 @@ func TestHostMountFeedbackRefusesBadErrors(t *testing.T) {
 		t.Fatal("an error with no message mounted")
 	}
 }
+
+// A plain form, one posting to a route of the app with no submit binding,
+// is a form the feedback names a control of: it gets the errors beside its
+// controls and the old input, and is left to the browser to submit.
+const plainManifest = `{"v":0,"name":"app",
+  "routes":[{"path":"/","component":"Edit"}],
+  "components":[{"name":"Edit","ir":{"s":["<form method=\"get\" action=\"/search\"><input name=\"q\"></form>` +
+	`<form method=\"post\" action=\"/profile\"><input name=\"title\"><input type=\"checkbox\" name=\"live\" value=\"yes\"><textarea name=\"body\"></textarea><button>save</button></form>` +
+	`<form","><input name=\"other\"></form>"],"d":[{"t":"submit","event":"Save","on":"submit"}]},
+  "state":{},"events":["Save"]}]}`
+
+func plainClient(t *testing.T, errs map[string][]string, old map[string]any) *livetest.Client {
+	t.Helper()
+	m, err := host.DecodeManifest([]byte(plainManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{"Edit": {
+		Feedback: func(string) (map[string][]string, map[string]any) { return errs, old },
+		Events: map[string]func(map[string]any, []any) (map[string]any, error){
+			"Save": func(st map[string]any, _ []any) (map[string]any, error) { return st, nil },
+		},
+	}})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hostClient(t, app, "/")
+}
+
+func TestHostMountFeedbackShowsOnAPlainForm(t *testing.T) {
+	c := plainClient(t,
+		map[string][]string{"title": {"The title field is required."}, "": {"Please fix the form"}},
+		map[string]any{"title": "", "live": []any{"yes"}, "body": "a <b>"})
+	got := c.HTML()
+	for _, w := range []string{
+		`<li>Please fix the form</li><li><a href="#edit-form-2-title">The title field is required.</a></li>`,
+		`id="edit-form-2-title-error"`,
+		`<input name="title" value="" id="edit-form-2-title" aria-invalid="true"`,
+		`<input type="checkbox" name="live" value="yes" checked>`,
+		`<textarea name="body">a &lt;b&gt;</textarea>`,
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %s\nin %s", w, got)
+		}
+	}
+	// the form is the plain one, left as the browser submits it; the others are untouched
+	if strings.Contains(got, "data-vk-form") || strings.Count(got, `class="vk-summary"`) != 1 {
+		t.Errorf("a runtime form, or a summary elsewhere\n%s", got)
+	}
+	if !strings.Contains(got, `<form method="get" action="/search"><input name="q"></form>`) || !strings.Contains(got, `<input name="other">`) {
+		t.Errorf("the other forms changed\n%s", got)
+	}
+	i, j := strings.Index(got, "vk-summary"), strings.Index(got, `action="/profile"`)
+	if i < j {
+		t.Errorf("the summary isn't in the plain form\n%s", got)
+	}
+}
+
+// The feedback goes to the plain form a control of which it names, and
+// the summary of unnamed errors to the first form when none is named.
+func TestHostMountFeedbackPlainFormChoice(t *testing.T) {
+	c := plainClient(t, nil, map[string]any{"q": "go"})
+	if got := c.HTML(); !strings.Contains(got, `<input name="q" value="go">`) || strings.Contains(got, "vk-summary") {
+		t.Errorf("old input of the GET form\n%s", got)
+	}
+	c = plainClient(t, map[string][]string{"elsewhere": {"No such field here."}}, nil)
+	if got := c.HTML(); strings.Count(got, "No such field here.") != 1 {
+		t.Errorf("errors of a field with no control\n%s", got)
+	}
+}

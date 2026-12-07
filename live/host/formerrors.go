@@ -235,7 +235,10 @@ func kebabID(s string) string {
 // that have a control it names, the errors beside their controls and the
 // old input as the controls' values — a text control with no value of its
 // own, a checkbox or radio with no checked of its own, an empty textarea;
-// with no such form, to the first form the page renders.
+// with no such form, to the first form the page renders. A plain form (one
+// with no submit binding, posting to the app's own route) is such a form
+// too: it gets the same, and the runtime is left to treat it as the browser
+// does.
 func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[string]*formErrs, fb *feedback, def *Component) {
 	if id == "" || t == nil {
 		return
@@ -266,6 +269,17 @@ func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[
 		fs.form.Dyn[fs.dynAt] = fs.marker + ` data-vk-form="` + ui.EscapeText(fid) + `"`
 		fs.show(ctx, fid, fe, old, add)
 	}
+	plains := func() []*formScan {
+		var out []*formScan
+		for i := 0; ; i++ {
+			fs := &formScan{plain: true, index: i}
+			fs.tree(t)
+			if fs.phase == 0 {
+				return out
+			}
+			out = append(out, fs)
+		}
+	}
 	for _, ev := range events {
 		if fs := scan(ev); fs != nil {
 			show(ev, fs, forms[ev], nil)
@@ -289,11 +303,26 @@ func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[
 				chosen = append(chosen, ev)
 			}
 		}
-		if len(chosen) == 0 && len(found) > 0 && fb.errs != nil {
-			chosen = found[:1]
+		others := plains()
+		var named []*formScan
+		for _, fs := range others {
+			if fs.names(fb) {
+				named = append(named, fs)
+			}
+		}
+		if len(chosen) == 0 && len(named) == 0 && fb.errs != nil {
+			switch {
+			case len(found) > 0:
+				chosen = found[:1]
+			case len(others) > 0:
+				named = others[:1]
+			}
 		}
 		for _, ev := range chosen {
 			show(ev, scans[ev], fb.errs, fb.old)
+		}
+		for _, fs := range named {
+			fs.show(ctx, formID(comp, "form-"+strconv.Itoa(fs.index+1)), fb.errs, fb.old, add)
 		}
 	}
 	for tr, list := range ins {
@@ -495,6 +524,9 @@ func applyInserts(t *ui.Tree, list []insert) {
 // the statics as HTML far enough for that.
 type formScan struct {
 	marker string
+	plain  bool // look for a form with no submit binding: the index'th of them
+	index  int
+	seen   int
 	phase  int // 0: looking for the form; 1: in it; 2: past it
 
 	form   *ui.Tree // the tree its start tag is in
@@ -554,6 +586,7 @@ type tagScan struct {
 	slash   spot
 	slashed bool
 	isForm  bool
+	bound   bool   // a form with a submit binding
 	raw     string // in a raw text element: its tag
 	window  []byte // its content's last bytes, to find its end tag
 	rawN    int    // the bytes of raw text seen, its end tag's start included
@@ -594,7 +627,10 @@ func (fs *formScan) dyn(tk *tagScan, t *ui.Tree, k int, d any) {
 		switch tk.st {
 		case fInTag, fAfterName, fTagName, fAttrName:
 			tk.slashed = false
-			if fs.phase == 0 && v == fs.marker && !tk.end {
+			if strings.Contains(v, " data-vk-on-submit=") {
+				tk.bound = true
+			}
+			if fs.phase == 0 && !fs.plain && v == fs.marker && !tk.end {
 				tk.isForm = true
 				fs.form, fs.dynAt = t, k
 			}
@@ -639,7 +675,7 @@ func (fs *formScan) byte(tk *tagScan, t *ui.Tree, at spot, c byte) {
 		case isNameChar(c):
 			tk.st, tk.end = fTagName, false
 			tk.name = append(tk.name[:0], c)
-			tk.attrs, tk.dyn, tk.slashed, tk.isForm = nil, nil, false, false
+			tk.attrs, tk.dyn, tk.slashed, tk.isForm, tk.bound = nil, nil, false, false, false
 		default:
 			tk.st = fText
 		}
@@ -792,6 +828,15 @@ func (fs *formScan) startTag(tk *tagScan, t *ui.Tree, at spot) {
 	opens := !voidTags[tk.tag] && !tk.slashed
 	if opens {
 		tk.depth++
+	}
+	if fs.plain && fs.phase == 0 && tk.tag == "form" && !tk.bound {
+		if _, ok := tk.attrs["data-vk-on-submit"]; !ok {
+			if fs.seen == fs.index {
+				tk.isForm = true
+				fs.form, fs.dynAt = t, -1
+			}
+			fs.seen++
+		}
 	}
 	switch {
 	case tk.isForm:
