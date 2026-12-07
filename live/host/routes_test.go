@@ -230,3 +230,61 @@ func TestLinkURL(t *testing.T) {
 		}
 	}
 }
+
+func externalApp(ir, external string) string {
+	return strings.Replace(routesApp(ir), `"routes":`, `"external":`+external+`,"routes":`, 1)
+}
+
+// An external route is a link target: named, its parameters counted, its
+// path written as a route's.
+func TestExternalRoutes(t *testing.T) {
+	prev := host.MountPrefix
+	t.Cleanup(func() { host.MountPrefix = prev })
+	host.MountPrefix = func(context.Context) string { return "" }
+	ext := `[{"name":"login","path":"/login"},{"name":"users.show","path":"/users/{user}"}]`
+	for _, tc := range []struct{ x, want string }{
+		{`{"url":"login"}`, `/login`},
+		{`{"url":"users.show","args":[{"lit":"a b"}]}`, `/users/a%20b`},
+		{`{"url":"orders"}`, `/orders`},
+	} {
+		m, err := host.DecodeManifest([]byte(externalApp(linkIR(tc.x), ext)))
+		if err != nil {
+			t.Errorf("%s: %v", tc.x, err)
+			continue
+		}
+		tr, err := host.Render(m.Components[0].IR, state(t, `{"id":1}`), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := html(tr), `<a href="`+tc.want+`"></a>`; got != want {
+			t.Errorf("%s: got %s want %s", tc.x, got, want)
+		}
+	}
+	if got := mustNames(t, externalApp(linkIR(`{"url":"login"}`), ext))["login"]; got != "/login" {
+		t.Errorf("RouteNames login = %q", got)
+	}
+}
+
+func mustNames(t *testing.T, src string) map[string]string {
+	t.Helper()
+	m, err := host.DecodeManifest([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.RouteNames()
+}
+
+func TestExternalRouteErrors(t *testing.T) {
+	for _, tc := range []struct{ ir, ext, want string }{
+		{`{"url":"nope"}`, `[{"name":"login","path":"/login"}]`, `no route is named so`},
+		{`{"url":"users.show"}`, `[{"name":"users.show","path":"/users/{user}"}]`, `takes 1 (user)`},
+		{`{"url":"login"}`, `[{"name":"orders","path":"/o"}]`, `can't take a name`},
+		{`{"url":"login"}`, `[{"name":"a b","path":"/o"}]`, `a route's name is a word`},
+		{`{"url":"login"}`, `[{"name":"login","path":"login"}]`, `doesn't start with /`},
+	} {
+		_, err := host.DecodeManifest([]byte(externalApp(linkIR(tc.ir), tc.ext)))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s with %s: err %v, want %q", tc.ir, tc.ext, err, tc.want)
+		}
+	}
+}
