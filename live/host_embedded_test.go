@@ -306,6 +306,24 @@ func TestHostEmbeddedPosition(t *testing.T) {
 }
 
 // A session adopted from its page's HTTP render keeps its instances.
+// A page's first render, before any socket, holds its instances' markup.
+func TestHostEmbeddedFirstRender(t *testing.T) {
+	h := newEmbedded(t, embeddedApp, true)
+	ctx, render, err := h.app.Page(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := live.NewSession(ctx, render)
+	t.Cleanup(s.Close)
+	out, err := s.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "<b>10</b><i>10</i>") || !strings.Contains(out, "<b>20</b><i>20</i>") || strings.Contains(out, "\x00") {
+		t.Fatalf("the first render: %s", out)
+	}
+}
+
 func TestHostEmbeddedAdopt(t *testing.T) {
 	h := newEmbedded(t, embeddedApp, true)
 	ctx, render, err := h.app.Page(context.Background(), "/")

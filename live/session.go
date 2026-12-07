@@ -1491,6 +1491,9 @@ func (s *Session) updateURL(in *instance, n *ui.ComponentNode, msg any) (err err
 
 func marker(id string) string { return "\x00vk:" + id + "\x00" }
 
+// RefMarker is the marker an instance's reference is in a tree's HTML (ui.RefMarker).
+func (sc *scope) RefMarker(id string) string { return marker(id) }
+
 // copyProps sets the exported fields of to from from: a parent's render sets
 // every prop again, but a form (ui.IsFormField), which is the instance's
 // own: what the visitor typed in it, its errors; and a deferred field
