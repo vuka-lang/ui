@@ -101,6 +101,11 @@ type Dyn struct {
 	Component string             `json:"component,omitempty"`
 	Bind      map[string]Operand `json:"-"`
 	Children  *Tree              `json:"children,omitempty"`
+	// a call of an embedded live component: its key, once checked the
+	// component, and its place
+	CallKey *Operand `json:"-"`
+	live    *Component
+	site    string
 	// an await's (await.go): the groups or deferred fields it waits for,
 	// what it shows meanwhile and on a failure, the error's name in that,
 	// and its timings in milliseconds
@@ -658,6 +663,7 @@ type scope struct {
 	events map[string]bool
 	loops  []string
 	tpls   map[string]*Template
+	live   map[string]*Component // the manifest's embedded components (embedded.go)
 	tpl    *Template
 
 	// a layout's tree (layout.go): slots counts its slots, reads collects

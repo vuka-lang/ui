@@ -169,6 +169,9 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 	case TBindValue:
 		return r.bindValue(d) // bind.go
 	case TCall:
+		if d.live != nil {
+			return r.live(d)
+		}
 		return r.call(d)
 	case TKit:
 		return r.kit(d)

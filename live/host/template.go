@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vuka-lang/ui/v2"
 )
@@ -61,7 +63,7 @@ const (
 )
 
 func init() {
-	nodeFields[TCall] = struct{ required, optional []string }{[]string{"t", "component", "args"}, []string{"children"}}
+	nodeFields[TCall] = struct{ required, optional []string }{[]string{"t", "component", "args"}, []string{"children", "key"}}
 	nodeFields[TChildren] = struct{ required, optional []string }{[]string{"t"}, nil}
 }
 
@@ -102,7 +104,8 @@ func (d Dyn) MarshalJSON() ([]byte, error) {
 		Component string             `json:"component"`
 		Args      map[string]Operand `json:"args"`
 		Children  *Tree              `json:"children"`
-	}{d.T, d.Component, args, d.Children})
+		Key       *Operand           `json:"key,omitempty"`
+	}{d.T, d.Component, args, d.Children, d.CallKey})
 }
 
 // decodeCall reads a call's members, m, into d.
@@ -131,6 +134,20 @@ func (d *Dyn) decodeCall(m map[string]json.RawMessage, at string) error {
 		}
 		d.Bind[name] = o
 	}
+	if k, ok := m["key"]; ok && !isNull(k) {
+		o, err := decodeOperand(k, at+".key")
+		if err != nil {
+			return err
+		}
+		if o.X != nil || o.If != nil {
+			return fmt.Errorf("%s.key: a call's key is a path or a literal", at)
+		}
+		d.CallKey = &o
+	}
+	liveSites.Lock()
+	liveSites.n++
+	d.site = "host-live:" + d.Component + "#" + strconv.Itoa(liveSites.n)
+	liveSites.Unlock()
 	if c, ok := m["children"]; ok && !isNull(c) {
 		t, err := decodeTree(c, at+".children")
 		if err != nil {
@@ -233,7 +250,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 		for n := range t.params {
 			fields[n] = StateField{Kind: KindAny}
 		}
-		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, live: m.live, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
 			return nil, err
 		}
 		placeIslands(t.IR, t.Name)
@@ -261,8 +278,10 @@ func templateEvents(t *Template, seen map[*Template]bool) []string {
 				set[e] = true
 			}
 		case TCall:
-			for _, e := range templateEvents(d.tpl, seen) {
-				set[e] = true
+			if d.tpl != nil {
+				for _, e := range templateEvents(d.tpl, seen) {
+					set[e] = true
+				}
 			}
 		case TKit:
 			for _, e := range d.Kit.kitEvents() {
@@ -328,6 +347,11 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 			}
 		}
 	}
+	if d.CallKey != nil && !d.CallKey.IsLit {
+		if err := sc.check(d.CallKey.P, at+".key"); err != nil {
+			return err
+		}
+	}
 	if d.Children != nil {
 		if err := armBalanced(d.Children, at+".children", *tk, sc); err != nil {
 			return err
@@ -338,6 +362,9 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 	}
 	if sc == nil || sc.tpls == nil {
 		return nil // no manifest: Render reports the call
+	}
+	if c := sc.live[d.Component]; c != nil {
+		return d.checkLiveCall(at, c, names)
 	}
 	t := sc.tpls[d.Component]
 	if t == nil {
@@ -388,6 +415,11 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host, bridge: r.bridge}
 	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, bridge: r.bridge}
 	return inner.tree(d.tpl.IR)
+}
+
+var liveSites struct {
+	sync.Mutex
+	n int
 }
 
 // slot is a call's content: its tree, and the caller's renderer it
