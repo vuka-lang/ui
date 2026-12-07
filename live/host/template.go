@@ -126,8 +126,8 @@ func (d *Dyn) decodeCall(m map[string]json.RawMessage, at string) error {
 		if err != nil {
 			return err
 		}
-		if o.X != nil || o.If != nil {
-			return fmt.Errorf("%s.args.%s: a call's argument is a path or a literal", at, name)
+		if o.If != nil {
+			return fmt.Errorf("%s.args.%s: a call's argument is a path, a literal or an expression", at, name)
 		}
 		d.Bind[name] = o
 	}
@@ -303,7 +303,7 @@ func walk(t *Tree, fn func(*Dyn)) {
 
 // checkCall checks a call where it stands against the template it names,
 // resolving it: the args are its params exactly, each a path the scope
-// has or a literal of the param's kind; content only for a template with
+// has, an expression of them or a literal of the param's kind; content only for a template with
 // children; and, in a live component's tree, the events the template
 // sends among the component's.
 func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
@@ -316,7 +316,13 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		if o := d.Bind[n]; !o.IsLit {
+		o := d.Bind[n]
+		switch {
+		case o.X != nil:
+			if err := checkServerExpr(o.X, at+".args."+n, sc); err != nil {
+				return err
+			}
+		case !o.IsLit:
 			if err := sc.check(o.P, at+".args."+n); err != nil {
 				return err
 			}

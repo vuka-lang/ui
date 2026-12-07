@@ -74,7 +74,7 @@ func decodeLayouts(raws []json.RawMessage) ([]*Layout, error) {
 // layout's name given once, its IR with exactly one slot and no events;
 // a route's chain naming declared layouts, each once, whose reads its
 // component declares; its guards named, each once.
-func (m *Manifest) checkLayouts() error {
+func (m *Manifest) checkLayouts(tpls map[string]*Template) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("host: manifest: "+format, args...)
 	}
@@ -93,7 +93,7 @@ func (m *Manifest) checkLayouts() error {
 		}
 		byName[l.Name] = l
 		l.vars = m.vars
-		if err := l.check(at); err != nil {
+		if err := l.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -138,12 +138,12 @@ func (m *Manifest) checkLayouts() error {
 	return nil
 }
 
-func (l *Layout) check(at string) error {
+func (l *Layout) check(at string, tpls map[string]*Template) error {
 	if l.IR == nil {
 		return fmt.Errorf("%s: missing \"ir\"", at)
 	}
 	slots := 0
-	sc := &scope{events: map[string]bool{}, slots: &slots, reads: map[string]bool{}, cvars: l.vars, uses: l.collectUses()}
+	sc := &scope{events: map[string]bool{}, slots: &slots, reads: map[string]bool{}, cvars: l.vars, tpls: tpls, uses: l.collectUses()}
 	if err := l.IR.compile(at+".ir", sc); err != nil {
 		return err
 	}

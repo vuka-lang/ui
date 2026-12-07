@@ -204,7 +204,7 @@ func comp0(ir, st string) string {
 }
 
 // The manifest checks expressions' paths against the state, and a call's
-// arguments stay paths and literals.
+// arguments stay paths, literals and expressions.
 func TestExprManifestErrors(t *testing.T) {
 	for _, tc := range []struct{ m, want string }{
 		{comp0(`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"!","args":[{"p":["nope"]}]},"esc":"text"}]}`, `{"a":{"kind":"int"}}`), `ir.d[0] (expr).x.args[0].p: path nope: the component's state declares no field "nope"`},
@@ -212,7 +212,7 @@ func TestExprManifestErrors(t *testing.T) {
 		{comp0(`{"s":["<p","></p>"],"d":[{"t":"style","props":[{"name":"--w","x":{"p":["nope"]}}]}]}`, `{}`), `(style).props[0].x.p: path nope`},
 		{comp0(`{"s":["<p class=\"","\"></p>"],"d":[{"t":"cat","parts":[{"lit":"on","if":{"p":["nope"]}}],"classes":true}]}`, `{}`), `(cat).parts[0].if.p: path nope`},
 		{comp0(`{"s":["<p>","</p>"],"d":[{"t":"if","c":{"op":"!","args":[{"p":["nope"]}]},"then":{"s":[""],"d":[]}}]}`, `{}`), `(if).c.args[0].p: path nope`},
-		{`{"v":0,"name":"app","routes":[],"templates":[{"name":"c.T","params":[{"name":"a","kind":"any"}],"children":false,"ir":{"s":["<b>","</b>"],"d":[{"t":"v","p":["a"],"esc":"text"}]}}],"components":[{"name":"C","ir":{"s":["",""],"d":[{"t":"call","component":"c.T","args":{"a":{"op":"!","args":[{"lit":true}]}},"children":null}]},"state":{},"events":[]}]}`, `a call's argument is a path or a literal`},
+		{`{"v":0,"name":"app","routes":[],"templates":[{"name":"c.T","params":[{"name":"a","kind":"any"}],"children":false,"ir":{"s":["<b>","</b>"],"d":[{"t":"v","p":["a"],"esc":"text"}]}}],"components":[{"name":"C","ir":{"s":["",""],"d":[{"t":"call","component":"c.T","args":{"a":{"p":["a"],"if":{"lit":true}}},"children":null}]},"state":{"a":{"kind":"int"}},"events":[]}]}`, `a call's argument is a path, a literal or an expression`},
 	} {
 		_, err := host.DecodeManifest([]byte(tc.m))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
