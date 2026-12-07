@@ -234,3 +234,46 @@ func TestTemplateRoundTrip(t *testing.T) {
 		t.Fatalf("a marshalled manifest doesn't decode: %v\n%s", err, b)
 	}
 }
+
+// A call's argument may be an expression, read in the caller's scope.
+func TestTemplateExprArg(t *testing.T) {
+	ir := `{"s":["",""],"d":[{"t":"call","component":"components.Badge","args":{"n":{"op":"+","args":[{"p":["a"]},{"lit":1}]}},"children":null}]}`
+	tr := renderPage(t, templatesManifest(ir, `[`+badgeTemplate+`]`), `{"a":4}`)
+	if got := html(tr); !strings.Contains(got, `<i>5</i>`) {
+		t.Fatalf("got %s", got)
+	}
+	link := `{"s":["",""],"d":[{"t":"call","component":"components.Badge","args":{"n":{"url":"home"}},"children":null}]}`
+	lm := strings.Replace(templatesManifest(link, `[`+badgeTemplate+`]`), `"routes":[`, `"routes":[{"path":"/home","component":"Page","name":"home"},`, 1)
+	if _, err := host.DecodeManifest([]byte(lm)); err != nil {
+		t.Fatalf("a link is an argument: %v", err)
+	}
+	bad := `{"s":["",""],"d":[{"t":"call","component":"components.Badge","args":{"n":{"op":"+","args":[{"p":["nope"]},{"lit":1}]}},"children":null}]}`
+	if _, err := host.DecodeManifest([]byte(templatesManifest(bad, `[`+badgeTemplate+`]`))); err == nil || !strings.Contains(err.Error(), "path nope") {
+		t.Fatalf("an expression argument's paths are checked: %v", err)
+	}
+}
+
+// A layout calls the manifest's templates as a component does; one the
+// manifest lacks is named.
+func TestLayoutCallsTemplates(t *testing.T) {
+	plain := `{"name":"components.Plain","params":[{"name":"n","kind":"any"}],"children":false,"ir":{"s":["<i>","</i>"],"d":[{"t":"v","p":["n"],"esc":"text"}]}}`
+	layout := func(component string) string {
+		return `{"v":0,"name":"app","routes":[{"path":"/","component":"Page","layouts":["shell"]}],
+		"layouts":[{"name":"shell","ir":{"s":["<nav>","</nav><main>","</main>"],"d":[{"t":"call","component":"` + component + `","args":{"n":{"op":"+","args":[{"p":["a"]},{"lit":1}]}},"children":null},{"t":"slot"}]}}],
+		"components":[{"name":"Page","ir":{"s":["",""],"d":[{"t":"v","p":["a"],"esc":"text"}]},"state":{"a":{"kind":"any"}},"events":["Like"]}],
+		"templates":[` + plain + `,` + badgeTemplate + `]}`
+	}
+	m, err := host.DecodeManifest([]byte(layout("components.Plain")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(m.Layouts[0].Reads(), ","); got != "a" {
+		t.Fatalf("reads %q", got)
+	}
+	if _, err := host.DecodeManifest([]byte(layout("components.Badge"))); err == nil || !strings.Contains(err.Error(), "sends event") {
+		t.Fatalf("a layout binds no events: %v", err)
+	}
+	if _, err := host.DecodeManifest([]byte(layout("components.Nope"))); err == nil || !strings.Contains(err.Error(), `template "components.Nope" isn't one the manifest declares`) {
+		t.Fatalf("got %v", err)
+	}
+}

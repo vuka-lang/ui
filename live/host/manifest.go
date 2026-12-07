@@ -503,7 +503,7 @@ func (m *Manifest) Check() error {
 	if err := m.checkTokens(); err != nil { // tokens.go
 		return fail("%v", err)
 	}
-	if err := m.checkLayouts(); err != nil {
+	if err := m.checkLayouts(tpls); err != nil {
 		return err
 	}
 	if err := m.checkErrorPages(tpls); err != nil {
