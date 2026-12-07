@@ -49,12 +49,13 @@ type ContextVar struct {
 // first value — and path parameters), csrfToken (personal: the visitor's
 // browser's token), messages (personal: the visitor's flash messages, a
 // list of {"level", "text"}, messages.go), page (the page's title,
-// component and route) and ctx (personal: the signed-in visitor, CtxName).
+// component and route) and ctx (personal: the signed-in visitor, CtxName,
+// and the app's shared data, ctx.shared: the manifest's variable SharedName).
 // A manifest's variable can't take one of their names. The table grows as
 // the engine gives more.
 var Builtins = []*ContextVar{
 	{Name: "csrfToken", Personal: true, scalar: true},
-	{Name: CtxName, Fields: []string{"user"}, Personal: true},
+	{Name: CtxName, Fields: []string{"shared", "user"}, Personal: true},
 	{Name: "messages", Personal: true},
 	{Name: "page", Fields: []string{"component", "route", "title"}},
 	{Name: "request", Fields: []string{"params", "path", "query"}},
@@ -64,12 +65,21 @@ var Builtins = []*ContextVar{
 // (vuka-lang/web#217): ctx.user is the user's record — null for an
 // anonymous visitor, so if ctx.user tests a sign-in — and ctx.can("perm"),
 // the IR's operation "can", whether the user has the perm, matched as the
-// identity cap's gates match (PermMatch). The engine fills it from the
+// identity cap's gates match (PermMatch); ctx.can("ability", record) asks
+// the host (can.go), and ctx.shared.name reads the app's shared data
+// (SharedName). The engine fills it from the
 // identity it holds, with no host call; a render reading it is personal,
 // and so is a cached page whose tree reads it (CachedPerVisitor). The
 // name is reserved: no state field, template variable or loop's item
 // takes it.
 const CtxName = "ctx"
+
+// SharedName is the manifest's template variable that ctx.shared reads:
+// the app's shared page data (what an Inertia app shares with every page),
+// declared like any variable — its fields typed when it lists them, its
+// processor the host's context call — but read only as ctx.shared.name,
+// never bare.
+const SharedName = "shared"
 
 // CtxValue is ctx's value for the visitor signed in as u (nil: anonymous):
 // {"user": the record, its id beside its members, "perms": u's perms}.
@@ -217,6 +227,25 @@ func (sc *scope) contextRead(p Path) *ContextVar {
 		sc.uses.vars[v.Name] = true
 	}
 	return v
+}
+
+// readsShared reports whether p reads ctx.shared: the path ctx.shared…,
+// where ctx is no loop's item.
+func (sc *scope) readsShared(p Path) bool {
+	return sc != nil && sc.cvars != nil && len(p) > 1 && p[0] == CtxName && p[1] == SharedName && !slices.Contains(sc.loops, p[0])
+}
+
+// checkShared checks a read of ctx.shared: the manifest declares the
+// variable, and a member it names is one of its fields.
+func (sc *scope) checkShared(p Path, at string) error {
+	v := sc.cvars[SharedName]
+	if v == nil {
+		return fmt.Errorf("%s: path %s: the manifest declares no shared data: a host giving ctx.shared declares the template variable %q in its context", at, strings.Join(p, "."), SharedName)
+	}
+	if sc.uses != nil {
+		sc.uses.vars[SharedName] = true
+	}
+	return v.checkRead(p[1:], at)
 }
 
 // Value is a context call's result as the variable's value: an object

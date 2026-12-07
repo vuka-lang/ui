@@ -243,7 +243,12 @@ func checkServerExpr(x *Expr, at string, sc *scope) error {
 		if sc != nil && sc.cvars != nil && sc.cvars[CtxName] != nil && sc.uses != nil {
 			sc.uses.vars[CtxName] = true
 		}
-		return checkServerExpr(&x.Args[0], at+".args[0]", sc)
+		for i := range x.Args {
+			if err := checkServerExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
+				return err
+			}
+		}
+		return nil
 	case x.Op != "":
 		for i := range x.Args {
 			if err := checkServerExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {
@@ -334,6 +339,13 @@ func (r *renderer) value(x *Expr) (any, error) {
 	}
 	switch x.Op {
 	case "can":
+		if len(x.Args) == 2 {
+			rec, err := arg(1)
+			if err != nil {
+				return nil, err
+			}
+			return r.canRecord(a, rec)
+		}
 		return r.can(a)
 	case "!":
 		return !truthy(a), nil

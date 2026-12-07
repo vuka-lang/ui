@@ -60,6 +60,7 @@ type HostComponent struct {
 
 	pushed *pushed                 // what the last event's result pushes (push.go)
 	forms  map[string]*formErrs    // by submit event: the errors its form shows (formerrors.go)
+	fb     *feedback               // the errors and old input its mount brought, until a form is submitted
 	hforms map[string]*ui.HostForm // its form fields' forms (form.go)
 	ups    *Uploads                // its app's, for its upload fields (upload.go); nil: none kept
 }
@@ -142,6 +143,9 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if h.keepsUploads() {
 		h.ups.open(h.session, h.def)
 		h.Subscribe(UploadTopic(h.session))
+	}
+	if err := h.mountFeedback(ctx, res.Errors, res.Old); err != nil {
+		return err
 	}
 	return AddFlash(ctx, res.Flash)
 }
@@ -316,7 +320,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, page: h.pageValue(), of: h}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageValue(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state

@@ -60,9 +60,10 @@ type renderer struct {
 	def  *Component     // its component
 	host *HostComponent // the instance whose forms a <ui.Form> renders (form.go); nil outside one
 
-	cvars map[string]*ContextVar // the template variables a path may read (context.go)
-	got   map[string]any         // the variables the render read so far, by name: one map for the render's renderers
-	fail  *error                 // the render's deferred failure (a failed context call in development), shared by its renderers
+	cvars  map[string]*ContextVar // the template variables a path may read (context.go)
+	bridge HostBridge             // the host it renders for, which ctx.can asks about a record (can.go)
+	got    map[string]any         // the variables the render read so far, by name: one map for the render's renderers
+	fail   *error                 // the render's deferred failure (a failed context call in development), shared by its renderers
 
 	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 	// the instance's streams, and the batch each stream node rendered,
@@ -333,6 +334,12 @@ func (r *renderer) path(p Path) any {
 		if r.vars[i].name == p[0] {
 			return lookup(r.vars[i].item, p[1:])
 		}
+	}
+	if p[0] == CtxName && len(p) > 1 && p[1] == SharedName {
+		if v := r.cvars[SharedName]; v != nil && r.ctx != nil {
+			return lookup(r.contextVar(v), p[2:])
+		}
+		return nil
 	}
 	if v := r.cvars[p[0]]; v != nil && r.ctx != nil {
 		if _, inState := r.state[p[0]]; !inState || r.page != nil {
@@ -686,6 +693,7 @@ type node struct {
 
 	comp  string               // the component's name
 	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
+	fb    *feedback            // what its mount brought for its forms (formerrors.go)
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
@@ -704,6 +712,9 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	got := map[string]any{} // the render's variables, read once
 	var fail error
 	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, fail: &fail, events: n.events}
+	if n.of != nil {
+		r.bridge = n.of.bridge
+	}
 	if n.def != nil {
 		r.sigs = n.def.signals
 	}
@@ -711,13 +722,17 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		r.of, r.def, r.host = n.of, n.of.def, n.of
 	}
 	t, err := r.tree(n.t)
-	if err == nil && len(n.forms) > 0 {
-		showFormErrors(ctx, t, n.id, n.comp, n.forms)
+	if err == nil && (len(n.forms) > 0 || n.fb != nil) {
+		showFormErrors(ctx, t, n.id, n.comp, n.forms, n.fb, n.def)
 	}
 	if err != nil || len(n.layouts) == 0 {
 		return t, err
 	}
-	return wrapLayouts(ctx, n.layouts, t, st, n.id, got, &fail)
+	var b HostBridge
+	if n.of != nil {
+		b = n.of.bridge
+	}
+	return wrapLayouts(ctx, n.layouts, t, st, n.id, got, &fail, b)
 }
 
 func (n *node) RootTag() int {

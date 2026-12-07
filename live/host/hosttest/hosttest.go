@@ -43,6 +43,9 @@ type Behavior struct {
 	// Choices answers the choices call: a form's field's choices, given
 	// the form's values (hostforms.go).
 	Choices func(state map[string]any, form, field string, values map[string]any) ([]host.FormChoice, error)
+	// Feedback gives a mount the errors and old input a redirect left for
+	// the page's forms (host.MountResult's Errors and Old).
+	Feedback func(url string) (errors map[string][]string, old map[string]any)
 }
 
 // Call is one call the engine made.
@@ -69,6 +72,9 @@ type Fake struct {
 	// read their files with: the app's Uploads().Read in memory, the call
 	// over a socket.
 	ReadUpload func(host.ReadUploadRequest) (host.ReadUploadResult, error)
+	// CanFunc answers the can call: whether the visitor may do an ability to
+	// a record (ctx.can(ability, record)); without it the host takes none.
+	CanFunc func(ability string, record any) (bool, error)
 
 	mu    sync.Mutex
 	calls []Call
@@ -135,13 +141,21 @@ func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult
 	}
 	st := copyState(req.State)
 	if b.Mount == nil {
-		return host.MountResult{State: st}, nil
+		res := host.MountResult{State: st}
+		if b.Feedback != nil {
+			res.Errors, res.Old = b.Feedback(req.URL)
+		}
+		return res, nil
 	}
 	st, topics, err := b.Mount(st, req.URL)
 	if err != nil {
 		return host.MountResult{}, &host.Error{Code: "mount_failed", Message: err.Error()}
 	}
-	return host.MountResult{State: st, Subscribe: topics}, nil
+	res := host.MountResult{State: st, Subscribe: topics}
+	if b.Feedback != nil {
+		res.Errors, res.Old = b.Feedback(req.URL)
+	}
+	return res, nil
 }
 
 func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult, error) {

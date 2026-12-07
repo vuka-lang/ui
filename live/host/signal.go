@@ -68,7 +68,8 @@ type Expr struct {
 // own (live.js ev), less those only client components use.
 //
 // "can" (ctx.can, context.go) is the server's alone: the browser holds no
-// identity, so a signal binding's expression takes none.
+// identity, so a signal binding's expression takes none. It takes a perm,
+// or an ability and the record it is asked of (can.go).
 var exprOps = map[string]int{"can": 1, "!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2}
 
 // passOps are the commands a js node carries as they are: the browser
@@ -303,7 +304,10 @@ func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
 			return nil, fmt.Errorf("%s.op: %q isn't one of the runtime's operations", at, x.Op)
 		}
 		var args []json.RawMessage
-		if err := json.Unmarshal(m["args"], &args); err != nil || len(args) != n {
+		if err := json.Unmarshal(m["args"], &args); err != nil || len(args) != n && !(x.Op == "can" && len(args) == 2) {
+			if x.Op == "can" {
+				return nil, fmt.Errorf("%s.args: can takes a perm, or an ability and a record", at)
+			}
 			return nil, fmt.Errorf("%s.args: %s takes %d operands", at, x.Op, n)
 		}
 		for i, a := range args {

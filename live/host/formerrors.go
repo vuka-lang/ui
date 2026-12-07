@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vuka-lang/ui/v2"
@@ -65,18 +66,23 @@ func (h *HostComponent) formErrors(event string, ev ui.Event, m map[string][]str
 	if ev.Type != "submit" {
 		return nil, fmt.Errorf("host: %s.%s: field errors answer a form's submit, and the event was a %s", h.def.Name, event, cmpOr(ev.Type, "call"))
 	}
+	return checkFormErrs(h.def.Name+"."+event, m)
+}
+
+// checkFormErrs checks the field errors m, which where names in an error.
+func checkFormErrs(where string, m map[string][]string) (*formErrs, error) {
 	fe := &formErrs{Fields: map[string][]string{}}
 	for name, msgs := range m {
 		if len(msgs) == 0 {
-			return nil, fmt.Errorf("host: %s.%s: the errors of %q list no message", h.def.Name, event, name)
+			return nil, fmt.Errorf("host: %s: the errors of %q list no message", where, name)
 		}
 		for _, s := range msgs {
 			if strings.TrimSpace(s) == "" {
-				return nil, fmt.Errorf("host: %s.%s: an error of %q has no message", h.def.Name, event, name)
+				return nil, fmt.Errorf("host: %s: an error of %q has no message", where, name)
 			}
 		}
 		if strings.HasPrefix(name, "_vk") {
-			return nil, fmt.Errorf("host: %s.%s: %q is the runtime's field, never the form's", h.def.Name, event, name)
+			return nil, fmt.Errorf("host: %s: %q is the runtime's field, never the form's", where, name)
 		}
 		if name == "" {
 			fe.Form = slices.Clone(msgs)
@@ -87,12 +93,78 @@ func (h *HostComponent) formErrors(event string, ev ui.Event, m map[string][]str
 	return fe, nil
 }
 
+// feedback is what a page's mount brings for its forms (MountResult's
+// Errors and Old): a redirect from a form's handler, back to the page that
+// has it, with the errors it found and the input it was sent.
+type feedback struct {
+	errs *formErrs
+	old  map[string][]string // by control name: what the visitor typed
+}
+
+// mountFeedback keeps what a mount's result brings for the page's forms.
+// A submit's result replaces it, as it does an event's errors, and a page
+// showing it is the visitor's own: no shared render.
+func (h *HostComponent) mountFeedback(ctx context.Context, errs map[string][]string, old map[string]any) error {
+	h.fb = nil
+	if len(errs) == 0 && len(old) == 0 {
+		return nil
+	}
+	fb := &feedback{old: flattenOld(old)}
+	if len(errs) > 0 {
+		fe, err := checkFormErrs(h.def.Name+" mount", errs)
+		if err != nil {
+			return err
+		}
+		fb.errs = fe
+	}
+	if fb.errs != nil || len(fb.old) > 0 {
+		h.fb = fb
+		ui.ReadPersonal(ctx)
+	}
+	return nil
+}
+
+// flattenOld is the input a form was sent as the strings its controls
+// show, by name: a nested object's members under "a.b" (and "a[b]"), a
+// list's items each. Null and the runtime's fields are left out.
+func flattenOld(old map[string]any) map[string][]string {
+	out := map[string][]string{}
+	var put func(name string, v any)
+	put = func(name string, v any) {
+		switch x := v.(type) {
+		case nil:
+		case string:
+			out[name] = append(out[name], x)
+		case bool:
+			out[name] = append(out[name], strconv.FormatBool(x))
+		case float64:
+			out[name] = append(out[name], strconv.FormatFloat(x, 'f', -1, 64))
+		case []any:
+			for _, it := range x {
+				put(name, it)
+			}
+		case map[string]any:
+			for k, it := range x {
+				put(name+"."+k, it)
+				put(name+"["+k+"]", it)
+			}
+		}
+	}
+	for k, v := range old {
+		if !strings.HasPrefix(k, "_vk") {
+			put(k, v)
+		}
+	}
+	return out
+}
+
 // setFormErrors makes fe the errors of the form the submit ev sent: a
 // submit's result replaces what its form showed.
 func (h *HostComponent) setFormErrors(event string, ev ui.Event, fe *formErrs) {
 	if ev.Type != "submit" {
 		return
 	}
+	h.fb = nil
 	if fe == nil && h.forms[event] == nil {
 		return
 	}
@@ -158,7 +230,13 @@ func kebabID(s string) string {
 // instance id of component comp: each form that shows errors, found by its
 // submit binding, gets them (see the top of the file). The trees it
 // changes get new statics and keys; the IR's are never modified.
-func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[string]*formErrs) {
+//
+// What a mount brought (fb) goes to the forms of the component's events
+// that have a control it names, the errors beside their controls and the
+// old input as the controls' values — a text control with no value of its
+// own, a checkbox or radio with no checked of its own, an empty textarea;
+// with no such form, to the first form the page renders.
+func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[string]*formErrs, fb *feedback, def *Component) {
 	if id == "" || t == nil {
 		return
 	}
@@ -175,24 +253,86 @@ func showFormErrors(ctx context.Context, t *ui.Tree, id, comp string, forms map[
 		seq++
 		ins[at.t] = append(ins[at.t], insert{at: at, prio: prio, seq: seq, s: s})
 	}
-	for _, ev := range events {
-		fe := forms[ev]
+	scan := func(ev string) *formScan {
 		fs := &formScan{marker: ` data-vk-on-submit="` + ui.EscapeText(id+":"+ev) + `"`}
 		fs.tree(t)
 		if fs.phase == 0 {
-			continue // the form isn't rendered now: its errors wait
+			return nil // the form isn't rendered now: its errors wait
 		}
+		return fs
+	}
+	show := func(ev string, fs *formScan, fe *formErrs, old map[string][]string) {
 		fid := formID(comp, ev)
 		fs.form.Dyn[fs.dynAt] = fs.marker + ` data-vk-form="` + ui.EscapeText(fid) + `"`
-		fs.show(ctx, fid, fe, add)
+		fs.show(ctx, fid, fe, old, add)
+	}
+	for _, ev := range events {
+		if fs := scan(ev); fs != nil {
+			show(ev, fs, forms[ev], nil)
+		}
+	}
+	if fb != nil && def != nil {
+		var found []string
+		scans := map[string]*formScan{}
+		for _, ev := range slices.Sorted(maps.Keys(def.events)) {
+			if forms[ev] != nil {
+				continue
+			}
+			if fs := scan(ev); fs != nil {
+				found = append(found, ev)
+				scans[ev] = fs
+			}
+		}
+		var chosen []string
+		for _, ev := range found {
+			if scans[ev].names(fb) {
+				chosen = append(chosen, ev)
+			}
+		}
+		if len(chosen) == 0 && len(found) > 0 && fb.errs != nil {
+			chosen = found[:1]
+		}
+		for _, ev := range chosen {
+			show(ev, scans[ev], fb.errs, fb.old)
+		}
 	}
 	for tr, list := range ins {
 		applyInserts(tr, list)
 	}
 }
 
-// show writes fe into the form fs found.
-func (fs *formScan) show(ctx context.Context, fid string, fe *formErrs, add func(spot, int, string)) {
+// names reports whether the form has a control the feedback names, by an
+// error or by old input.
+func (fs *formScan) names(fb *feedback) bool {
+	for _, c := range fs.controls {
+		if fb.errs != nil && len(fb.errs.Fields[c.name]) > 0 {
+			return true
+		}
+		if _, ok := oldOf(fb.old, c.name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// oldOf is the old input of a control: by its name, a list control's
+// ("tags[]") by the name without the brackets as well.
+func oldOf(old map[string][]string, name string) ([]string, bool) {
+	if v, ok := old[name]; ok {
+		return v, true
+	}
+	v, ok := old[strings.TrimSuffix(name, "[]")]
+	return v, ok && strings.HasSuffix(name, "[]")
+}
+
+// show writes fe, and the old input, into the form fs found.
+func (fs *formScan) show(ctx context.Context, fid string, fe *formErrs, old map[string][]string, add func(spot, int, string)) {
+	if fe == nil {
+		fe = &formErrs{}
+	}
+	for _, c := range fs.controls {
+		fs.fill(c, old, add)
+	}
 	firsts := map[string]int{} // by name: its first control's index
 	var order []string
 	for i, c := range fs.controls {
@@ -253,6 +393,35 @@ func (fs *formScan) show(ctx context.Context, fid string, fe *formErrs, add func
 	}
 	if len(items) > 0 {
 		add(fs.sumAt, 0, nodeHTML(ctx, ui.FormSummaryNode(ctx, fid, "", items)))
+	}
+}
+
+// fill gives the control c the old input of its name, where the markup
+// left its value to the browser.
+func (fs *formScan) fill(c control, old map[string][]string, add func(spot, int, string)) {
+	vals, ok := oldOf(old, c.name)
+	if !ok {
+		return
+	}
+	switch {
+	case c.tag == "textarea":
+		if c.emptyText && len(vals) > 0 {
+			add(c.textAt, 1, ui.EscapeText(vals[0]))
+		}
+	case c.tag != "input":
+	case c.typ == "checkbox" || c.typ == "radio":
+		if c.hasChecked {
+			return
+		}
+		want := cmpOr(c.value, "on")
+		if slices.Contains(vals, want) {
+			add(c.end, 1, " checked")
+		}
+	case c.typ == "password" || c.typ == "file":
+	default:
+		if !c.hasValue && len(vals) > 0 {
+			add(c.end, 1, ` value="`+ui.EscapeText(vals[0])+`"`)
+		}
 	}
 }
 
@@ -344,6 +513,14 @@ type control struct {
 	id        string
 	idDyn     bool // its id is a dynamic value
 	described bool // it has aria-describedby
+
+	tag        string // input, select or textarea
+	typ        string // an input's type, lower case; "text" when it has none
+	value      string // its written value
+	hasValue   bool   // it has a value, written or dynamic
+	hasChecked bool   // it has checked, written or dynamic
+	emptyText  bool   // a textarea with nothing between its tags
+	textAt     spot   // where its text goes, when emptyText
 }
 
 // the tag scanner's states
@@ -379,6 +556,9 @@ type tagScan struct {
 	isForm  bool
 	raw     string // in a raw text element: its tag
 	window  []byte // its content's last bytes, to find its end tag
+	rawN    int    // the bytes of raw text seen, its end tag's start included
+	rawDyn  bool   // a dynamic value came in it
+	rawCtl  int    // the textarea control it is the text of, as an index+1; 0: none
 	dashes  int    // in <!…>: the dashes right after <!; in a comment: the dashes seen
 	depth   int    // the elements open in this tree
 }
@@ -405,6 +585,10 @@ func (fs *formScan) tree(t *ui.Tree) {
 }
 
 func (fs *formScan) dyn(tk *tagScan, t *ui.Tree, k int, d any) {
+	if tk.st == fRaw {
+		tk.rawDyn = true
+		return
+	}
 	switch v := d.(type) {
 	case string:
 		switch tk.st {
@@ -544,11 +728,17 @@ func (fs *formScan) byte(tk *tagScan, t *ui.Tree, at spot, c byte) {
 		}
 	case fRaw:
 		tk.window = append(tk.window, c)
+		tk.rawN++
 		end := "</" + tk.raw
 		if len(tk.window) > len(end) {
 			tk.window = tk.window[len(tk.window)-len(end):]
 		}
 		if len(tk.window) == len(end) && strings.EqualFold(string(tk.window), end) {
+			if i := tk.rawCtl; i > 0 && i <= len(fs.controls) && tk.rawN == len(end) && !tk.rawDyn {
+				fs.controls[i-1].emptyText = true
+				fs.controls[i-1].textAt = spot{t, at.i, at.off - len(end) + 1}
+			}
+			tk.rawCtl = 0
 			tk.st, tk.end, tk.name, tk.window = fEndTag, true, append(tk.name[:0], tk.raw...), nil
 		}
 	}
@@ -615,10 +805,13 @@ func (fs *formScan) startTag(tk *tagScan, t *ui.Tree, at spot) {
 		if c, ok := tk.control(); ok {
 			c.start, c.end = tk.start, end
 			fs.controls = append(fs.controls, c)
+			if opens && tk.tag == "textarea" {
+				tk.rawCtl = len(fs.controls)
+			}
 		}
 	}
 	if opens && (tk.tag == "script" || tk.tag == "style" || tk.tag == "textarea" || tk.tag == "title") {
-		tk.st, tk.raw, tk.window = fRaw, tk.tag, nil
+		tk.st, tk.raw, tk.window, tk.rawN, tk.rawDyn = fRaw, tk.tag, nil, 0, false
 	}
 }
 
@@ -654,5 +847,14 @@ func (tk *tagScan) control() (control, bool) {
 		return control{}, false
 	}
 	_, described := tk.attrs["aria-describedby"]
-	return control{name: name, id: tk.attrs["id"], idDyn: tk.dyn["id"], described: described || tk.dyn["aria-describedby"]}, true
+	_, hasValue := tk.attrs["value"]
+	_, hasChecked := tk.attrs["checked"]
+	typ := "text"
+	if tk.tag == "input" {
+		if t := strings.ToLower(strings.TrimSpace(tk.attrs["type"])); t != "" {
+			typ = t
+		}
+	}
+	return control{name: name, id: tk.attrs["id"], idDyn: tk.dyn["id"], described: described || tk.dyn["aria-describedby"],
+		tag: tk.tag, typ: typ, value: tk.attrs["value"], hasValue: hasValue || tk.dyn["value"], hasChecked: hasChecked || tk.dyn["checked"]}, true
 }
