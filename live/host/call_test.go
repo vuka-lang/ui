@@ -43,3 +43,15 @@ func TestCallExprErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCallInConditionsAndOperands(t *testing.T) {
+	src := `{"call":"strings.HasPrefix","args":[{"p":["name"]},{"lit":"a"}]}`
+	c, err := decodeCond(json.RawMessage(src), "c")
+	if err != nil || c.X == nil || c.X.Call == nil {
+		t.Fatalf("%v %+v", err, c)
+	}
+	o, err := decodeOperand(json.RawMessage(src), "o")
+	if err != nil || o.X == nil || o.X.Call == nil {
+		t.Fatalf("%v %+v", err, o)
+	}
+}
