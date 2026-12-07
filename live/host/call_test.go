@@ -1,0 +1,45 @@
+package host
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestCallExprRoundTrip(t *testing.T) {
+	src := `{"call":"app/money.New","args":[{"p":["fee"]},{"lit":"TZS"}],"then":[{"method":"Format","args":[{"lit":2}]},{"field":"Text"}]}`
+	x, err := decodeExpr(json.RawMessage(src), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.Call == nil || x.Call.Name != "app/money.New" || len(x.Call.Args) != 2 || len(x.Call.Then) != 2 || !x.Call.Then[1].Field {
+		t.Fatalf("%+v", x.Call)
+	}
+	out, err := json.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b any
+	json.Unmarshal([]byte(src), &a)
+	json.Unmarshal(out, &b)
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	if string(ja) != string(jb) {
+		t.Fatalf("round trip\n%s\n%s", ja, jb)
+	}
+}
+
+func TestCallExprErrors(t *testing.T) {
+	for src, want := range map[string]string{
+		`{"call":"","args":[]}`:                                   "a function's name",
+		`{"call":"f","args":[],"then":[{"field":"A","args":[]}]}`: "a field takes no args",
+		`{"call":"f","args":[],"then":[{"x":1}]}`:                 "a step is",
+		`{"call":"f","then":3}`:                                   "list of steps",
+		`{"then":[]}`:                                             "then is a call's",
+	} {
+		_, err := decodeExpr(json.RawMessage(src), "x")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", src, err, want)
+		}
+	}
+}
