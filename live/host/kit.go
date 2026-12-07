@@ -979,7 +979,7 @@ func (m *irMarkup) Render(ctx context.Context, w io.Writer) error {
 		return err
 	}
 	var b strings.Builder
-	t.HTML(&b, nil)
+	t.HTMLIn(ctx, &b)
 	_, err = io.WriteString(w, b.String())
 	return err
 }

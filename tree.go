@@ -63,6 +63,23 @@ type TreeHost interface {
 	ComponentRef(ctx context.Context, n *ComponentNode) (id string, err error)
 }
 
+// RefMarker is a TreeHost that renders a reference to an instance in HTML
+// as the marker its session replaces with the instance's markup.
+type RefMarker interface {
+	RefMarker(id string) string
+}
+
+// HTMLIn writes t's HTML into b, each TreeRef as the live host of ctx
+// marks it: the markup of a render outside a tree session holds the
+// instances it places as markers its session fills.
+func (t *Tree) HTMLIn(ctx context.Context, b *strings.Builder) {
+	var ref func(b *strings.Builder, id string)
+	if m, ok := liveHost(ctx).(RefMarker); ok {
+		ref = func(b *strings.Builder, id string) { b.WriteString(m.RefMarker(id)) }
+	}
+	t.HTML(b, ref)
+}
+
 // BuildTree renders n as a render tree. A Frame becomes a Tree split as its
 // shape says; anything else is a frame of one dynamic. ctx should carry a
 // live host; with verify, statics already known for a Key are rendered again

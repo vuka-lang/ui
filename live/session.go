@@ -1378,7 +1378,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 	same := false
 	switch {
 	case in != nil && in.seen == s.pass && in.typ == typ:
-		return nil, fmt.Errorf("live: two <%s> in one place share the key %v", typ.Elem().Name(), n.Key)
+		return nil, fmt.Errorf("live: two <%s> in one place share the key %v", tagName(n.Props), n.Key)
 	case in == nil || in.typ != typ:
 		at := parent.at + "/" + placed()
 		if a := s.from.take(parent, place, typ); a != nil {
@@ -1434,10 +1434,18 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			s.uerr = errors.Join(s.uerr, s.updateURL(in, n, msg))
 		}
 	default:
-		same = sameProps(in.comp, n.Props) && !in.called.Load()
-		copyProps(in.comp, n.Props)
-		ui.FillAutoIDs(in.comp, in.id)
-		in.trackMethods(n.Props)
+		if pt, ok := in.comp.(PropTaker); ok {
+			changed := pt.TakeProps(n.Props)
+			same = !changed && !in.called.Load()
+			if pu, ok := in.comp.(PropsUpdater); ok && changed {
+				s.uerr = errors.Join(s.uerr, pu.UpdateProps(s.ctx))
+			}
+		} else {
+			same = sameProps(in.comp, n.Props) && !in.called.Load()
+			copyProps(in.comp, n.Props)
+			ui.FillAutoIDs(in.comp, in.id)
+			in.trackMethods(n.Props)
+		}
 		if upd {
 			s.uerr = errors.Join(s.uerr, s.updateURL(in, n, msg))
 			same = false
@@ -1482,6 +1490,9 @@ func (s *Session) updateURL(in *instance, n *ui.ComponentNode, msg any) (err err
 }
 
 func marker(id string) string { return "\x00vk:" + id + "\x00" }
+
+// RefMarker is the marker an instance's reference is in a tree's HTML (ui.RefMarker).
+func (sc *scope) RefMarker(id string) string { return marker(id) }
 
 // copyProps sets the exported fields of to from from: a parent's render sets
 // every prop again, but a form (ui.IsFormField), which is the instance's
@@ -1841,4 +1852,13 @@ func unmount(in *instance) {
 	if u, ok := in.comp.(interface{ Unmount() }); ok {
 		u.Unmount()
 	}
+}
+
+// tagName names a component's tag in a message: its TagName when it has
+// one, else its type's.
+func tagName(c ui.Stateful) string {
+	if t, ok := c.(interface{ TagName() string }); ok {
+		return t.TagName()
+	}
+	return reflect.TypeOf(c).Elem().Name()
 }

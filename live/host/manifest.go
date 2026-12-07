@@ -55,6 +55,7 @@ type Manifest struct {
 	Context []*ContextVar `json:"context,omitempty"`
 
 	vars map[string]*ContextVar // Builtins and Context, once checked
+	live map[string]*Component  // the embedded components, once checked (embedded.go)
 	// names is the route names and the path each names, once checked
 	// (routes.go); errorUses the links the error pages' trees hold
 	names     map[string]string
@@ -134,6 +135,8 @@ type Component struct {
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
+	// Embedded: no route renders it; a call node places it (embedded.go).
+	Embedded bool `json:"embedded,omitempty"`
 	// Reads are queries the engine runs to fill fields of its state, and
 	// Mount, when set, its mount without the host (reads.go).
 	Reads []*Read      `json:"reads,omitempty"`
@@ -143,6 +146,7 @@ type Component struct {
 	Writes []*Write `json:"writes,omitempty"`
 
 	events      map[string]bool
+	liveSet     map[string]*Component       // the manifest's embedded components
 	urls        []urlField                  // the fields bound from the URL, by name
 	signals     map[string]StateField       // the fields of kind signal
 	vars        map[string]*ContextVar      // the manifest's (Manifest.Vars)
@@ -182,6 +186,9 @@ const (
 type StateField struct {
 	Kind Kind   `json:"kind"`
 	URL  string `json:"url,omitempty"`
+	// Prop marks a field of an embedded component its parent sets
+	// (embedded.go).
+	Prop bool `json:"prop,omitempty"`
 	// Initial is a signal's value before the browser writes it: any JSON
 	// (null when absent).
 	Initial any `json:"initial,omitempty"`
@@ -305,6 +312,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Crumbs   json.RawMessage           `json:"crumbs"`
 			// bind.go
 			OnChange bool `json:"on_change"`
+			Embedded bool `json:"embedded"`
 			// reads.go
 			Reads []*Read      `json:"reads"`
 			Mount *EngineMount `json:"mount"`
@@ -318,7 +326,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -421,6 +429,9 @@ func (m *Manifest) Check() error {
 	if err := m.checkIdentity(); err != nil { // identity.go
 		return fail("%v", err)
 	}
+	if err := m.checkEmbeddedSet(); err != nil {
+		return fail("%v", err)
+	}
 	tpls, err := m.checkTemplates()
 	if err != nil {
 		return fail("%v", err)
@@ -439,7 +450,7 @@ func (m *Manifest) Check() error {
 			return fail("%s: a second component named %s", at, c.Name)
 		}
 		names[c.Name] = true
-		c.vars = m.vars
+		c.vars, c.liveSet = m.vars, m.live
 		if err := c.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
@@ -452,6 +463,9 @@ func (m *Manifest) Check() error {
 		}
 		if !names[r.Component] {
 			return fail("%s: %s renders component %q, which the manifest doesn't declare", at, r.Path, r.Component)
+		}
+		if m.live[r.Component] != nil {
+			return fail("%s: %s renders component %q, which is embedded: a call places it, no route does", at, r.Path, r.Component)
 		}
 		if paths[r.Path] {
 			return fail("%s: a second route for %s", at, r.Path)
@@ -515,6 +529,11 @@ func (m *Manifest) Check() error {
 func (c *Component) check(at string, tpls map[string]*Template) error {
 	if c.IR == nil {
 		return fmt.Errorf("%s: missing \"ir\"", at)
+	}
+	if c.Embedded {
+		if err := c.checkEmbedded(at); err != nil {
+			return err
+		}
 	}
 	c.events = map[string]bool{}
 	for _, e := range c.Events {
@@ -642,7 +661,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	sc := &scope{fields: state, events: c.events, tpls: tpls, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
+	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {
 		sc.deferred = map[string]string{}
 	}

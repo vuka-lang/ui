@@ -100,3 +100,18 @@ func GroupCall(ctx context.Context, scope any, call func(context.Context) (any, 
 type TopicSetter interface {
 	NewTopics() (topics []string, ok bool)
 }
+
+// PropTaker is a component taking its tag's props itself, in place of the
+// session setting its exported fields from them: a parent's render calls
+// TakeProps with the tag's component, and it reports whether the props
+// changed. A kept instance whose props didn't change renders as it did.
+type PropTaker interface {
+	TakeProps(from ui.Stateful) (changed bool)
+}
+
+// PropsUpdater is a PropTaker told its props changed, once, after it took
+// them and before it renders; an error fails the render as an Update's
+// does.
+type PropsUpdater interface {
+	UpdateProps(ctx context.Context) error
+}

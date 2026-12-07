@@ -46,6 +46,8 @@ type HostComponent struct {
 	fillErr *URLError         // what the last fill after mount found wrong, for an update
 	mounted bool
 
+	props map[string]any // an embedded instance's: what its tag gave (embedded.go)
+
 	topics    []string // what the host's last result listed
 	live      []string // what the session subscribes it to: topics, and presence topics (presence.go)
 	newTopics bool     // live changed since the session last read it (TopicSetter)
