@@ -184,6 +184,14 @@ func DefaultRouteNames(paths []string) map[string]string {
 	return out
 }
 
+// ExternalRoute is a route the host app answers itself, outside the
+// manifest: a link names it as it names a route's, with the path's
+// parameters as arguments. The engine serves nothing at its path.
+type ExternalRoute struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 // nameRoutes gives each route and endpoint its name — the one it declares,
 // else its path's (DefaultRouteNames) — and checks that no name is two
 // paths'. A page's route and the endpoints at its path share its name.
@@ -243,6 +251,19 @@ func (m *Manifest) nameRoutes() error {
 			return err
 		}
 		ep.Name = n
+	}
+	for i, x := range m.External {
+		at := fmt.Sprintf("external[%d] (%s)", i, x.Name)
+		if x.Name == "" || strings.TrimSpace(x.Name) != x.Name || strings.ContainsAny(x.Name, " \t\n\r/?#{}") {
+			return fmt.Errorf("%s: name %q: a route's name is a word or words with dots, orders.edit", at, x.Name)
+		}
+		if _, err := parsePattern(x.Path); err != nil {
+			return fmt.Errorf("%s: %v", at, err)
+		}
+		if p, ok := m.names[x.Name]; ok {
+			return fmt.Errorf("%s: the route name %q is %s's (%s) too: an external route can't take a name the manifest's routes have", at, x.Name, p, where[x.Name])
+		}
+		m.names[x.Name], where[x.Name] = x.Path, at
 	}
 	return nil
 }
