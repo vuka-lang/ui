@@ -154,6 +154,7 @@ type Component struct {
 	deferGroups []ui.DeferGroup             // its groups, by name
 	uses        *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
 	formTypes   map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
+	fieldPos    map[string]int              // each state field's position, for the versions of its values (track.go)
 }
 
 // Kind is a state field's kind.
@@ -672,6 +673,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		return err
 	}
 	placeIslands(c.IR, c.Name)
+	c.track()
 	return nil
 }
 

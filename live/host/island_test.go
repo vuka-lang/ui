@@ -135,8 +135,8 @@ func TestIslandPlacementAndStatics(t *testing.T) {
 	a := render(`{"count":1,"items":[{"id":1,"n":10},{"id":2,"n":20}]}`)
 	b := render(`{"count":2,"items":[{"id":1,"n":10},{"id":2,"n":21}]}`)
 	want := `<main><vk-island data-vk-s="host:Page#i0" data-vk-island="Counter" data-vk-client="load" data-vk-props="{&#34;count&#34;:1}"></vk-island>` +
-		`<li><vk-island data-vk-s="host:Page#i1" data-vk-island="Chart" data-vk-client="idle" data-vk-props="{&#34;n&#34;:10}"><i>…</i></vk-island></li>` +
-		`<li><vk-island data-vk-s="host:Page#i1" data-vk-island="Chart" data-vk-client="idle" data-vk-props="{&#34;n&#34;:20}"><i>…</i></vk-island></li></main>`
+		`<li data-vk-key="1"><vk-island data-vk-s="host:Page#i1" data-vk-island="Chart" data-vk-client="idle" data-vk-props="{&#34;n&#34;:10}"><i>…</i></vk-island></li>` +
+		`<li data-vk-key="2"><vk-island data-vk-s="host:Page#i1" data-vk-island="Chart" data-vk-client="idle" data-vk-props="{&#34;n&#34;:20}"><i>…</i></vk-island></li></main>`
 	if got := html(a); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -147,8 +147,8 @@ func TestIslandPlacementAndStatics(t *testing.T) {
 	if ia.Dyn[0] == ib.Dyn[0] || ib.Dyn[0] != `{&#34;count&#34;:2}` {
 		t.Fatalf("the re-render's props: %v → %v", ia.Dyn[0], ib.Dyn[0])
 	}
-	ca := a.Dyn[1].(*ui.TreeList).Items[0].Dyn[0].(*ui.Tree)
-	cb := b.Dyn[1].(*ui.TreeList).Items[0].Dyn[0].(*ui.Tree)
+	ca := a.Dyn[1].(*ui.TreeList).Items[0].Dyn[1].(*ui.Tree)
+	cb := b.Dyn[1].(*ui.TreeList).Items[0].Dyn[1].(*ui.Tree)
 	if ca.Key != cb.Key || ca.Key == ia.Key || ca.Dyn[1] == nil {
 		t.Fatalf("the chart's tree: %+v", ca)
 	}

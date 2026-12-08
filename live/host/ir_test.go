@@ -93,7 +93,7 @@ func TestRenderGoldens(t *testing.T) {
 		{"if attr", `{"s":["<input","></input>"],"d":[{"t":"if","c":["off"],"then":{"s":[" disabled"],"d":[]},"else":null}]}`,
 			`{"off":true}`, "", `<input disabled></input>`},
 		{"for", `{"s":["<ul>","</ul>"],"d":[{"t":"for","over":["items"],"as":"it","key":["id"],"tree":{"s":["<li>","</li>"],"d":[{"t":"v","p":["it","text"],"esc":"text"}]}}]}`,
-			`{"items":[{"id":1,"text":"a"},{"id":2,"text":"b"}]}`, "", `<ul><li>a</li><li>b</li></ul>`},
+			`{"items":[{"id":1,"text":"a"},{"id":2,"text":"b"}]}`, "", `<ul><li data-vk-key="1">a</li><li data-vk-key="2">b</li></ul>`},
 		{"for null", `{"s":["<ul>","</ul>"],"d":[{"t":"for","over":["items"],"as":"it","key":null,"tree":{"s":["<li></li>"],"d":[]}}]}`,
 			`{}`, "", `<ul></ul>`},
 		{"for over item and state", `{"s":["<ul>","</ul>"],"d":[{"t":"for","over":["xs"],"as":"x","tree":{"s":["<li>","-","</li>"],"d":[{"t":"v","p":["x"],"esc":"text"},{"t":"v","p":["sep"],"esc":"text"}]}}]}`,
@@ -101,7 +101,7 @@ func TestRenderGoldens(t *testing.T) {
 		{"send", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Inc"}]}`,
 			`{}`, "c4", `<button data-vk-on-click="c4:Inc"></button>`},
 		{"send args", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Pick","args":[{"p":["id"]},{"lit":"x\"<"},{"lit":null}],"on":"dblclick"}]}`,
-			`{"id":7}`, "c4", `<button data-vk-js-dblclick="[[&#34;push&#34;,{&#34;h&#34;:&#34;c4:Pick&#34;,&#34;args&#34;:[7,&#34;x\&#34;&lt;&#34;,null]}]]"></button>`},
+			`{"id":7}`, "c4", `<button data-vk-on-dblclick="c4:Pick:7,&#34;x\&#34;&lt;&#34;,null"></button>`},
 		{"send without session", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Inc"}]}`,
 			`{}`, "", `<button></button>`},
 		{"submit", `{"s":["<form","></form>"],"d":[{"t":"submit","event":"Save"}]}`,
@@ -139,7 +139,7 @@ func TestRenderLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAligned(t, tr)
-	want := `<div><section><h2>g1</h2><p>a/T</p><p>b/T</p></section><section><h2>g2</h2><p>c/T</p><p>/T</p></section></div>`
+	want := `<div><section data-vk-key="1"><h2>g1</h2><p data-vk-key="a">a/T</p><p data-vk-key="b">b/T</p></section><section data-vk-key="two"><h2>g2</h2><p>c/T</p><p>/T</p></section></div>`
 	if got := html(tr); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -152,12 +152,12 @@ func TestRenderLists(t *testing.T) {
 		t.Fatalf("outer keys %q", groups.Keys)
 	}
 	// the inner loop's as shadows the outer's: it.sku is the inner item's
-	inner := groups.Items[0].Dyn[1].(*ui.TreeList)
+	inner := groups.Items[0].Dyn[2].(*ui.TreeList)
 	if strings.Join(inner.Keys, ",") != "string=a,string=b" {
 		t.Fatalf("inner keys %q", inner.Keys)
 	}
 	// an item without a key: the list pairs by position
-	if keys := groups.Items[1].Dyn[1].(*ui.TreeList).Keys; keys != nil {
+	if keys := groups.Items[1].Dyn[2].(*ui.TreeList).Keys; keys != nil {
 		t.Fatalf("a list with an item missing its key: keys %q", keys)
 	}
 	// every item renders the same IR tree: one Key, statics shared

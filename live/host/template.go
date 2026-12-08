@@ -69,8 +69,26 @@ func init() {
 
 type dynJSON Dyn
 
-// MarshalJSON is the node as the IR writes it: a call's args an object.
+// MarshalJSON is the node as the IR writes it: a call's args an object,
+// its deps after its members.
 func (d Dyn) MarshalJSON() ([]byte, error) {
+	b, err := d.marshalNode()
+	if err != nil || d.Deps == nil && d.BDeps == nil || len(b) < 2 || b[len(b)-1] != '}' {
+		return b, err
+	}
+	var tail []byte
+	if d.Deps != nil {
+		j, _ := json.Marshal(d.Deps)
+		tail = append(append(tail, `,"deps":`...), j...)
+	}
+	if d.BDeps != nil {
+		j, _ := json.Marshal(d.BDeps)
+		tail = append(append(tail, `,"bdeps":`...), j...)
+	}
+	return append(append(b[:len(b)-1:len(b)-1], tail...), '}'), nil
+}
+
+func (d Dyn) marshalNode() ([]byte, error) {
 	if b, ok, err := d.marshalExprNode(); ok {
 		return b, err
 	}

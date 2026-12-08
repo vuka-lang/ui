@@ -10,6 +10,15 @@ import (
 
 var _ live.Hibernator = (*HostComponent)(nil)
 
+// SleepBridge is a bridge that keeps something for an instance between its
+// calls (an instance cache): it is told the page went to sleep, which keeps
+// its state in bytes, and lets it go. Unmount is not called: the instance
+// still exists, and its page wakes with the state the engine wrote.
+type SleepBridge interface {
+	HostBridge
+	Sleep(req UnmountRequest)
+}
+
 // hibernated is what a host component writes when its page is put to sleep
 // (live.Hibernator): its state is JSON already, the host holding none.
 type hibernated struct {
@@ -54,6 +63,14 @@ func (h *HostComponent) HibernateState() ([]byte, func(), bool) {
 	slices.Sort(rec.Path)
 	b, err := json.Marshal(rec)
 	bridge, req := h.bridge, UnmountRequest{Component: h.def.Name, Session: h.session}
+	if err == nil {
+		// what the process holds for the page beside its bytes goes: the
+		// values it holds in the state table, and the host's kept instance
+		h.releaseState()
+		if sl, ok := bridge.(SleepBridge); ok {
+			sl.Sleep(req)
+		}
+	}
 	return b, func() { bridge.Unmount(context.Background(), req) }, err == nil
 }
 
@@ -64,7 +81,9 @@ func (h *HostComponent) WakeState(state []byte) error {
 	if err := json.Unmarshal(state, &rec); err != nil {
 		return err
 	}
-	h.session, h.state, h.seen = rec.Session, rec.State, rec.Seen
+	h.session, h.seen = rec.Session, rec.Seen
+	h.setState(rec.State, false) // held in the table again, as a mount's is
+	h.rev = 0                    // the host's kept instance went to sleep with the page
 	h.topics, h.live = rec.Topics, rec.Live
 	h.path = nil
 	if rec.Path != nil {

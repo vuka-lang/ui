@@ -56,3 +56,17 @@ func (g *guarded) View() Node {
 type GuardHost interface {
 	Guarded(ctx context.Context, site uint64, deps []any, render func() (any, error)) (any, error)
 }
+
+// GuardedValue is what render builds, kept across renders of a live instance
+// as a guarded part is: the value render gave at the instance's last render
+// when deps are what they were then and it can stand for it, else render's.
+// It is Guard for a tree built by hand, as a host component's renderer
+// builds its own: site names the part in its component, deps are comparable
+// values (the versions of what it reads). Outside a live session render
+// runs.
+func GuardedValue(ctx context.Context, site uint64, deps []any, render func() (any, error)) (any, error) {
+	if gh, ok := liveHost(ctx).(GuardHost); ok {
+		return gh.Guarded(ctx, site, deps, render)
+	}
+	return render()
+}

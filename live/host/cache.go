@@ -89,6 +89,7 @@ type treeUses struct {
 	vars  map[string]bool
 	calls map[string]bool
 	links []linkUse // its links to routes by name (routes.go)
+	page  bool      // it reads the page's title or crumbs
 }
 
 func newUses() *treeUses { return &treeUses{vars: map[string]bool{}, calls: map[string]bool{}} }

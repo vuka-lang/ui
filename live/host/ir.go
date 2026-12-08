@@ -149,6 +149,17 @@ type Dyn struct {
 	skey   Path      // a stream node's: its rows' key, the manifest's (streams.go)
 	raw    bool      // a v node reading a state field of kind html between tags: written as markup (expr.go)
 	groups []string  // an await's groups, once checked against its component
+
+	// Deps are the top segments of the state paths the node reads, its
+	// children's included and the names a loop inside it binds left out
+	// ("deps"); nil: it reads more than state, or the compiler didn't say,
+	// and it renders every time. BDeps are a loop's body's alone: the
+	// fields a kept item's frame depends on besides the item (track.go).
+	Deps  []string `json:"-"`
+	BDeps []string `json:"-"`
+
+	guard *guardSite // the node kept across renders by its versions (track.go)
+	keyed *keyedItem // a keyed loop's item markup with its key written on its element (track.go)
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -347,9 +358,19 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return fmt.Errorf("%s: unknown node type %q (v0 has v, expr, let, cat, if, for, send, submit, attr, style, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, kit, await, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
-	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
+	m, err := fields(raw, at, slices.Concat(spec.required, spec.optional, []string{"deps", "bdeps"})...)
 	if err != nil {
 		return err
+	}
+	if v, ok := m["deps"]; ok && !isNull(v) {
+		if d.Deps, err = decodeDeps(v, at+".deps"); err != nil {
+			return err
+		}
+	}
+	if v, ok := m["bdeps"]; ok && !isNull(v) {
+		if d.BDeps, err = decodeDeps(v, at+".bdeps"); err != nil {
+			return err
+		}
 	}
 	for _, f := range spec.required {
 		if v, ok := m[f]; !ok || isNull(v) && f != "else" {
@@ -499,6 +520,21 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeKit(m, at)
 	}
 	return nil
+}
+
+// decodeDeps reads a node's deps: a list of state field names, empty for a
+// node that reads none, never nil.
+func decodeDeps(raw json.RawMessage, at string) ([]string, error) {
+	out := []string{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("%s: want a list of state fields' names: %v", at, err)
+	}
+	for _, f := range out {
+		if !isIdent(f) {
+			return nil, fmt.Errorf("%s: %q isn't a state field's name", at, f)
+		}
+	}
+	return out, nil
 }
 
 func decodePath(raw json.RawMessage, at string) (Path, error) {
@@ -710,6 +746,9 @@ type scope struct {
 
 func (sc *scope) check(p Path, at string) error {
 	if p[0] == PageRoot {
+		if sc != nil && sc.uses != nil {
+			sc.uses.page = true
+		}
 		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
 	}
 	if sc.readsShared(p) {
@@ -885,7 +924,11 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			}
 			inner = &in
 		}
-		return armBalanced(d.Tree, at+".tree", *tk, inner)
+		if err := armBalanced(d.Tree, at+".tree", *tk, inner); err != nil {
+			return err
+		}
+		d.keyed = keyedItemOf(d)
+		return nil
 	case TSlot:
 		return checkSlot(at, d.hc, tk, sc)
 	case TCall:

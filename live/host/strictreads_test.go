@@ -20,7 +20,7 @@ func TestRenderScalarKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAligned(t, tr)
-	if got := html(tr); got != `<ul><li>Alpha</li><li>Beta</li><li>7</li><li>true</li></ul>` {
+	if got := html(tr); got != `<ul><li data-vk-key="Alpha">Alpha</li><li data-vk-key="Beta">Beta</li><li data-vk-key="7">7</li><li data-vk-key="true">true</li></ul>` {
 		t.Fatalf("got %s", got)
 	}
 	l := tr.Dyn[0].(*ui.TreeList)

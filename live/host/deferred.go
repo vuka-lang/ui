@@ -199,6 +199,6 @@ func (h *HostComponent) loaded(group string, st map[string]any) error {
 	if err := h.def.checkState(part); err != nil {
 		return err
 	}
-	h.state = next
+	h.setState(next, true)
 	return nil
 }

@@ -78,12 +78,24 @@ type loopVar struct {
 	item any
 }
 
-func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
+func (r *renderer) tree(t *Tree) (*ui.Tree, error) { return r.keyedTree(t, nil, nil) }
+
+// keyedTree is t rendered; for a loop's item (k set) its root element also
+// carries the item's key, data-vk-key, as its first dynamic.
+func (r *renderer) keyedTree(t *Tree, k *keyedItem, key any) (*ui.Tree, error) {
 	if len(t.D) > 0 {
 		n := len(r.vars)
 		defer func() { r.vars = r.vars[:n] }() // the names its lets bound end with it
 	}
-	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
+	var out *ui.Tree
+	at := 0
+	if k != nil {
+		out = &ui.Tree{Key: k.fp, Statics: k.s, Dyn: make([]any, len(t.D)+1)}
+		out.Dyn[0] = k.attr(key)
+		at = 1
+	} else {
+		out = &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
+	}
 	for i := range t.D {
 		v, err := r.dyn(&t.D[i])
 		if err == nil && r.fail != nil && *r.fail != nil {
@@ -92,7 +104,7 @@ func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Dyn[i] = v
+		out.Dyn[at+i] = v
 	}
 	return out, nil
 }
@@ -108,6 +120,13 @@ func (e *RenderError) Error() string { return "host: rendering " + e.Node + ": "
 func (e *RenderError) Unwrap() error { return e.Err }
 
 func (r *renderer) dyn(d *Dyn) (any, error) {
+	if d.guard != nil && r.canGuard() {
+		return r.guarded(d, func() (any, error) { return r.node(d) })
+	}
+	return r.node(d)
+}
+
+func (r *renderer) node(d *Dyn) (any, error) {
 	switch d.T {
 	case TValue:
 		if d.Esc == EscHTML || d.raw {
@@ -241,9 +260,17 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 			items[i] = rv.Index(i).Interface()
 		}
 	}
-	l := &ui.TreeList{Items: make([]*ui.Tree, len(items))}
+	var keys []string
 	if d.Key != nil && len(items) > 0 {
-		l.Keys = make([]string, len(items))
+		keys = make([]string, len(items))
+		for i, it := range items {
+			k, ok := keyText(lookup(it, d.Key))
+			if !ok {
+				keys = nil // an item without a key: the list pairs by position
+				break
+			}
+			keys[i] = k
+		}
 	}
 	base := len(r.vars)
 	r.vars = append(r.vars, loopVar{name: d.As})
@@ -253,7 +280,8 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 	defer func() { r.vars = r.vars[:base] }()
 	ctx := r.ctx
 	defer func() { r.ctx = ctx }()
-	for i, it := range items {
+	return r.loopFrames(d, items, keys, func(i int) (*ui.Tree, error) {
+		it := items[i]
 		r.vars[base].item = it
 		if d.Index != "" {
 			r.vars[base+1].item = float64(i)
@@ -264,21 +292,11 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 				r.ctx = ui.KeyedContext(r.context(), k)
 			}
 		}
-		t, err := r.tree(d.Tree)
-		if err != nil {
-			return nil, err
+		if keys != nil && d.keyed != nil {
+			return r.keyedTree(d.Tree, d.keyed, lookup(it, d.Key))
 		}
-		l.Items[i] = t
-		if l.Keys != nil {
-			k, ok := keyText(lookup(it, d.Key))
-			if !ok {
-				l.Keys = nil // an item without a key: the list pairs by position
-				continue
-			}
-			l.Keys[i] = k
-		}
-	}
-	return l, nil
+		return r.tree(d.Tree)
+	})
 }
 
 // goKey is an item's key as a Go page's loop holds it, for the ids of the
@@ -348,6 +366,9 @@ func (r *renderer) send(d *Dyn) (any, error) {
 		}
 		args[i] = v
 	}
+	if id, ok := compactTarget(target, args, d.Args); ok {
+		return ` data-vk-on-` + on + `="` + ui.EscapeText(id) + `"`, nil
+	}
 	// a Push step with its arguments, as ui.JS.Push(h, a, b) renders
 	// one: the runtime sends them as the event's Args
 	h, _ := marshal(target)
@@ -357,6 +378,37 @@ func (r *renderer) send(d *Dyn) (any, error) {
 	}
 	j := `[["push",{"h":` + string(h) + `,"args":` + string(a) + `}]]`
 	return ` data-vk-js-` + on + `="` + ui.EscapeText(j) + `"`, nil
+}
+
+// compactTarget is the target of an event with arguments the markup writes
+// whole, "c1:Bump:5": the arguments' JSON after the event's name, as a Go
+// component's handler names a row's by its key ("c1:5:0"), where the
+// browser would hold the Push step around them. Not for an argument the
+// browser reads as the event fires, nor one whose JSON is long.
+func compactTarget(target string, args []any, ops []Operand) (string, bool) {
+	for _, o := range ops {
+		if o.El != nil {
+			return "", false
+		}
+	}
+	var b strings.Builder
+	b.WriteString(target)
+	for i, a := range args {
+		j, err := marshal(a)
+		if err != nil {
+			return "", false
+		}
+		if i == 0 {
+			b.WriteByte(':')
+		} else {
+			b.WriteByte(',')
+		}
+		b.Write(j)
+	}
+	if b.Len() > 256 {
+		return "", false
+	}
+	return b.String(), true
 }
 
 func (r *renderer) operand(o Operand) any {
@@ -444,23 +496,29 @@ func (r *renderer) strictOperandValue(o Operand) (any, error) {
 
 // strictLookup is lookup from the named root, erring on member reads of
 // what has no such member (strictValue above).
-func strictLookup(v any, p Path, walked string) (any, error) {
-	for _, seg := range p {
+func strictLookup(v any, p Path, root string) (any, error) {
+	for n, seg := range p {
+		walked := func() string {
+			if n == 0 {
+				return root
+			}
+			return root + "." + strings.Join(p[:n], ".")
+		}
 		switch x := normalNumber(v).(type) {
 		case nil:
 			return nil, nil
 		case map[string]any:
 			e, ok := x[seg]
 			if !ok {
-				return nil, fmt.Errorf("%s is an object with no member %q%s", walked, seg, didYouMean(seg, keys(x)))
+				return nil, fmt.Errorf("%s is an object with no member %q%s", walked(), seg, didYouMean(seg, keys(x)))
 			}
 			v = e
 		case string, float64, bool:
-			return nil, fmt.Errorf("%s is %s (%s), which has no member %q", walked, jsonType(x), preview(x), seg)
+			return nil, fmt.Errorf("%s is %s (%s), which has no member %q", walked(), jsonType(x), preview(x), seg)
 		case []any:
 			i, err := strconv.Atoi(seg)
 			if err != nil {
-				return nil, fmt.Errorf("%s is a list, which has no member %q", walked, seg)
+				return nil, fmt.Errorf("%s is a list, which has no member %q", walked(), seg)
 			}
 			if i < 0 || i >= len(x) {
 				v = nil
@@ -470,7 +528,6 @@ func strictLookup(v any, p Path, walked string) (any, error) {
 		default:
 			v = lookup(v, Path{seg})
 		}
-		walked += "." + seg
 	}
 	return v, nil
 }
@@ -637,6 +694,9 @@ func text(v any) (string, error) {
 	case bool:
 		return strconv.FormatBool(x), nil
 	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return strconv.FormatInt(int64(x), 10), nil
+		}
 		return strconv.FormatFloat(x, 'f', -1, 64), nil
 	}
 	j, err := marshal(v)
