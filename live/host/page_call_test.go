@@ -70,3 +70,24 @@ func TestPageCallExcludesTheTexts(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The first <title> and a navigation's reply take the host's Title before
+// the page mounts, with the URL's fields bound and the rest of the state
+// empty, as a Go page's Title runs.
+func TestPageInfoWithCallsTheHostBeforeMount(t *testing.T) {
+	m, err := DecodeManifest([]byte(pageCallManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &titleHost{}
+	title, crumbs := m.Components[0].PageInfoWith(context.Background(), b)
+	if title != "Orders (<nil>)" || len(crumbs) != 2 || crumbs[0].Label != "Home" {
+		t.Fatalf("%q %v", title, crumbs)
+	}
+	if strings.Join(b.calls, ",") != "Title,Crumbs" {
+		t.Fatalf("calls %v", b.calls)
+	}
+	if title, _ := m.Components[0].PageInfoWith(context.Background(), nil); title != "" {
+		t.Fatalf("a host taking no call has no title: %q", title)
+	}
+}
