@@ -236,3 +236,30 @@ func (c FormRows) View() Node {
 
 // Render renders the rows' View.
 func (c FormRows) Render(ctx context.Context, w io.Writer) error { return c.View().Render(ctx, w) }
+
+// RowForm is a form in a stream row, as a host's markup places it: the form
+// of the declared row form Form (a name), built from the row's record Values
+// at each render, its identity Key's, its submit the page's event OnSubmit
+// with its bound arguments and the form's checked values last. The server
+// keeps nothing of it between events (streamform.go): the engine builds it
+// when it renders and when it is submitted.
+type RowForm struct {
+	// Form is the row form's name in the component's row_forms.
+	Form string
+	// Values is the row's record: its fields the form's values.
+	Values any
+	// Key tells the rows' forms apart: the row's id.
+	Key any
+	// OnSubmit is the page's event the submit calls.
+	OnSubmit    any
+	SubmitLabel string
+	Class       string
+}
+
+// View is never called: the engine renders a row form with its own form.
+func (RowForm) View() Node {
+	return Try(nil, fmt.Errorf("ui: <ui.RowForm> renders in a host page's stream row"))
+}
+
+// Render renders the form's View.
+func (f RowForm) Render(ctx context.Context, w io.Writer) error { return f.View().Render(ctx, w) }

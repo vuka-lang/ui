@@ -699,6 +699,17 @@ func (r *renderer) kit(d *Dyn) (any, error) {
 	if c == nil {
 		return nil, &RenderError{"kit " + k.Component, fmt.Errorf("the node isn't checked: decode its tree with DecodeTree or in a manifest")}
 	}
+	if c.Name == "ui.RowForm" {
+		n, err := r.rowForm(k)
+		if err != nil {
+			return nil, &RenderError{"kit " + k.Component, err}
+		}
+		t, err := ui.BuildTree(r.context(), n, false)
+		if err != nil {
+			return nil, &RenderError{"kit " + k.Component, err}
+		}
+		return t, nil
+	}
 	v := reflect.New(c.entry.Type).Elem()
 	if err := r.setKitProps(v, c.Name, c.props, k.Props); err != nil {
 		return nil, &RenderError{"kit " + k.Component, err}

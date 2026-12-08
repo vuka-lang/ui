@@ -661,6 +661,18 @@ func inStreamRow(ctx context.Context) *streamRow {
 	return r
 }
 
+// WithStreamRow is ctx marked as rendering the stream row key: what a host
+// that draws a stream's rows itself renders them in.
+func WithStreamRow(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, streamRowKey{}, &streamRow{key: key})
+}
+
+// NamedStreamPusher is a StreamPusher naming a Push in a stream row by an
+// event of its owner's the host answers by name (RowName).
+type NamedStreamPusher interface {
+	StreamPushNamed(ctx context.Context, name string) (string, error)
+}
+
 // StreamPusher is a live host that names a Push in a stream row by the
 // method it calls, which its owner's instance takes by name: the row
 // holds no handler. Package live implements it.

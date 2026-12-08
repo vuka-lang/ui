@@ -34,6 +34,7 @@ func init() {
 	vuka.RegisterMethods[Notice](Notice.Render, Notice.View)
 	vuka.RegisterMethods[Password](Password.Render, Password.View)
 	vuka.RegisterMethods[Popover](Popover.Render, Popover.View)
+	vuka.RegisterMethods[RowForm](RowForm.Render, RowForm.View)
 	vuka.RegisterMethods[Select](Select.Render, Select.View)
 	vuka.RegisterMethods[ShowOnce](ShowOnce.Render, ShowOnce.View)
 	vuka.RegisterMethods[Skeleton](Skeleton.Render, Skeleton.View)

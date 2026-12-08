@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/vuka-lang/ui/v2"
 	"github.com/vuka-lang/ui/v2/forms"
+	"github.com/vuka-lang/ui/v2/live"
 )
 
 // Host forms (vuka-lang/ui#165; vuka-lang/vuka docs/design/host-engine.md,
@@ -205,6 +207,193 @@ func hostFields(decls []FormFieldDecl) []ui.HostFormField {
 		out = append(out, hf)
 	}
 	return out
+}
+
+// checkRowForm checks a row form's declaration, building its type.
+func (c *Component) checkRowForm(at, name string, d *FormDecl) error {
+	if d == nil || len(d.Fields) == 0 {
+		return fmt.Errorf("%s: a row form declares its fields: {\"type\", \"fields\"}", at)
+	}
+	ht, err := ui.NewHostFormType(ui.HostFormSpec{Type: d.Type, Fields: hostFields(d.Fields)})
+	if err != nil {
+		return fmt.Errorf("%s: %v", at, strings.TrimPrefix(err.Error(), "ui: "))
+	}
+	for _, f := range d.Fields {
+		if f.ChoicesCall || f.Clean || f.Kind == "rows" || f.Kind == "file" {
+			return fmt.Errorf("%s: field %s: a row's form has no host choices, host checks, formsets or files: it checks as it is submitted, from its tags", at, f.Name)
+		}
+	}
+	if c.rowFormTypes == nil {
+		c.rowFormTypes = map[string]*ui.HostFormType{}
+	}
+	c.rowFormTypes[name] = ht
+	return nil
+}
+
+// rowFormFn is the function a row form's submit pushes: it takes the
+// context, the bound arguments of types in[1:] and the form, and runs the
+// host's event.
+func (h *HostComponent) rowFormFn(ht *ui.HostFormType, event string, in []reflect.Type) any {
+	in = append(slices.Clone(in), ht.StructType())
+	return reflect.MakeFunc(reflect.FuncOf(in, []reflect.Type{reflect.TypeFor[error]()}, false), func(a []reflect.Value) []reflect.Value {
+		bound := make([]any, 0, len(a)-2)
+		for _, v := range a[1 : len(a)-1] {
+			bound = append(bound, v.Interface())
+		}
+		var err error
+		if row, ok := ui.HostFormOf(addr(a[len(a)-1])); ok {
+			err = h.rowFormEvent(a[0].Interface().(context.Context), event, bound, row)
+		} else {
+			err = fmt.Errorf("a row form's submit was given %T", a[len(a)-1].Interface())
+		}
+		return []reflect.Value{reflect.ValueOf(&err).Elem()}
+	}).Interface()
+}
+
+// addr is a pointer to a copy of the struct v.
+func addr(v reflect.Value) any {
+	p := reflect.New(v.Type())
+	p.Elem().Set(v)
+	return p.Interface()
+}
+
+// rowFormEventPrefix starts the name of the event a row form's submit calls:
+// the form's and the host event's follow, apart by "~".
+const rowFormEventPrefix = "vkrow~"
+
+// rowFormResult is the handler of a row form's named event: its arguments
+// are the bound ones as the browser sent them, and the form's fields last.
+func (h *HostComponent) rowFormResult(name string) live.EventResultFunc {
+	form, event, ok := strings.Cut(strings.TrimPrefix(name, rowFormEventPrefix), "~")
+	if !ok || h.def == nil || !h.def.events[event] {
+		return nil
+	}
+	ht := h.def.rowFormTypes[form]
+	if ht == nil {
+		return nil
+	}
+	return func(ctx context.Context, ev ui.Event) (any, error) {
+		in := []reflect.Type{reflect.TypeFor[context.Context]()}
+		for i, raw := range ev.Args {
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return nil, fmt.Errorf("host: %s.%s: argument %d isn't JSON: %v", h.def.Name, event, i, err)
+			}
+			switch v.(type) {
+			case string:
+				in = append(in, reflect.TypeFor[string]())
+			case float64:
+				in = append(in, reflect.TypeFor[float64]())
+			case bool:
+				in = append(in, reflect.TypeFor[bool]())
+			default:
+				return nil, fmt.Errorf("host: %s.%s: argument %d is %s", h.def.Name, event, i+1, jsonType(v))
+			}
+		}
+		fn := h.rowFormFn(ht, event, in)
+		return ui.CallPush(ctx, fn, ev.Args, ev.Form)
+	}
+}
+
+// rowForm renders a <ui.RowForm> node: the row's form built from its
+// record, whose submit pushes a handler of this instance with the row's
+// bound arguments and the form last (streamform.go).
+func (r *renderer) rowForm(k *KitNode) (ui.Node, error) {
+	if r.host == nil {
+		return nil, fmt.Errorf("a row form renders in a live component")
+	}
+	lit := func(name string) (string, bool) {
+		v, ok := k.Props[name]
+		if !ok || v.Op == nil || !v.Op.IsLit {
+			return "", false
+		}
+		str, ok := v.Op.Lit.(string)
+		return str, ok
+	}
+	name, ok := lit("form")
+	ht := r.def.rowFormTypes[name]
+	if !ok || ht == nil {
+		return nil, fmt.Errorf("form=%q is no row form of %s (row_forms)", name, r.def.Name)
+	}
+	hf := ui.NewHostForm(ht)
+	if v, ok := k.Props["values"]; ok && v.Op != nil {
+		rec, _ := Canon(r.operand(*v.Op))
+		if m, ok := rec.(map[string]any); ok {
+			known := map[string]any{}
+			for _, d := range ht.Spec().Fields {
+				if x, ok := m[d.Name]; ok {
+					known[d.Name] = x
+				}
+			}
+			if err := hf.Load(known); err != nil {
+				return nil, err
+			}
+		}
+	}
+	sub, ok := k.Props["onSubmit"]
+	if !ok || sub.Event == "" {
+		return nil, fmt.Errorf("a row form's onSubmit is an event of the page's: onSubmit={rename(t.id)}")
+	}
+	args := make([]any, len(sub.Args))
+	in := []reflect.Type{reflect.TypeFor[context.Context]()}
+	for i, o := range sub.Args {
+		v, err := Canon(r.operand(o))
+		if err != nil {
+			return nil, err
+		}
+		args[i] = v
+		switch v.(type) {
+		case string:
+			in = append(in, reflect.TypeFor[string]())
+		case float64:
+			in = append(in, reflect.TypeFor[float64]())
+		case bool:
+			in = append(in, reflect.TypeFor[bool]())
+		default:
+			return nil, fmt.Errorf("a row form's argument %d is %s: a string, number or bool", i+1, jsonType(v))
+		}
+	}
+	fn := r.host.rowFormFn(ht, sub.Event, in)
+	push := make([]any, len(args))
+	copy(push, args)
+	f := ui.Form{For: hf.For(), OnSubmit: ui.JS.Push(fn, append(push, ui.RowName(rowFormEventPrefix+name+"~"+sub.Event))...)}
+	if v, ok := k.Props["key"]; ok && v.Op != nil {
+		f.Key = r.operand(*v.Op)
+	}
+	if s, ok := lit("submitLabel"); ok {
+		f.SubmitLabel = s
+	}
+	if s, ok := lit("class"); ok {
+		f.Class = s
+	}
+	return f, nil
+}
+
+// rowFormEvent runs the host's event of a row form's submit: its bound
+// arguments, then the form's checked values; its field errors are the form's
+// report.
+func (h *HostComponent) rowFormEvent(ctx context.Context, event string, bound []any, row *ui.HostForm) error {
+	h.pushed = nil
+	args := append(slices.Clone(bound), row.Values())
+	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()})
+	if err != nil {
+		return err
+	}
+	var ferr error
+	if len(res.Errors) > 0 {
+		if _, err := h.formErrors(event, ui.Event{Type: "submit"}, res.Errors); err != nil {
+			return err
+		}
+		ferr = ui.HostFormErrors(res.Errors)
+		res.Errors = nil
+	}
+	if err := h.took(ctx, res, "event"); err != nil {
+		return err
+	}
+	if err := AddFlash(ctx, res.Flash); err != nil {
+		return err
+	}
+	return ferr
 }
 
 // HasForms reports whether the component has a form field.

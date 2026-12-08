@@ -42,6 +42,7 @@ var Kit = []Entry{
 	{Name: "ui.Image", Type: reflect.TypeFor[ui.Image]()},
 	{Name: "ui.Input", Type: reflect.TypeFor[ui.Input]()},
 	{Name: "ui.FormFieldGroup", Type: reflect.TypeFor[ui.FormFieldGroup]()},
+	{Name: "ui.RowForm", Type: reflect.TypeFor[ui.RowForm]()},
 	{Name: "ui.FormRows", Type: reflect.TypeFor[ui.FormRows]()},
 	{Name: "ui.FormLabel", Type: reflect.TypeFor[ui.FormLabel]()},
 	{Name: "ui.FormLegend", Type: reflect.TypeFor[ui.FormLegend]()},

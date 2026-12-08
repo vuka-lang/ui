@@ -1013,3 +1013,27 @@ func (f *HostForm) Group(name string) *HostGroup {
 	}
 	return g
 }
+
+// StructType is the struct type a host form's instances are: what a handler
+// taking the form as its last parameter is a pointer to.
+func (ht *HostFormType) StructType() reflect.Type { return ht.t }
+
+// HostFormOf is the host form a pointer to a host form's struct is: the
+// form a row's submit was bound into.
+func HostFormOf(ptr any) (*HostForm, bool) {
+	v := reflect.ValueOf(ptr)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return nil, false
+	}
+	hti, ok := hostTypes.Load(v.Type().Elem())
+	if !ok {
+		return nil, false
+	}
+	f := &HostForm{ht: hti.(*HostFormType), ptr: v}
+	v.Elem().Field(hostRefField).Set(reflect.ValueOf(f))
+	for _, d := range f.ht.rowDecls {
+		rs := v.Elem().Field(d.field).Addr().Interface().(*HostRows)
+		rs.rt, rs.path, rs.min, rs.max = d.rt, d.name, d.min, d.max
+	}
+	return f, true
+}

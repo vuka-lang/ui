@@ -141,6 +141,10 @@ type Component struct {
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
+	// RowForms are forms of stream rows, by name: types of forms with no
+	// state field, which a <ui.RowForm> builds from a row's record at each
+	// render (form.go).
+	RowForms map[string]*FormDecl `json:"row_forms,omitempty"`
 	// Embedded: no route renders it; a call node places it (embedded.go).
 	Embedded bool `json:"embedded,omitempty"`
 	// Children: an embedded component's tree renders the content its tag
@@ -157,17 +161,18 @@ type Component struct {
 	// (writes.go).
 	Writes []*Write `json:"writes,omitempty"`
 
-	events      map[string]bool
-	liveSet     map[string]*Component       // the manifest's embedded components
-	urls        []urlField                  // the fields bound from the URL, by name
-	signals     map[string]StateField       // the fields of kind signal
-	vars        map[string]*ContextVar      // the manifest's (Manifest.Vars)
-	deferredOf  map[string]string           // its deferred fields, by the group each loads in
-	deferGroups []ui.DeferGroup             // its groups, by name
-	uses        *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
-	formTypes   map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
-	lets        map[string]bool             // the names its lets bind (track.go)
-	fieldPos    map[string]int              // each state field's position, for the versions of its values (track.go)
+	events       map[string]bool
+	liveSet      map[string]*Component       // the manifest's embedded components
+	urls         []urlField                  // the fields bound from the URL, by name
+	signals      map[string]StateField       // the fields of kind signal
+	vars         map[string]*ContextVar      // the manifest's (Manifest.Vars)
+	deferredOf   map[string]string           // its deferred fields, by the group each loads in
+	deferGroups  []ui.DeferGroup             // its groups, by name
+	uses         *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
+	formTypes    map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
+	rowFormTypes map[string]*ui.HostFormType // its row forms, by name (form.go)
+	lets         map[string]bool             // the names its lets bind (track.go)
+	fieldPos     map[string]int              // each state field's position, for the versions of its values (track.go)
 }
 
 // Kind is a state field's kind.
@@ -353,6 +358,8 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Mount *EngineMount `json:"mount"`
 			// writes.go
 			Writes []*Write `json:"writes"`
+			// form.go
+			RowForms map[string]*FormDecl `json:"row_forms"`
 		}
 		at := fmt.Sprintf("components[%d]", i)
 		if err := strict(rc, &c); err != nil {
@@ -361,7 +368,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, RowForms: c.RowForms}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -602,6 +609,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	c.urls = nil
 	c.signals = map[string]StateField{}
 	c.formTypes = nil
+	c.rowFormTypes = nil
+	for _, name := range slices.Sorted(maps.Keys(c.RowForms)) {
+		if err := c.checkRowForm(at+".row_forms."+name, name, c.RowForms[name]); err != nil {
+			return err
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.State)) {
 		f := c.State[name]
 		if f.Form != nil && f.Kind != KindForm {
