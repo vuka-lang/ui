@@ -55,3 +55,22 @@ func TestCallInConditionsAndOperands(t *testing.T) {
 		t.Fatalf("%v %+v", err, o)
 	}
 }
+
+func TestSelfCallDecodes(t *testing.T) {
+	src := `{"call":"Crumbs","self":true,"on":"components.PageHeader","args":[{"lit":1}]}`
+	x, err := decodeExpr(json.RawMessage(src), "x")
+	if err != nil || x.Call == nil || !x.Call.Self || x.Call.On != "components.PageHeader" {
+		t.Fatalf("%v %+v", err, x)
+	}
+	out, _ := json.Marshal(x)
+	if string(out) != src {
+		t.Fatalf("%s", out)
+	}
+	if _, err := decodeExpr(json.RawMessage(`{"call":"f","on":"c","args":[]}`), "x"); err == nil {
+		t.Fatal("on without self")
+	}
+	o, err := decodeOperand(json.RawMessage(src), "o")
+	if err != nil || o.X == nil || !o.X.Call.Self {
+		t.Fatalf("%v", err)
+	}
+}
