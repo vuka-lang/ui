@@ -125,6 +125,20 @@ func (ss *SharedSet) Register(key string, make func() ui.Stateful) {
 	ss.mu.Unlock()
 }
 
+// Knows reports whether the set can mount the shared component key names: a
+// Go type a page or a broadcast has registered (ui.SharedByName), or one
+// given to Register.
+func (ss *SharedSet) Knows(key string) bool {
+	ss.mu.Lock()
+	_, ok := ss.makers[key]
+	ss.mu.Unlock()
+	if ok {
+		return true
+	}
+	_, ok = ui.SharedByName(key)
+	return ok
+}
+
 // Fragments are the mounted fragments.
 func (ss *SharedSet) Fragments() []*Shared {
 	ss.mu.Lock()
