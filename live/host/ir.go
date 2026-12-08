@@ -750,6 +750,8 @@ type scope struct {
 	tpls   map[string]*Template
 	live   map[string]*Component // the manifest's embedded components (embedded.go)
 	tpl    *Template
+	// children: the component's tree may hold a children node (embedded.go)
+	children bool
 
 	// a layout's tree (layout.go): slots counts its slots, reads collects
 	// the state fields it reads, and inArm is set inside an if or a for

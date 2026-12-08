@@ -812,6 +812,7 @@ type node struct {
 	events  func(ctx context.Context, name string, args []any) error
 	page    any // what ["$page", …] reads (page.go); nil: nothing
 	of      *HostComponent
+	content *ui.Tree // an embedded component's children, rendered by its parent
 
 	comp  string               // the component's name
 	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
@@ -839,6 +840,9 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	}
 	if n.def != nil {
 		r.sigs = n.def.signals
+	}
+	if n.content != nil {
+		r.slot = &slot{done: n.content}
 	}
 	if n.of != nil {
 		r.of, r.def, r.host, r.links = n.of, n.of.def, n.of, n.of.links
