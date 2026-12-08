@@ -121,7 +121,9 @@ func (in *instance) treeHTML(b *strings.Builder) {
 // rendering a stateful component) into frames of the markup around
 // references to them.
 func (in *instance) splitMarkers(t *ui.Tree) *ui.Tree {
-	mustOwn(&t.Share)
+	if stored(&t.Share) {
+		return t // held by the table: split before it was stored, and never changed
+	}
 	for i, d := range t.Dyn {
 		if in.reused(d) {
 			continue // a kept part (ui.Guard) has none

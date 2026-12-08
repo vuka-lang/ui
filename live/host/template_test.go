@@ -55,8 +55,8 @@ func TestTemplateRender(t *testing.T) {
 	m := templatesManifest(ir, `[`+cardTemplate+`,`+badgeTemplate+`]`)
 	tr := renderPage(t, m, `{"title":"Page","items":[{"id":1,"name":"A","note":"n1","tags":["x","y"]},{"id":2,"name":"B","note":"n2","tags":[]}]}`)
 	want := `<main>` +
-		`<article class="card"><h2>A</h2><ul><li>x</li><li>y</li></ul><div><p>n1/Page</p><b data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Like&#34;,&#34;args&#34;:[1]}]]"><i>1</i></b></div></article>` +
-		`<article class="card"><h2>B</h2><ul></ul><div><p>n2/Page</p><b data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Like&#34;,&#34;args&#34;:[2]}]]"><i>2</i></b></div></article>` +
+		`<article class="card"><h2>A</h2><ul><li>x</li><li>y</li></ul><div><p>n1/Page</p><b data-vk-on-click="c1:Like:1"><i>1</i></b></div></article>` +
+		`<article class="card"><h2>B</h2><ul></ul><div><p>n2/Page</p><b data-vk-on-click="c1:Like:2"><i>2</i></b></div></article>` +
 		`<article class="card"><h2>&lt;none&gt;</h2><ul></ul><div></div></article>` +
 		`</main>`
 	if got := html(tr); got != want {

@@ -79,10 +79,6 @@ type loopVar struct {
 }
 
 func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
-	if len(t.D) > 0 {
-		n := len(r.vars)
-		defer func() { r.vars = r.vars[:n] }() // the names its lets bound end with it
-	}
 	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
 	for i := range t.D {
 		v, err := r.dyn(&t.D[i])
@@ -108,6 +104,13 @@ func (e *RenderError) Error() string { return "host: rendering " + e.Node + ": "
 func (e *RenderError) Unwrap() error { return e.Err }
 
 func (r *renderer) dyn(d *Dyn) (any, error) {
+	if d.guard != nil && r.canGuard() {
+		return r.guarded(d, func() (any, error) { return r.node(d) })
+	}
+	return r.node(d)
+}
+
+func (r *renderer) node(d *Dyn) (any, error) {
 	switch d.T {
 	case TValue:
 		if d.Esc == EscHTML || d.raw {
@@ -183,7 +186,7 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.children()
 	case TAwait:
 		return r.await(d)
-	case TExpr, TAttr, TStyle, TLet:
+	case TExpr, TAttr, TStyle:
 		return r.exprNode(d)
 	case TUpload:
 		return r.upload(d), nil
@@ -241,68 +244,24 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 			items[i] = rv.Index(i).Interface()
 		}
 	}
-	l := &ui.TreeList{Items: make([]*ui.Tree, len(items))}
+	var keys []string
 	if d.Key != nil && len(items) > 0 {
-		l.Keys = make([]string, len(items))
-	}
-	base := len(r.vars)
-	r.vars = append(r.vars, loopVar{name: d.As})
-	if d.Index != "" {
-		r.vars = append(r.vars, loopVar{name: d.Index})
-	}
-	defer func() { r.vars = r.vars[:base] }()
-	ctx := r.ctx
-	defer func() { r.ctx = ctx }()
-	for i, it := range items {
-		r.vars[base].item = it
-		if d.Index != "" {
-			r.vars[base+1].item = float64(i)
-		}
-		r.ctx = ctx
-		if d.Key != nil {
-			if k := goKey(lookup(it, d.Key)); k != nil {
-				r.ctx = ui.KeyedContext(r.context(), k)
-			}
-		}
-		t, err := r.tree(d.Tree)
-		if err != nil {
-			return nil, err
-		}
-		l.Items[i] = t
-		if l.Keys != nil {
+		keys = make([]string, len(items))
+		for i, it := range items {
 			k, ok := keyText(lookup(it, d.Key))
 			if !ok {
-				l.Keys = nil // an item without a key: the list pairs by position
-				continue
+				keys = nil // an item without a key: the list pairs by position
+				break
 			}
-			l.Keys[i] = k
+			keys[i] = k
 		}
 	}
-	return l, nil
-}
-
-// goKey is an item's key as a Go page's loop holds it, for the ids of the
-// handlers inside the item: a string, an int for a whole number; nil for
-// no key.
-func goKey(v any) any {
-	switch v := normalNumber(v).(type) {
-	case nil:
-		return nil
-	case string:
-		return v
-	case float64:
-		if v == math.Trunc(v) && math.Abs(v) < 1<<53 {
-			return int(v)
-		}
-		return v
-	case bool:
-		return v
-	}
-	j, err := marshal(v)
-	if err != nil {
-		return nil
-	}
-	return string(j)
+	r.vars = append(r.vars, loopVar{name: d.As})
+	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
+	return r.loopFrames(d, items, keys, func(i int) (*ui.Tree, error) {
+		r.vars[len(r.vars)-1].item = items[i]
+		return r.tree(d.Tree)
+	})
 }
 
 // keyText is a key as the engine's lists hold keys, its type and value
@@ -348,6 +307,9 @@ func (r *renderer) send(d *Dyn) (any, error) {
 		}
 		args[i] = v
 	}
+	if id, ok := compactTarget(target, args, d.Args); ok {
+		return ` data-vk-on-` + on + `="` + ui.EscapeText(id) + `"`, nil
+	}
 	// a Push step with its arguments, as ui.JS.Push(h, a, b) renders
 	// one: the runtime sends them as the event's Args
 	h, _ := marshal(target)
@@ -357,6 +319,37 @@ func (r *renderer) send(d *Dyn) (any, error) {
 	}
 	j := `[["push",{"h":` + string(h) + `,"args":` + string(a) + `}]]`
 	return ` data-vk-js-` + on + `="` + ui.EscapeText(j) + `"`, nil
+}
+
+// compactTarget is the target of an event with arguments the markup writes
+// whole, "c1:Bump:5": the arguments' JSON after the event's name, as a Go
+// component's handler names a row's by its key ("c1:5:0"), where the
+// browser would hold the Push step around them. Not for an argument the
+// browser reads as the event fires, nor one whose JSON is long.
+func compactTarget(target string, args []any, ops []Operand) (string, bool) {
+	for _, o := range ops {
+		if o.El != nil {
+			return "", false
+		}
+	}
+	var b strings.Builder
+	b.WriteString(target)
+	for i, a := range args {
+		j, err := marshal(a)
+		if err != nil {
+			return "", false
+		}
+		if i == 0 {
+			b.WriteByte(':')
+		} else {
+			b.WriteByte(',')
+		}
+		b.Write(j)
+	}
+	if b.Len() > 256 {
+		return "", false
+	}
+	return b.String(), true
 }
 
 func (r *renderer) operand(o Operand) any {

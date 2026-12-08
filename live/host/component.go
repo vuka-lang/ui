@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -29,9 +30,9 @@ import (
 // (live.BroadcastKeyer), its state in the group's key (live.KeyScoper).
 //
 // Its tag is New's value; a session mounts a copy of it. Its fields are
-// all its own (none is a prop), and none is tracked, so a session renders
-// it again on every render of its page: state the engine can't see into
-// is never taken for unchanged.
+// all its own (none is a prop). Its state is tracked by field (track.go):
+// a part of its tree that reads only fields whose value is the one it
+// rendered from is kept, as a Go component's guarded part is.
 type HostComponent struct {
 	ui.Live
 	def     *Component
@@ -65,6 +66,17 @@ type HostComponent struct {
 	fb     *feedback               // the errors and old input its mount brought, until a form is submitted
 	hforms map[string]*ui.HostForm // its form fields' forms (form.go)
 	ups    *Uploads                // its app's, for its upload fields (upload.go); nil: none kept
+
+	// change tracking (track.go): the version of each state field's value,
+	// what its loops rendered, the host's revision of the state and the
+	// fields the engine wrote since, and the large values it holds in the
+	// process's table (statestore.go)
+	ver   map[string]uint64
+	seq   uint64
+	loops map[uint64]*loopCache
+	rev   uint64
+	wrote map[string]bool
+	holds *stateHolds
 }
 
 var (
@@ -119,7 +131,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	state, fops, err := h.accept(res.State)
+	state, fops, err := h.accept(res.State, nil, res.Owned)
 	if err != nil {
 		return err
 	}
@@ -131,7 +143,8 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h.state = state
+	h.setState(state, false)
+	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.mounted = true
 	h.newStreams()
@@ -161,6 +174,7 @@ func (h *HostComponent) keepsUploads() bool { return h.ups != nil && h.def.hasUp
 // Its pushes (push.go) are checked first, and run once the state is
 // taken; an event's result is kept for its handler to return.
 func (h *HostComponent) took(ctx context.Context, res StateResult, what string) error {
+	h.rev = 0 // until the result is the state
 	if len(res.Errors) > 0 {
 		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
 	}
@@ -172,7 +186,7 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if err != nil {
 		return err
 	}
-	st, fops, err := h.accept(res.State)
+	st, fops, err := h.accept(res.State, res.Changed, res.Owned)
 	if err != nil {
 		return err
 	}
@@ -184,7 +198,8 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if err != nil {
 		return err
 	}
-	h.state = st
+	h.setState(st, false)
+	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.applyStreams(ops)
 	h.applyTracks(ctx, tracks, res.Untrack)
@@ -265,7 +280,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if params == nil {
 		params = map[string]string{}
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params, Base: base(ctx)})
+	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params, Base: base(ctx)})
 	if err != nil {
 		return err
 	}
@@ -279,16 +294,43 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 }
 
 // accept is a state the host returned, canonical (encoding/json's types)
-// and checked against the manifest.
-func (h *HostComponent) accept(st map[string]any) (map[string]any, []formOp, error) {
+// and checked against the manifest: the whole state the instance holds
+// next. A delta (changed, non-nil) is laid over the state held; owned
+// values (an in-process host's, see MountResult.Owned) are taken as they
+// are.
+func (h *HostComponent) accept(st map[string]any, changed []string, owned bool) (map[string]any, []formOp, error) {
 	if st == nil {
 		return nil, nil, fmt.Errorf("host: %s: the host returned no state", h.def.Name)
 	}
-	c, err := Canon(st)
-	if err != nil {
-		return nil, nil, fmt.Errorf("host: %s's state: %w", h.def.Name, err)
+	delta := changed != nil
+	var m map[string]any
+	switch {
+	case delta:
+		m = make(map[string]any, len(changed))
+		for _, k := range changed {
+			if v, ok := st[k]; ok {
+				m[k] = v
+			}
+		}
+		if len(st) > len(m) {
+			for k := range st {
+				if !slices.Contains(changed, k) {
+					return nil, nil, fmt.Errorf("host: %s's result changes %q and its state has %q too: a delta's state holds the changed fields alone", h.def.Name, changed, k)
+				}
+			}
+		}
+	case owned:
+		m = maps.Clone(st)
+	default:
+		m = st
 	}
-	m := c.(map[string]any)
+	if !owned {
+		c, err := Canon(m)
+		if err != nil {
+			return nil, nil, fmt.Errorf("host: %s's state: %w", h.def.Name, err)
+		}
+		m = c.(map[string]any)
+	}
 	fops, err := h.takeForms(m) // form.go
 	if err != nil {
 		return nil, nil, err
@@ -311,7 +353,21 @@ func (h *HostComponent) accept(st map[string]any) (map[string]any, []formOp, err
 	if err := h.def.checkState(m); err != nil {
 		return nil, nil, err
 	}
-	return m, fops, nil
+	if !delta {
+		return m, fops, nil
+	}
+	next := maps.Clone(h.state)
+	if next == nil {
+		next = make(map[string]any, len(m))
+	}
+	for _, k := range changed {
+		if v, ok := m[k]; ok {
+			next[k] = v
+		} else {
+			delete(next, k)
+		}
+	}
+	return next, fops, nil
 }
 
 func newSessionID() string {
@@ -346,6 +402,20 @@ func (h *HostComponent) Render() ui.Node {
 func (h *HostComponent) EventByName(name string) live.EventFunc {
 	if f := h.bindHandler(name); f != nil { // a bound field's write (bind.go)
 		return f
+	}
+	if base, rest, ok := strings.Cut(name, ":"); ok {
+		// an event with its arguments in its name (compactTarget)
+		if h.def == nil || !h.def.events[base] {
+			return nil
+		}
+		var args []json.RawMessage
+		if json.Unmarshal([]byte("["+rest+"]"), &args) != nil {
+			return nil
+		}
+		return func(ctx context.Context, ev ui.Event) error {
+			ev.Args = append(args[:len(args):len(args)], ev.Args...)
+			return h.event(ctx, base, ev)
+		}
 	}
 	if h.def == nil || !h.def.events[name] {
 		return nil
@@ -399,11 +469,14 @@ func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, e
 	if args == nil {
 		args = []any{}
 	}
-	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args, Base: base(ctx)}
+	req := EventRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args, Base: base(ctx)}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)
 	}
 	res, err := h.bridge.Event(ctx, req)
+	if err != nil {
+		h.rev = 0
+	}
 	var fe *formErrs
 	if err == nil && ev != nil {
 		// a submit's field errors (formerrors.go): the form shows them,
@@ -474,13 +547,13 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		if err != nil {
 			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
 		}
-		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx)}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx)}
 	} else {
 		data, err := Canon(msg)
 		if err != nil {
 			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 		}
-		req = InfoRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx)}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx)}
 	}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {
@@ -539,6 +612,7 @@ func (h *HostComponent) Unmount() {
 		return
 	}
 	h.mounted = false
+	h.releaseState()
 	h.untrackAll(context.Background())
 	if h.keepsUploads() {
 		h.ups.close(h.session)
@@ -683,17 +757,10 @@ func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
 		} else if first {
 			continue // the host's own default
 		}
-		if h.state == nil {
-			h.state = map[string]any{}
-		}
 		if cur, ok := h.state[f.field]; ok && equalJSON(cur, v) || !ok && v == nil {
 			continue
 		}
-		if v == nil {
-			delete(h.state, f.field)
-		} else {
-			h.state[f.field] = v
-		}
+		h.put(f.field, v)
 		changed = true
 	}
 	return changed

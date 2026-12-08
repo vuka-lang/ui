@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -179,12 +180,14 @@ func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 		return false
 	}
 	h.props = f.props
-	if h.state == nil {
-		h.state = map[string]any{}
+	next := maps.Clone(h.state)
+	if next == nil {
+		next = map[string]any{}
 	}
 	for k, v := range f.props {
-		h.state[k] = v
+		next[k] = v
 	}
+	h.setState(next, true)
 	return true
 }
 
@@ -199,7 +202,7 @@ func (h *HostComponent) UpdateProps(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), URL: u, Params: map[string]string{}, Base: base(ctx)})
+	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), URL: u, Params: map[string]string{}, Base: base(ctx)})
 	if err != nil {
 		return err
 	}

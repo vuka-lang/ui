@@ -99,7 +99,7 @@ func TestExprNodes(t *testing.T) {
 		{"expr in attr value", `{"s":["<a title=\"","\">x</a>"],"d":[{"t":"expr","x":{"op":"+","args":[{"lit":"\"<"},{"p":["s"]}]},"esc":"attr"}]}`,
 			`{"s":"&"}`, "", `<a title="&#34;&lt;&amp;">x</a>`},
 		{"send", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Add","args":[{"op":"+","args":[{"p":["n"]},{"lit":1}]},{"op":"!","args":[{"p":["on"]}]}]}]}`,
-			`{"n":1,"on":true}`, "c4", `<button data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c4:Add&#34;,&#34;args&#34;:[2,false]}]]"></button>`},
+			`{"n":1,"on":true}`, "c4", `<button data-vk-on-click="c4:Add:2,false"></button>`},
 		{"attr", `{"s":["<input","","",">"],"d":[{"t":"attr","name":"disabled","x":{"p":["busy"]}},{"t":"attr","name":"value","x":{"p":["n"]}},{"t":"attr","name":"title","x":{"p":["none"]}}]}`,
 			`{"busy":true,"n":2}`, "", `<input disabled value="2">`},
 		{"attr false", `{"s":["<input",">"],"d":[{"t":"attr","name":"disabled","x":{"p":["busy"]}}]}`,

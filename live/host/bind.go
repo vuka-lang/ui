@@ -268,7 +268,7 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	}
 	st[field] = v
 	if !h.def.OnChange {
-		h.state = st
+		h.setState(st, true)
 		return nil
 	}
 	cb, ok := h.bridge.(ChangeBridge)

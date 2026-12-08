@@ -94,7 +94,7 @@ func templatesHost(t *testing.T) (*host.App, *hosttest.Fake) {
 func cardHTML(id, name, page string) string {
 	return `<article class="card"><h2>` + name + `</h2><ul class="tags"><li>x</li><li>` + name + `</li></ul>` +
 		`<p class="note">note ` + name + ` on ` + page + `</p>` +
-		`<b class="badge" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Like&#34;,&#34;args&#34;:[` + id + `]}]]">#` + id + `</b></article>`
+		`<b class="badge" data-vk-on-click="c1:Like:` + id + `">#` + id + `</b></article>`
 }
 
 // A page's calls render in the session as any frame does: a template's

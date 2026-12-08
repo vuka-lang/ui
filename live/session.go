@@ -428,7 +428,8 @@ func (s *Session) Component(target string) ui.Stateful {
 // it pushed names ("c1:0p", see pushHandler), or a method of its component
 // by name ("c1:Inc", what the component's scripts push) when AllowPush
 // allows it. A name is no number or method when it has a colon, so a
-// target with one only ever looks in the keyed handlers.
+// target with one only ever looks in the keyed handlers, and then in a
+// component answering events by name (NamedEvents).
 func (s *Session) handler(target string) any {
 	if target == RootID+":"+callOpen {
 		return s.openEvent
@@ -444,6 +445,16 @@ func (s *Session) handler(target string) any {
 	var fn any
 	if strings.IndexByte(n, ':') >= 0 {
 		fn = in.keyed[n]
+		if fn == nil {
+			// a component answering by name takes the name's arguments
+			// after a colon ("c1:Bump:5"): what its markup writes in place
+			// of a keyed handler
+			if ne, ok := in.comp.(NamedEvents); ok {
+				if f := ne.EventByName(n); f != nil {
+					return f
+				}
+			}
+		}
 	} else if p, ok := strings.CutSuffix(n, "p"); ok && isNumber(p) {
 		fn = in.pushes[n]
 	} else if h, err := strconv.Atoi(n); err != nil {

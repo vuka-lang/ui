@@ -45,6 +45,18 @@ type HostBridge interface {
 	Unmount(ctx context.Context, req UnmountRequest) error
 }
 
+// Revision is what the engine says of the state it sends a call, so a host
+// that kept the instance since its last answer needn't read the state again.
+// Rev is the revision the host gave the state it last returned (its result's
+// Rev), sent while the engine still holds exactly that state but for Wrote,
+// the fields the engine wrote itself since (a bound field, a URL's). 0: the
+// host has none to trust, and reads the state sent. A request with a
+// revision is one whose result may be a delta (StateResult.Changed).
+type Revision struct {
+	Rev   uint64   `json:"rev,omitempty"`
+	Wrote []string `json:"wrote,omitempty"`
+}
+
 // MountRequest is mount's params.
 type MountRequest struct {
 	Component string         `json:"component"`
@@ -77,11 +89,20 @@ type MountResult struct {
 	Streams map[string][]StreamOp `json:"streams,omitempty"`
 	Track   []Track               `json:"track,omitempty"`
 	Untrack []string              `json:"untrack,omitempty"`
+
+	// Rev is the revision the host gives the state: the engine sends it
+	// back with its next call while it holds that state (Revision). Owned:
+	// an in-process host's, which gives the engine values it holds no
+	// other copy of, in the canonical JSON types, for the engine to keep
+	// without copying them.
+	Rev   uint64 `json:"rev,omitempty"`
+	Owned bool   `json:"-"`
 }
 
 // EventRequest is event's params. Args are the event's arguments as JSON
 // values: a send's resolved args, or a submit's form as one object.
 type EventRequest struct {
+	Revision
 	Component string         `json:"component"`
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
@@ -119,6 +140,7 @@ type UpdateBridge interface {
 // UpdateRequest is update's params: the URL the instance's page moved
 // to and the path parameters its route takes from it.
 type UpdateRequest struct {
+	Revision
 	Component string            `json:"component"`
 	Session   string            `json:"session"`
 	State     map[string]any    `json:"state"`
@@ -135,6 +157,7 @@ type UpdateRequest struct {
 // subscribes to (presence.go) is an info call too: Presence set, Data
 // null.
 type InfoRequest struct {
+	Revision
 	Component string         `json:"component"`
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
@@ -160,7 +183,16 @@ type InfoRequest struct {
 // presence on topics (presence.go). All three are optional, and none of
 // them is state: the engine applies them once the state is accepted.
 type StateResult struct {
-	State     map[string]any        `json:"state"`
+	State map[string]any `json:"state"`
+	// Changed, when present (non-nil), says State holds only the fields
+	// whose value changed (a field it names but State lacks is absent now):
+	// the rest keep the value they had. A host answers so only a call that
+	// carried a revision.
+	Changed []string `json:"changed,omitzero"`
+	// Rev and Owned are as a MountResult's.
+	Rev   uint64 `json:"rev,omitempty"`
+	Owned bool   `json:"-"`
+
 	Subscribe []string              `json:"subscribe,omitzero"`
 	Streams   map[string][]StreamOp `json:"streams,omitempty"`
 	Track     []Track               `json:"track,omitempty"`

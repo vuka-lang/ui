@@ -101,7 +101,7 @@ func TestRenderGoldens(t *testing.T) {
 		{"send", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Inc"}]}`,
 			`{}`, "c4", `<button data-vk-on-click="c4:Inc"></button>`},
 		{"send args", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Pick","args":[{"p":["id"]},{"lit":"x\"<"},{"lit":null}],"on":"dblclick"}]}`,
-			`{"id":7}`, "c4", `<button data-vk-js-dblclick="[[&#34;push&#34;,{&#34;h&#34;:&#34;c4:Pick&#34;,&#34;args&#34;:[7,&#34;x\&#34;&lt;&#34;,null]}]]"></button>`},
+			`{"id":7}`, "c4", `<button data-vk-on-dblclick="c4:Pick:7,&#34;x\&#34;&lt;&#34;,null"></button>`},
 		{"send without session", `{"s":["<button","></button>"],"d":[{"t":"send","event":"Inc"}]}`,
 			`{}`, "", `<button></button>`},
 		{"submit", `{"s":["<form","></form>"],"d":[{"t":"submit","event":"Save"}]}`,

@@ -672,6 +672,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		return err
 	}
 	placeIslands(c.IR, c.Name)
+	c.track()
 	return nil
 }
 

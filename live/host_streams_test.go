@@ -194,7 +194,7 @@ func TestHostStreamOps(t *testing.T) {
 		t.Fatalf("first render rows %v", got)
 	}
 	html := c.HTML()
-	for _, want := range []string{`<ul class="log" data-vk-stream="messages" data-vk-batch="`, `<li data-vk-row="7"><span>message 7</span><button class="rm" data-vk-js-click=`} {
+	for _, want := range []string{`<ul class="log" data-vk-stream="messages" data-vk-batch="`, `<li data-vk-row="7"><span>message 7</span><button class="rm" data-vk-on-click="c1:Remove:7">`} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("first render lacks %s:\n%s", want, html)
 		}

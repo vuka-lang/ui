@@ -51,10 +51,10 @@ func js(v any) string {
 }
 
 const counterHTML = `<main data-vk-id="c1" class="counter %TONE%"><p class="count">%N%</p>` +
-	`<button class="add" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Add&#34;,&#34;args&#34;:[2]}]]">+2</button>` +
+	`<button class="add" data-vk-on-click="c1:Add:2">+2</button>` +
 	`<button class="inc" data-vk-on-click="c1:Inc">inc</button>` +
 	`<button class="fail" data-vk-on-click="c1:Fail">fail</button>` +
-	`<button class="tone" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:SetTone&#34;,&#34;args&#34;:[&#34;warm&#34;]}]]">warm</button>` +
+	`<button class="tone" data-vk-on-click="c1:SetTone:&#34;warm&#34;">warm</button>` +
 	`<form class="save" data-vk-on-submit="c1:Save"><input name="label"><button>save</button></form>%LABEL%</main>`
 
 func counterPage(tone, n, label string) string {
@@ -191,7 +191,7 @@ func TestHostURLBinding(t *testing.T) {
 	if len(m) != 1 || js(m[0].State) != `{"category":"books","flag":true,"id":42,"price":9.5}` || m[0].URL != "/items/42?category=books&flag=true&price=9.5" {
 		t.Fatalf("mount: %+v", m)
 	}
-	if got, want := c.HTML(), `<article data-vk-id="c1" data-id="42"><button class="toys" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:SetCategory&#34;,&#34;args&#34;:[&#34;toys&#34;]}]]">toys</button>books true 9.5 /items/42?category=books&amp;flag=true&amp;price=9.5</article>`; got != want {
+	if got, want := c.HTML(), `<article data-vk-id="c1" data-id="42"><button class="toys" data-vk-on-click="c1:SetCategory:&#34;toys&#34;">toys</button>books true 9.5 /items/42?category=books&amp;flag=true&amp;price=9.5</article>`; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 	// parameters the URL leaves out are the host's to default
@@ -414,9 +414,9 @@ func TestHostFeed(t *testing.T) {
 	add(2, "two")
 	add(3, "three", "z")
 	want := `<section data-vk-id="c1" class="feed"><h2>a</h2><ul>` +
-		`<li class="item"><span>one</span><i>x</i><i>y</i><button class="rm" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Remove&#34;,&#34;args&#34;:[1]}]]">x</button></li>` +
-		`<li class="item"><span>two</span><button class="rm" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Remove&#34;,&#34;args&#34;:[2]}]]">x</button></li>` +
-		`<li class="item"><span>three</span><i>z</i><button class="rm" data-vk-js-click="[[&#34;push&#34;,{&#34;h&#34;:&#34;c1:Remove&#34;,&#34;args&#34;:[3]}]]">x</button></li>` +
+		`<li class="item"><span>one</span><i>x</i><i>y</i><button class="rm" data-vk-on-click="c1:Remove:1">x</button></li>` +
+		`<li class="item"><span>two</span><button class="rm" data-vk-on-click="c1:Remove:2">x</button></li>` +
+		`<li class="item"><span>three</span><i>z</i><button class="rm" data-vk-on-click="c1:Remove:3">x</button></li>` +
 		`</ul></section>`
 	if got := a1.HTML(); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
