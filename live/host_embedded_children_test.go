@@ -1,0 +1,104 @@
+package live_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/vuka-lang/ui/v2/live/host"
+	"github.com/vuka-lang/ui/v2/live/host/hosttest"
+)
+
+const childrenApp = `{
+  "v": 0,
+  "name": "app",
+  "routes": [{"path": "/", "component": "Board"}],
+  "components": [{
+    "name": "Board",
+    "ir": {
+      "s": ["<main>", "<button class=\"go\"", ">go</button></main>"],
+      "d": [
+        {"t": "call", "component": "widgets.Panel", "args": {}, "children": {"s": ["<p>", "</p>"], "d": [{"t": "v", "p": ["title"], "esc": "text"}]}},
+        {"t": "send", "event": "Go"}
+      ]
+    },
+    "state": {"title": {"kind": "string"}},
+    "events": ["Go", "Inc"]
+  }, {
+    "name": "widgets.Panel",
+    "embedded": true,
+    "children": true,
+    "ir": {
+      "s": ["<section><b>", "</b>", "<button class=\"inc\"", ">+</button></section>"],
+      "d": [
+        {"t": "v", "p": ["n"], "esc": "text"},
+        {"t": "children"},
+        {"t": "send", "event": "Inc"}
+      ]
+    },
+    "state": {"n": {"kind": "int"}},
+    "events": ["Inc"]
+  }]
+}`
+
+func TestHostEmbeddedChildren(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(childrenApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{
+		"Board": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				return map[string]any{"title": "one"}, nil, nil
+			},
+			Events: map[string]func(map[string]any, []any) (map[string]any, error){
+				"Go": func(st map[string]any, _ []any) (map[string]any, error) {
+					st["title"] = "two"
+					return st, nil
+				},
+			},
+		},
+		"widgets.Panel": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				st["n"] = float64(0)
+				return st, nil, nil
+			},
+			Events: map[string]func(map[string]any, []any) (map[string]any, error){
+				"Inc": func(st map[string]any, _ []any) (map[string]any, error) {
+					st["n"] = float64(hosttest.Num(st["n"]) + 1)
+					return st, nil
+				},
+			},
+			Update: func(st map[string]any, _ string, _ map[string]string) (map[string]any, error) { return st, nil },
+		},
+	})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := hostClient(t, app, "/")
+	if got := c.HTML(); !strings.Contains(got, "<b>0</b><p>one</p>") {
+		t.Fatalf("first render: %s", got)
+	}
+	if err := c.Click(".inc"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HTML(); !strings.Contains(got, "<b>1</b><p>one</p>") {
+		t.Fatalf("the child's own event keeps the parent's content: %s", got)
+	}
+	if err := c.Click(".go"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HTML(); !strings.Contains(got, "<b>1</b><p>two</p>") {
+		t.Fatalf("the parent's render gives the content its scope's values, the state kept: %s", got)
+	}
+	if n := len(f.CallsOf("update")); n != 0 {
+		t.Fatalf("%d updates: content alone is no prop", n)
+	}
+}
+
+func TestHostEmbeddedChildrenRefused(t *testing.T) {
+	bad := strings.Replace(childrenApp, `"children": true,`, ``, 1)
+	if _, err := host.DecodeManifest([]byte(bad)); err == nil || !strings.Contains(err.Error(), "takes no content") {
+		t.Fatalf("content for a component without children: %v", err)
+	}
+}

@@ -201,7 +201,7 @@ func (d *Dyn) checkChildren(at string, tk *tokenizer, sc *scope) error {
 	if d.hc.kind != stText {
 		return fmt.Errorf("%s: a template's children render in text, not %s", at, tk.where())
 	}
-	if sc != nil && sc.fields != nil && sc.tpl == nil {
+	if sc != nil && sc.fields != nil && sc.tpl == nil && !sc.children {
 		return fmt.Errorf("%s: children render in a template's tree, and this is a component's", at)
 	}
 	if sc != nil && sc.tpl != nil && !sc.tpl.Children {
@@ -496,11 +496,15 @@ var liveSites struct {
 type slot struct {
 	tree *Tree
 	r    *renderer
+	done *ui.Tree // content a parent rendered already (an embedded component's)
 }
 
 // children renders the content of the call being rendered, in its
 // caller's scope.
 func (r *renderer) children() (any, error) {
+	if r.slot != nil && r.slot.done != nil {
+		return &ui.TreeList{Items: []*ui.Tree{r.slot.done}}, nil
+	}
 	if r.slot == nil || r.slot.tree == nil {
 		return &ui.TreeList{}, nil
 	}

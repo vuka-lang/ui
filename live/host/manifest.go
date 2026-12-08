@@ -137,6 +137,9 @@ type Component struct {
 	OnChange bool `json:"on_change,omitempty"`
 	// Embedded: no route renders it; a call node places it (embedded.go).
 	Embedded bool `json:"embedded,omitempty"`
+	// Children: an embedded component's tree renders the content its tag
+	// holds, where it has a children node, in its parent's scope.
+	Children bool `json:"children,omitempty"`
 	// Reads are queries the engine runs to fill fields of its state, and
 	// Mount, when set, its mount without the host (reads.go).
 	Reads []*Read      `json:"reads,omitempty"`
@@ -331,6 +334,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			// bind.go
 			OnChange bool `json:"on_change"`
 			Embedded bool `json:"embedded"`
+			Children bool `json:"children"`
 			// reads.go
 			Reads []*Read      `json:"reads"`
 			Mount *EngineMount `json:"mount"`
@@ -344,7 +348,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -685,7 +689,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	if state == nil {
 		state = map[string]StateField{}
 	}
-	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
+	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, children: c.Children, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {
 		sc.deferred = map[string]string{}
 	}

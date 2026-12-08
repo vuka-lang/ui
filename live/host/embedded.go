@@ -23,6 +23,8 @@ func (c *Component) checkEmbedded(at string) error {
 		return fmt.Errorf("%s: an embedded component has no %s: only a routed page does", at, what)
 	}
 	switch {
+	case c.Children && !c.Embedded:
+		return no("children")
 	case c.Key != nil:
 		return no("broadcast key")
 	case len(c.Deferred) > 0:
@@ -79,8 +81,8 @@ func (c *Component) props() []string {
 // checkLiveCall checks a call of embedded component c: its args are
 // props, literals of their kinds, and it takes no content.
 func (d *Dyn) checkLiveCall(at string, c *Component, names []string) error {
-	if d.Children != nil {
-		return fmt.Errorf("%s.children: %s is a live component, which takes no content", at, c.Name)
+	if d.Children != nil && !c.Children {
+		return fmt.Errorf("%s.children: %s is a live component, which takes no content (\"children\": false)", at, c.Name)
 	}
 	for _, name := range names {
 		f, ok := c.State[name]
@@ -158,6 +160,13 @@ func (r *renderer) live(d *Dyn) (any, error) {
 	}
 	h := New(d.live, r.bridge)
 	h.props, h.state, h.links = props, copyMap(props), links
+	if d.Children != nil {
+		c, err := r.tree(d.Children)
+		if err != nil {
+			return nil, err
+		}
+		h.content = c
+	}
 	if r.host != nil {
 		h.pres, h.ups = r.host.pres, r.host.ups
 	}
@@ -191,9 +200,16 @@ func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 	if ok {
 		h.links = f.links // the parent's signals, as of its latest render
 	}
-	if !ok || reflect.DeepEqual(h.props, f.props) {
+	if !ok {
 		return false
 	}
+	contentChanged := !reflect.DeepEqual(h.content, f.content)
+	h.content = f.content
+	if reflect.DeepEqual(h.props, f.props) {
+		h.onlyContent = contentChanged
+		return contentChanged
+	}
+	h.onlyContent = false
 	h.props = f.props
 	next := maps.Clone(h.state)
 	if next == nil {
@@ -211,6 +227,10 @@ func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 func (h *HostComponent) UpdateProps(ctx context.Context) error {
 	ub, ok := h.bridge.(UpdateBridge)
 	if !ok || !h.mounted {
+		return nil
+	}
+	if h.onlyContent {
+		h.onlyContent = false
 		return nil
 	}
 	u := ""
