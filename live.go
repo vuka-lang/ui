@@ -370,6 +370,16 @@ func WithLiveHost(ctx context.Context, h LiveHost) context.Context {
 	return context.WithValue(ctx, hostKey{}, h)
 }
 
+// KeyedContext is ctx scoped by key as an element's key attribute scopes
+// what it holds: the handlers rendered with it are named by the key. ctx
+// itself outside a live session.
+func KeyedContext(ctx context.Context, key any) context.Context {
+	if h := liveHost(ctx); h != nil {
+		return h.Keyed(ctx, key)
+	}
+	return ctx
+}
+
 func liveHost(ctx context.Context) LiveHost {
 	if ctx == nil {
 		return nil

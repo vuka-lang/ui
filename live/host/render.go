@@ -251,10 +251,18 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 		r.vars = append(r.vars, loopVar{name: d.Index})
 	}
 	defer func() { r.vars = r.vars[:base] }()
+	ctx := r.ctx
+	defer func() { r.ctx = ctx }()
 	for i, it := range items {
 		r.vars[base].item = it
 		if d.Index != "" {
 			r.vars[base+1].item = float64(i)
+		}
+		r.ctx = ctx
+		if d.Key != nil {
+			if k := goKey(lookup(it, d.Key)); k != nil {
+				r.ctx = ui.KeyedContext(r.context(), k)
+			}
 		}
 		t, err := r.tree(d.Tree)
 		if err != nil {
@@ -271,6 +279,30 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 		}
 	}
 	return l, nil
+}
+
+// goKey is an item's key as a Go page's loop holds it, for the ids of the
+// handlers inside the item: a string, an int for a whole number; nil for
+// no key.
+func goKey(v any) any {
+	switch v := normalNumber(v).(type) {
+	case nil:
+		return nil
+	case string:
+		return v
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1<<53 {
+			return int(v)
+		}
+		return v
+	case bool:
+		return v
+	}
+	j, err := marshal(v)
+	if err != nil {
+		return nil
+	}
+	return string(j)
 }
 
 // keyText is a key as the engine's lists hold keys, its type and value

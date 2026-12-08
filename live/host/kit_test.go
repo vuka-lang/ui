@@ -346,12 +346,21 @@ func TestKitDecodeErrors(t *testing.T) {
 		{`{"t":"kit","component":"ui.Input","props":{},"children":{"s":["x"],"d":[]}}`, `takes no content`},
 		{`{"t":"kit","component":"ui.Button","props":{},"attrs":[{"name":"data-x","value":{"lit":"1"}}]}`, `forwards no attributes`},
 		{`{"t":"kit","component":"ui.Button","props":{"on":{"event":"save"},"x":{"p":["a"]}}}`, `has no prop "x"`},
+		{`{"t":"kit","component":"ui.Modal","props":{"icon":{"icon":""}}}`, `isn't an icon's name`},
+		{`{"t":"kit","component":"ui.Modal","props":{"subtitle":{"icon":"plus"}}}`, `is a value`},
 		{`{"t":"kit","component":"ui.DataTable","props":{"columns":{"items":[{"props":{"hedaer":{"lit":"A"}}}]}}}`, `did you mean header?`},
 	} {
 		_, err := host.DecodeTree([]byte(tree(tc.kit)))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", tc.kit, err, tc.want)
 		}
+	}
+	tr, err := host.DecodeTree([]byte(tree(`{"t":"kit","component":"ui.Modal","props":{"icon":{"icon":"plus","class":"size-4"}}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := json.Marshal(tr); err != nil || !strings.Contains(string(b), `"icon":{"icon":"plus","class":"size-4"}`) {
+		t.Errorf("an icon marshals as %s %v", b, err)
 	}
 	// in a manifest: an event the component doesn't declare
 	m := `{"v":0,"name":"t","routes":[{"path":"/","component":"P"}],"components":[{"name":"P",
@@ -360,7 +369,7 @@ func TestKitDecodeErrors(t *testing.T) {
 		t.Errorf("an undeclared event: %v", err)
 	}
 	// and a forwarded attribute, a node prop's text and a list prop render
-	tr, err := host.DecodeTree([]byte(tree(`{"t":"kit","component":"ui.Card","props":{"title":{"lit":"Hi <you>"}},"attrs":[{"name":"data-id","value":{"p":["id"]}}]}`)))
+	tr, err = host.DecodeTree([]byte(tree(`{"t":"kit","component":"ui.Card","props":{"title":{"lit":"Hi <you>"}},"attrs":[{"name":"data-id","value":{"p":["id"]}}]}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
