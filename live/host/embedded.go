@@ -47,7 +47,7 @@ func (c *Component) checkEmbedded(at string) error {
 		}
 		if f.Prop {
 			switch f.Kind {
-			case KindString, KindInt, KindFloat, KindBool, KindAny, KindSignal:
+			case KindString, KindInt, KindFloat, KindBool, KindAny, KindSignal, KindHTML:
 			default:
 				return fmt.Errorf("%s.state.%s: a prop is a string, int, float, bool, any or signal field, and this one is %s", at, name, f.Kind)
 			}
@@ -80,7 +80,7 @@ func (c *Component) props() []string {
 
 // checkLiveCall checks a call of embedded component c: its args are
 // props, literals of their kinds, and it takes no content.
-func (d *Dyn) checkLiveCall(at string, c *Component, names []string) error {
+func (d *Dyn) checkLiveCall(at string, c *Component, names []string, sc *scope) error {
 	if d.Children != nil && !c.Children {
 		return fmt.Errorf("%s.children: %s is a live component, which takes no content (\"children\": false)", at, c.Name)
 	}
@@ -94,6 +94,12 @@ func (d *Dyn) checkLiveCall(at string, c *Component, names []string) error {
 		}
 		if f.Kind == KindSignal {
 			continue // the caller's signal, checked with the call's arguments
+		}
+		if f.Kind == KindHTML {
+			if err := trustedHTML(d.Bind[name], fmt.Sprintf("%s.args.%s", at, name), sc); err != nil {
+				return err
+			}
+			continue
 		}
 		if o := d.Bind[name]; o.IsLit && o.Lit != nil && !litFits(f.Kind, o.Lit) {
 			return fmt.Errorf("%s.args.%s: %s, and %s's %s is a %s prop", at, name, jsonType(o.Lit), c.Name, name, f.Kind)

@@ -98,6 +98,7 @@ type Dyn struct {
 	As    string    `json:"as,omitempty"`
 	Index string    `json:"index,omitempty"` // a for's item position name
 	Key   Path      `json:"key,omitempty"`
+	KeyAt []int     `json:"keyat,omitempty"` // where a for's item key attribute goes: [static, byte]
 	Tree  *Tree     `json:"tree,omitempty"`
 	Event string    `json:"event,omitempty"`
 	Args  []Operand `json:"args,omitempty"`
@@ -356,7 +357,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TValue:    {[]string{"t", "p", "esc"}, []string{"at"}},
 	TCat:      {[]string{"t", "parts"}, []string{"at"}},
 	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at", "index"}},
+	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at", "index", "keyat"}},
 	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
 	TSlot:     {[]string{"t"}, nil},
@@ -486,8 +487,19 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 				return err
 			}
 		}
+		if k, ok := m["keyat"]; ok && !isNull(k) {
+			if d.Key == nil {
+				return fmt.Errorf("%s.keyat: an item key attribute goes where it is written, and this loop has no key", at)
+			}
+			if err := json.Unmarshal(k, &d.KeyAt); err != nil || len(d.KeyAt) != 2 {
+				return fmt.Errorf("%s.keyat: want [static, byte]", at)
+			}
+		}
 		if d.Tree, err = decodeTree(m["tree"], at+".tree"); err != nil {
 			return err
+		}
+		if d.KeyAt != nil && (d.KeyAt[0] < 0 || d.KeyAt[0] >= len(d.Tree.S) || d.KeyAt[1] < 0 || d.KeyAt[1] > len(d.Tree.S[d.KeyAt[0]])) {
+			return fmt.Errorf("%s.keyat: %v is no place in the item's statics", at, d.KeyAt)
 		}
 		if err := optAt(); err != nil {
 			return err

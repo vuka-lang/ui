@@ -68,6 +68,11 @@ const (
 	// ParamSlot is a slot a caller fills (slots.go): a value of markup, or
 	// null when the caller left it out.
 	ParamSlot ParamKind = "slot"
+	// ParamHTML is markup its callers trust (a prop of full vuka's
+	// ui.RawHTML): a call's argument is a state field of kind html, or one
+	// of the caller's own params of this kind, and the template writes it
+	// as is.
+	ParamHTML ParamKind = "html"
 )
 
 func init() {
@@ -125,9 +130,10 @@ func (d Dyn) marshalNode() ([]byte, error) {
 			As    string `json:"as"`
 			Index string `json:"index,omitempty"`
 			Key   Path   `json:"key"`
+			KeyAt []int  `json:"keyat,omitempty"`
 			Tree  *Tree  `json:"tree"`
 			At    string `json:"at,omitempty"`
-		}{d.T, d.Over, d.As, d.Index, d.Key, d.Tree, d.At})
+		}{d.T, d.Over, d.As, d.Index, d.Key, d.KeyAt, d.Tree, d.At})
 	}
 	if d.T != TCall {
 		return json.Marshal(dynJSON(d))
@@ -276,7 +282,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 				return nil, fmt.Errorf("%s: %s twice", pat, p.Name)
 			}
 			switch p.Kind {
-			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs, ParamSlot:
+			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs, ParamSlot, ParamHTML:
 			default:
 				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list or signal", pat, p.Name, p.Kind)
 			}
@@ -291,6 +297,9 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 			fields[n] = StateField{Kind: KindAny}
 			if k == ParamSignal {
 				fields[n] = StateField{Kind: KindSignal}
+			}
+			if k == ParamHTML {
+				fields[n] = StateField{Kind: KindHTML}
 			}
 		}
 		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, live: m.live, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
@@ -420,7 +429,7 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 		return nil // no manifest: Render reports the call
 	}
 	if c := sc.live[d.Component]; c != nil {
-		return d.checkLiveCall(at, c, names)
+		return d.checkLiveCall(at, c, names, sc)
 	}
 	t := sc.tpls[d.Component]
 	if t == nil {
@@ -433,6 +442,12 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 			return fmt.Errorf("%s.args: %s has no param %q", at, t.Name, name)
 		}
 		if kind == ParamSignal {
+			continue
+		}
+		if kind == ParamHTML {
+			if err := trustedHTML(o, fmt.Sprintf("%s.args.%s", at, name), sc); err != nil {
+				return err
+			}
 			continue
 		}
 		if o.IsLit && o.Lit != nil && kind != ParamAny {

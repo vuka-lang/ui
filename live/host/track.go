@@ -548,6 +548,7 @@ func (r *renderer) canGuard() bool {
 type keyedItem struct {
 	s  []string
 	fp uint64
+	at int // the index of the key among the item's dynamics
 }
 
 // keyedItemOf is d's, nil for a loop without a key or whose item isn't one
@@ -557,8 +558,12 @@ func keyedItemOf(d *Dyn) *keyedItem {
 	if d.Key == nil || rt == 0 || strings.Contains(d.Tree.S[0], "data-vk-key") {
 		return nil
 	}
-	s0 := d.Tree.S[0]
-	st := slices.Concat([]string{s0[:rt], s0[rt:]}, d.Tree.S[1:])
+	at, cut := 0, rt
+	if d.KeyAt != nil && d.KeyAt[0] <= len(d.Tree.D) {
+		at, cut = d.KeyAt[0], d.KeyAt[1]
+	}
+	si := d.Tree.S[at]
+	st := slices.Concat(d.Tree.S[:at], []string{si[:cut], si[cut:]}, d.Tree.S[at+1:])
 	h := fnv.New64a()
 	h.Write([]byte("vuka host key\x00"))
 	for _, x := range st {
@@ -566,7 +571,7 @@ func keyedItemOf(d *Dyn) *keyedItem {
 		h.Write([]byte{0})
 		h.Write([]byte(x))
 	}
-	return &keyedItem{s: st, fp: h.Sum64()}
+	return &keyedItem{s: st, fp: h.Sum64(), at: at}
 }
 
 // attr is the key's attribute.

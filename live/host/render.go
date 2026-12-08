@@ -94,11 +94,9 @@ func (r *renderer) keyedTree(t *Tree, k *keyedItem, key any) (*ui.Tree, error) {
 		defer func() { r.vars = r.vars[:n] }() // the names its lets bound end with it
 	}
 	var out *ui.Tree
-	at := 0
 	if k != nil {
 		out = &ui.Tree{Key: k.fp, Statics: k.s, Dyn: make([]any, len(t.D)+1)}
-		out.Dyn[0] = k.attr(key)
-		at = 1
+		out.Dyn[k.at] = k.attr(key)
 	} else {
 		out = &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
 	}
@@ -110,7 +108,11 @@ func (r *renderer) keyedTree(t *Tree, k *keyedItem, key any) (*ui.Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Dyn[at+i] = v
+		if k != nil && i >= k.at {
+			out.Dyn[i+1] = v
+		} else {
+			out.Dyn[i] = v
+		}
 	}
 	return out, nil
 }
