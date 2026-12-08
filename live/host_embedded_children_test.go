@@ -191,3 +191,94 @@ func TestHostEmbeddedSlots(t *testing.T) {
 		t.Fatalf("%d updates: a slot is no prop", n)
 	}
 }
+
+// A live component forwards the action its tag gave, listed among its
+// slots: the caller's binding stays across the component's own events and
+// the parent's renders, and is the caller's own.
+const actionApp = `{
+  "v": 0,
+  "name": "app",
+  "routes": [{"path": "/", "component": "Board"}],
+  "components": [{
+    "name": "Board",
+    "ir": {
+      "s": ["<main>", "<button class=\"go\"", ">go</button></main>"],
+      "d": [
+        {"t": "call", "component": "widgets.Chip", "args": {"OnClick": {"slot": {"act": true, "tree": {"s": ["", ""], "d": [{"t": "send", "event": "Pick", "args": [{"p": ["title"]}]}]}}}}, "children": null},
+        {"t": "send", "event": "Go"}
+      ]
+    },
+    "state": {"title": {"kind": "string"}},
+    "events": ["Go", "Pick"]
+  }, {
+    "name": "widgets.Chip",
+    "embedded": true,
+    "slots": ["OnClick"],
+    "ir": {
+      "s": ["<button class=\"chip\"", "><b>", "</b><i class=\"inc\"", ">+</i></button>"],
+      "d": [
+        {"t": "act", "p": ["OnClick"], "on": "click"},
+        {"t": "v", "p": ["n"], "esc": "text"},
+        {"t": "send", "event": "Inc"}
+      ]
+    },
+    "state": {"n": {"kind": "int"}},
+    "events": ["Inc"]
+  }]
+}`
+
+func TestHostEmbeddedAction(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(actionApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{
+		"Board": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				return map[string]any{"title": "one"}, nil, nil
+			},
+			Events: map[string]func(map[string]any, []any) (map[string]any, error){
+				"Go": func(st map[string]any, _ []any) (map[string]any, error) {
+					st["title"] = "two"
+					return st, nil
+				},
+			},
+		},
+		"widgets.Chip": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				st["n"] = float64(0)
+				return st, nil, nil
+			},
+			Events: map[string]func(map[string]any, []any) (map[string]any, error){
+				"Inc": func(st map[string]any, _ []any) (map[string]any, error) {
+					st["n"] = float64(hosttest.Num(st["n"]) + 1)
+					return st, nil
+				},
+			},
+			Update: func(st map[string]any, _ string, _ map[string]string) (map[string]any, error) { return st, nil },
+		},
+	})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := hostClient(t, app, "/")
+	if got := c.HTML(); !strings.Contains(got, `data-vk-on-click="c1:Pick:&#34;one&#34;"`) {
+		t.Fatalf("first render: %s", got)
+	}
+	if err := c.Click(".inc"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HTML(); !strings.Contains(got, `<b>1</b>`) || !strings.Contains(got, `c1:Pick:&#34;one&#34;`) {
+		t.Fatalf("the child's own event keeps the caller's action: %s", got)
+	}
+	if err := c.Click(".go"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HTML(); !strings.Contains(got, `c1:Pick:&#34;two&#34;`) || !strings.Contains(got, `<b>1</b>`) {
+		t.Fatalf("the parent's render gives the action its new arguments: %s", got)
+	}
+	if n := len(f.CallsOf("update")); n != 0 {
+		t.Fatalf("%d updates: an action is no prop", n)
+	}
+}

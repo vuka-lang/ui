@@ -240,5 +240,8 @@ func (d *Dyn) slotTrees() []*Tree {
 	for _, o := range d.Bind {
 		walkX(o.X)
 	}
+	if d.T == TLet {
+		walkX(d.X)
+	}
 	return out
 }
