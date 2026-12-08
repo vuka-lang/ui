@@ -957,6 +957,25 @@ func (s *Session) close() {
 	s.detachAll()
 }
 
+// occur counts one more of key in the render under way and returns how many
+// there are: the map is made by the first, so an instance that names nothing
+// holds none.
+func (in *instance) occur(key string) int {
+	if in.occ == nil {
+		in.occ = map[string]int{}
+	}
+	in.occ[key]++
+	return in.occ[key]
+}
+
+// child makes c the instance at place under in. A leaf component has no map.
+func (in *instance) child(place string, c *instance) {
+	if in.children == nil {
+		in.children = map[string]*instance{}
+	}
+	in.children[place] = c
+}
+
 // instance is a stateful component in the session, or the page itself (comp nil).
 type instance struct {
 	s        *Session
@@ -1230,8 +1249,7 @@ func (in *instance) pushHandler(fn any) string {
 func (sc *scope) StateKey(_ context.Context, site string) string {
 	sc.in.effects++
 	occ := "\x00state " + site
-	sc.in.occ[occ]++
-	return sc.in.id + ":" + site + ":" + strconv.Itoa(sc.in.occ[occ])
+	return sc.in.id + ":" + site + ":" + strconv.Itoa(sc.in.occur(occ))
 }
 
 // AutoID names a ui.AutoID the instance renders (ui.NewAutoID): its id,
@@ -1243,12 +1261,12 @@ func (sc *scope) StateKey(_ context.Context, site string) string {
 func (sc *scope) AutoID(_ context.Context, site string) string {
 	sc.in.effects++
 	occ := "\x00id " + sc.keys + site
-	sc.in.occ[occ]++
+	n := sc.in.occur(occ)
 	id := "vk-" + strings.ReplaceAll(sc.in.id, ".", "_") + "-" + site
 	if sc.keys != "" {
 		id += "-" + keysHash(sc.keys)
 	}
-	return id + "-" + strconv.Itoa(sc.in.occ[occ])
+	return id + "-" + strconv.Itoa(n)
 }
 
 // LazyKey names a lazy region the instance renders: the keys around it and
@@ -1257,8 +1275,7 @@ func (sc *scope) LazyKey(context.Context) string {
 	sc.in.effects++
 	sc.in.private = true
 	occ := "\x00lazy " + sc.keys
-	sc.in.occ[occ]++
-	return sc.keys + strconv.Itoa(sc.in.occ[occ])
+	return sc.keys + strconv.Itoa(sc.in.occur(occ))
 }
 
 // LazyShown reports whether the browser showed the region key names.
@@ -1348,8 +1365,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		buf = append(buf, keyText(n.Key)...)
 	} else {
 		prefix := string(buf)
-		parent.occ[prefix]++
-		buf = strconv.AppendInt(buf, int64(parent.occ[prefix]), 10)
+		buf = strconv.AppendInt(buf, int64(parent.occur(prefix)), 10)
 	}
 	s.placeBuf = buf
 	place := "" // materialized when a path keeps it
@@ -1388,7 +1404,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			// kept instance does, and renders whole, as a new one does
 			in = a
 			in.at = at
-			parent.children[place] = in
+			parent.child(place, in)
 			s.byID[in.id] = in
 			in.takeProps(n, s.adopting)
 			break
@@ -1400,7 +1416,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			if in, err = s.restore(rec, n, at); err != nil {
 				return nil, err
 			}
-			parent.children[place] = in
+			parent.child(place, in)
 			s.byID[in.id] = in
 			break
 		}
@@ -1408,7 +1424,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		if err := ui.CheckStateful(n.Props); err != nil {
 			return nil, err
 		}
-		in = &instance{s: s, id: s.idp + "c" + strconv.Itoa(s.next), typ: typ, comp: ui.CopyLive(n.Props), children: map[string]*instance{}, fresh: true, at: at}
+		in = &instance{s: s, id: s.idp + "c" + strconv.Itoa(s.next), typ: typ, comp: ui.CopyLive(n.Props), fresh: true, at: at}
 		_, in.scoper = in.comp.(KeyScoper)
 		ui.FillAutoIDs(in.comp, in.id)
 		ui.AttachLive(in.comp, in)
@@ -1423,7 +1439,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		if prev != nil && prev.typ == typ {
 			ui.CarryLoads(in.comp, prev.comp)
 		}
-		parent.children[place] = in
+		parent.child(place, in)
 		s.byID[in.id] = in
 	case n.Routed:
 		// A routed page: its exported fields are its own, set from the URL
@@ -1654,7 +1670,7 @@ func (s *Session) verifySkip(in *instance) error {
 func (s *Session) renderInst(in *instance) (err error) {
 	defer ui.Catch(&err) // a (T, error) call in its markup failing
 	in.seen, in.rendered, in.idn, in.private = s.pass, true, 0, false
-	in.handlers, in.kids, in.occ = in.handlers[:0], in.kids[:0], map[string]int{}
+	in.handlers, in.kids, in.occ = in.handlers[:0], in.kids[:0], nil
 	in.shared = in.shared[:0]
 	in.renders++
 	in.keyLog = in.keyLog[:0]

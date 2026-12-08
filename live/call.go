@@ -86,8 +86,7 @@ func (sc *scope) CallAction(_ context.Context, fn any) string {
 	sc.in.effects++
 	sc.in.private = true
 	occ := "\x00act " + sc.keys
-	sc.in.occ[occ]++
-	k := sc.keys + "a" + strconv.Itoa(sc.in.occ[occ])
+	k := sc.keys + "a" + strconv.Itoa(sc.in.occur(occ))
 	if sc.in.acts == nil {
 		sc.in.acts = map[string]any{}
 	}
@@ -152,7 +151,7 @@ func (s *Session) open(ctx context.Context, key string, comp any, opts []ui.Call
 		s.calls = slices.DeleteFunc(s.calls, func(c *openCall) bool { return c.into == into })
 	}
 	s.next++
-	in := &instance{s: s, id: "c" + strconv.Itoa(s.next), children: map[string]*instance{}, fresh: true}
+	in := &instance{s: s, id: "c" + strconv.Itoa(s.next), fresh: true}
 	closeIt := func() { s.dropCall(key) }
 	oc := &openCall{key: key, in: in, opts: opts, into: into, owner: owner}
 	failed := ui.InjectFields(ctx, comp)
@@ -177,7 +176,7 @@ func (s *Session) open(ctx context.Context, key string, comp any, opts []ui.Call
 		ui.AttachLive(h, in)
 	}
 	s.calls = append(s.calls, oc)
-	s.root.children[callPlace(key)] = in
+	s.root.child(callPlace(key), in)
 	s.byID[in.id] = in
 	if failed == nil {
 		return nil
