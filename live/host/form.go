@@ -373,9 +373,11 @@ func (r *renderer) rowForm(k *KitNode) (ui.Node, error) {
 // arguments, then the form's checked values; its field errors are the form's
 // report.
 func (h *HostComponent) rowFormEvent(ctx context.Context, event string, bound []any, row *ui.HostForm) error {
-	h.pushed = nil
+	if h.rr().pushed != nil {
+		h.rw().pushed = nil
+	}
 	args := append(slices.Clone(bound), row.Values())
-	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()})
+	res, err := h.bridge.Event(ctx, EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}
