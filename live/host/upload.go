@@ -182,6 +182,7 @@ type Uploads struct {
 	notify   func(session string)
 	sessions map[string]*upSession
 	refs     map[string]*upEntry
+	files    map[string][]string // a form's files lent to an event, their refs by instance
 }
 
 type upSession struct {
@@ -200,7 +201,8 @@ type upEntry struct {
 	name, ctype         string
 	size, total         int64 // size: received so far; total: the request's length, -1 unknown
 	done, read          bool
-	lent                bool // given to the event in flight
+	lent                bool                          // given to the event in flight
+	open                func() (io.ReadCloser, error) // a form's file: the form's own store opens it
 }
 
 // NewUploads is an app's uploads, kept in store; nil keeps them in a
@@ -211,7 +213,7 @@ func NewUploads(store ui.FileStore) *Uploads {
 	}
 	key := make([]byte, 32)
 	rand.Read(key)
-	return &Uploads{store: store, key: key, sessions: map[string]*upSession{}, refs: map[string]*upEntry{}}
+	return &Uploads{store: store, key: key, sessions: map[string]*upSession{}, refs: map[string]*upEntry{}, files: map[string][]string{}}
 }
 
 // UseStore keeps the files in s instead (a store the engine's replicas
@@ -591,14 +593,14 @@ func (u *Uploads) Read(req ReadUploadRequest) (ReadUploadResult, error) {
 		return ReadUploadResult{}, &Error{Code: "bad_params", Message: fmt.Sprintf("offset %d is outside the file's %d bytes", req.Offset, e.size)}
 	}
 	e.read = true
-	id, size := e.id, e.size
+	id, size, open := e.id, e.size, e.open
 	u.mu.Unlock()
 	n := int64(UploadChunk)
 	if req.Max > 0 && req.Max < UploadChunk {
 		n = int64(req.Max)
 	}
 	n = min(n, size-req.Offset)
-	rc, err := u.store.Open(id)
+	rc, err := u.openEntry(id, open)
 	if err != nil {
 		return ReadUploadResult{}, &Error{Code: "gone", Message: "upload " + req.Ref + " is no longer kept"}
 	}
@@ -635,11 +637,43 @@ func (u *Uploads) Open(ref string) (io.ReadCloser, error) {
 		return nil, &Error{Code: "not_in_event", Message: "upload " + ref + " is read in the event it was given to, while it runs"}
 	}
 	e.read = true
-	id := e.id
+	id, open := e.id, e.open
 	u.mu.Unlock()
-	rc, err := u.store.Open(id)
+	rc, err := u.openEntry(id, open)
 	if err != nil {
 		return nil, &Error{Code: "gone", Message: "upload " + ref + " is no longer kept"}
 	}
 	return rc, nil
+}
+
+// openEntry opens an entry's file: the form's own store for a form's file,
+// else the uploads'.
+func (u *Uploads) openEntry(id string, open func() (io.ReadCloser, error)) (io.ReadCloser, error) {
+	if open != nil {
+		return open()
+	}
+	return u.store.Open(id)
+}
+
+// lendFile lends the event in flight a file a form holds (a form's file
+// field, its own store's): the ref read_upload reads it by, valid while the
+// event runs. The form consumes the file as it does a Go form's, when its
+// submit succeeds; the lend ends with the event (dropFiles).
+func (u *Uploads) lendFile(session string, f ui.File) string {
+	ref := newRef()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.refs[ref] = &upEntry{ref: ref, session: session, name: f.Name(), ctype: f.ContentType(), size: f.Size(), done: true, lent: true, open: f.Open}
+	u.files[session] = append(u.files[session], ref)
+	return ref
+}
+
+// dropFiles ends the lends of an instance's form files.
+func (u *Uploads) dropFiles(session string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, ref := range u.files[session] {
+		delete(u.refs, ref)
+	}
+	delete(u.files, session)
 }

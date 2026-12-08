@@ -86,6 +86,10 @@ type FormFieldDecl struct {
 	// Clean has the host check the field (the clean call) once its rules
 	// passed: a Go form's Clean<Field> method.
 	Clean bool `json:"clean,omitempty"`
+	// Accept and MaxSize are a file field's: what it takes (the HTML
+	// attribute's list), and its largest size in bytes.
+	Accept  string `json:"accept,omitempty"`
+	MaxSize int64  `json:"max_size,omitempty"`
 }
 
 // FormChoice is one of a field's choices: its value, its label (the
@@ -115,7 +119,7 @@ func (c *Component) checkForm(at, name string, f StateField) error {
 	spec := ui.HostFormSpec{Type: f.Form.Type, Clean: f.Form.Clean}
 	for _, d := range f.Form.Fields {
 		hf := ui.HostFormField{Name: d.Name, Kind: d.Kind, Optional: d.Optional, Label: d.Label, Help: d.Help, Placeholder: d.Placeholder,
-			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean}
+			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean, Accept: d.Accept, MaxSize: d.MaxSize}
 		for _, ch := range d.Choices {
 			hf.Choices = append(hf.Choices, ch.option())
 		}
@@ -454,7 +458,15 @@ func (r hostRedirect) RedirectLocation() string { return string(r) }
 func (h *HostComponent) formEvent(ctx context.Context, form, event string, extra []any, submit bool) error {
 	f := h.form(form)
 	h.pushed = nil
-	args := append([]any{f.Values()}, extra...)
+	vals := f.Values()
+	if h.ups != nil {
+		for name, file := range f.Files() {
+			entry, _ := vals[name].(map[string]any)
+			entry["ref"] = h.ups.lendFile(h.session, file)
+		}
+		defer h.ups.dropFiles(h.session)
+	}
+	args := append([]any{vals}, extra...)
 	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)

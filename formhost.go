@@ -49,7 +49,9 @@ type HostFormField struct {
 	// Kind is its value's: "string", "int", "float", "bool", "list" (a
 	// list of strings: a checkbox per choice, or a multiple select) or
 	// "date" (a time as text: "2026-12-08", "2026-12-08T14:30" or an
-	// RFC 3339 time; its widget "date", "datetime-local" or "time").
+	// RFC 3339 time; its widget "date", "datetime-local" or "time") or
+	// "file" (a file the visitor sends: a ui.File, its value the file's
+	// name, size and type, or null; Accept and MaxSize its tags).
 	Kind string
 	// Optional lets a string, int or float field stay empty: its value is
 	// then null. A plain one must be filled, as a FormFor's plain field.
@@ -69,10 +71,15 @@ type HostFormField struct {
 	// Clean has the field checked by HostForm's Clean func once its rules
 	// passed: a Go form's Clean<Field> method.
 	Clean bool
+	// Accept and MaxSize are a file field's tags: what it takes, as the HTML
+	// attribute lists it, and its largest size in bytes (ui.DefaultFileMax
+	// when 0).
+	Accept  string
+	MaxSize int64
 }
 
 // HostKinds are the kinds a host form's field takes.
-var HostKinds = []string{"string", "int", "float", "bool", "list", "date"}
+var HostKinds = []string{"string", "int", "float", "bool", "list", "date", "file"}
 
 // HostFormType is a host form's declaration, checked and built: the
 // struct type its instances are (NewHostForm).
@@ -341,6 +348,10 @@ func hostTag(f HostFormField) reflect.StructTag {
 	add("input", f.Widget)
 	add("autocomplete", f.Autocomplete)
 	add("validate", f.Validate)
+	add("accept", f.Accept)
+	if f.MaxSize > 0 {
+		add("max", strconv.FormatInt(f.MaxSize, 10))
+	}
 	if len(f.Msg) > 0 {
 		rules := make([]string, 0, len(f.Msg))
 		for r := range f.Msg {
@@ -391,6 +402,11 @@ func hostKindType(kind string, optional bool) (reflect.Type, error) {
 		if optional {
 			t = reflect.TypeFor[vuka.Option[time.Time]]()
 		}
+	case "file":
+		if optional {
+			return nil, fmt.Errorf("a file field is optional unless it validates required")
+		}
+		t = fileType
 	default:
 		return nil, fmt.Errorf("kind %q, not one of %s", kind, strings.Join(HostKinds, ", "))
 	}
@@ -532,6 +548,12 @@ func hostJSON(v reflect.Value) any {
 		return hostJSON(val)
 	case v.Type() == timeType:
 		return hostTime(v.Interface().(time.Time))
+	case v.Type() == fileType:
+		f := v.Interface().(File)
+		if f.Empty() {
+			return nil
+		}
+		return map[string]any{"name": f.Name(), "size": float64(f.Size()), "type": f.ContentType()}
 	case v.Kind() == reflect.String:
 		return v.String()
 	case v.Kind() == reflect.Int64:
@@ -548,6 +570,25 @@ func hostJSON(v reflect.Value) any {
 		return out
 	}
 	return nil
+}
+
+// Files are the files the form's file fields hold, by field; a field with
+// none is left out.
+func (f *HostForm) Files() map[string]File {
+	var out map[string]File
+	v := f.ptr.Elem().Field(hostValueField)
+	for _, d := range f.ht.spec.Fields {
+		if d.Kind != "file" {
+			continue
+		}
+		if file := v.FieldByName(f.ht.names[d.Name]).Interface().(File); !file.Empty() {
+			if out == nil {
+				out = map[string]File{}
+			}
+			out[d.Name] = file
+		}
+	}
+	return out
 }
 
 // Set writes values into the form's fields, as Go code assigning a form's
@@ -599,6 +640,12 @@ func setHostValue(dst reflect.Value, x any) error {
 	if x == nil {
 		dst.SetZero()
 		return nil
+	}
+	if dst.Type() == fileType {
+		if _, ok := x.(map[string]any); !ok {
+			return fmt.Errorf("%s, not a file's {name, size, type} or null", hostJSONType(x))
+		}
+		return nil // the visitor's file as the host was given it: a host clears one with null, never sets it
 	}
 	if dst.Type() == timeType {
 		s, ok := x.(string)
