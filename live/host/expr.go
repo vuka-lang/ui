@@ -50,7 +50,7 @@ const KindHTML Kind = "html"
 // arithmetic, an index, and a list or an object built from its operands
 // (any number; an object's are a string key and its value in turn). A
 // signal's expression, which the browser evaluates, takes none.
-var serverOps = map[string]int{"*": 2, "/": 2, "%": 2, "index": 2, "list": -1, "object": -1, "has": 1}
+var serverOps = map[string]int{"*": 2, "/": 2, "%": 2, "index": 2, "list": -1, "object": -1, "has": 1, "suffix": 2, "autoid": 1}
 
 // MarshalJSON writes an expression as the IR holds it.
 func (x Expr) MarshalJSON() ([]byte, error) {
@@ -394,6 +394,9 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return nil, err
 	}
 	switch x.Op {
+	case "autoid":
+		site, _ := a.(string)
+		return r.autoID(site), nil
 	case "can":
 		if len(x.Args) == 2 {
 			rec, err := arg(1)
@@ -446,6 +449,13 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return arith(x.Op, a, b)
 	case "index":
 		return index(a, b)
+	case "suffix":
+		as, _ := a.(string)
+		bs, _ := b.(string)
+		if as == "" {
+			return "", nil
+		}
+		return as + "-" + bs, nil
 	case "==", "!=":
 		eq, err := jsonEqual(a, b)
 		if err != nil {
