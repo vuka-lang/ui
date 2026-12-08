@@ -40,6 +40,7 @@ const (
 	// caller's content (template.go)
 	TCall     = "call"
 	TChildren = "children"
+	TCSlot    = "cslot"
 	// TSlot is a layout's slot: where the page, or the next layout of a
 	// route's chain, renders (layout.go).
 	TSlot = "slot"
@@ -508,6 +509,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TCall:
 		return d.decodeCall(m, at)
+	case TCSlot:
+		return d.decodeCSlot(m, at)
 	case TAwait:
 		return d.decodeAwait(m, at)
 	case TExpr, TAttr, TStyle, TLet:
@@ -605,7 +608,7 @@ func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
 }
 
 func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
-	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on", "sig")
+	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on", "sig", "slot")
 	if err != nil {
 		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…}, or an operation {\"op\",\"args\"})", err)
 	}
@@ -630,6 +633,10 @@ func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
 		return Operand{X: x}, err
 	}
 	if _, ok := m["call"]; ok {
+		x, err := decodeExpr(raw, at)
+		return Operand{X: x}, err
+	}
+	if _, ok := m["slot"]; ok {
 		x, err := decodeExpr(raw, at)
 		return Operand{X: x}, err
 	}
@@ -964,6 +971,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkCall(at, tk, sc)
 	case TChildren:
 		return d.checkChildren(at, tk, sc)
+	case TCSlot:
+		return d.checkCSlot(at, tk, sc)
 	case TAwait:
 		return d.checkAwait(at, tk, sc)
 	case TExpr, TAttr, TStyle, TLet:
