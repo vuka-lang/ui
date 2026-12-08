@@ -283,7 +283,7 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on")
 	if err != nil {
 		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}

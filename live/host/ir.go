@@ -536,7 +536,7 @@ func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
 }
 
 func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
-	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then")
+	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on")
 	if err != nil {
 		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…}, or an operation {\"op\",\"args\"})", err)
 	}
@@ -588,7 +588,7 @@ func decodeCond(raw json.RawMessage, at string) (*Cond, error) {
 		p, err := decodePath(raw, at)
 		return &Cond{P: p}, err
 	}
-	m, err := fields(raw, at, "p", "op", "l", "r", "args", "call", "then")
+	m, err := fields(raw, at, "p", "op", "l", "r", "args", "call", "then", "self", "on")
 	if err != nil {
 		return nil, fmt.Errorf("%s (a cond is a path, {\"op\",\"l\",\"r\"} or an operation {\"op\",\"args\"})", err)
 	}

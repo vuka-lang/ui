@@ -32,10 +32,17 @@ type CallBridge interface {
 
 // CallRequest is call's params.
 type CallRequest struct {
-	Name    string     `json:"name"`
-	Args    []any      `json:"args,omitempty"`
-	Then    []CallStep `json:"then,omitempty"`
-	Visitor *Visitor   `json:"visitor,omitempty"`
+	// Self marks a method of the component whose template makes the call:
+	// Name is the method, Component the component and State its state (a
+	// stateless component's: its props), which the host reads the
+	// receiver from.
+	Self      bool           `json:"self,omitempty"`
+	Component string         `json:"component,omitempty"`
+	State     map[string]any `json:"state,omitempty"`
+	Name      string         `json:"name"`
+	Args      []any          `json:"args,omitempty"`
+	Then      []CallStep     `json:"then,omitempty"`
+	Visitor   *Visitor       `json:"visitor,omitempty"`
 }
 
 // CallStep is one step over a call's result: a method called with Args, or,
@@ -53,6 +60,10 @@ type CallResult struct {
 
 // CallExpr is a call expression.
 type CallExpr struct {
+	// Self is a method of the template's own component, On the component
+	// that declares it ("": the one rendering).
+	Self bool
+	On   string
 	Name string
 	Args []Expr
 	Then []CallExprStep
@@ -73,9 +84,11 @@ func (c *CallExpr) marshal() ([]byte, error) {
 	}
 	v := struct {
 		Call string `json:"call"`
+		Self bool   `json:"self,omitempty"`
+		On   string `json:"on,omitempty"`
 		Args []Expr `json:"args"`
 		Then []step `json:"then,omitempty"`
-	}{Call: c.Name, Args: c.Args}
+	}{Call: c.Name, Self: c.Self, On: c.On, Args: c.Args}
 	if v.Args == nil {
 		v.Args = []Expr{}
 	}
@@ -113,8 +126,8 @@ func decodeExprList(raw json.RawMessage, at string) ([]Expr, error) {
 // decodeCall decodes a call expression, m its members.
 func decodeCall(m map[string]json.RawMessage, at string) (*CallExpr, error) {
 	for k := range m {
-		if k != "call" && k != "args" && k != "then" {
-			return nil, fmt.Errorf("%s: a call is {\"call\", \"args\", \"then\"}, not %q", at, k)
+		if k != "call" && k != "args" && k != "then" && k != "self" && k != "on" {
+			return nil, fmt.Errorf("%s: a call is {\"call\", \"self\", \"on\", \"args\", \"then\"}, not %q", at, k)
 		}
 	}
 	c := &CallExpr{}
@@ -122,6 +135,16 @@ func decodeCall(m map[string]json.RawMessage, at string) (*CallExpr, error) {
 		return nil, fmt.Errorf("%s.call: a function's name, not %s", at, short(m["call"]))
 	}
 	var err error
+	if raw, ok := m["self"]; ok {
+		if err := json.Unmarshal(raw, &c.Self); err != nil {
+			return nil, fmt.Errorf("%s.self: want a bool", at)
+		}
+	}
+	if raw, ok := m["on"]; ok {
+		if !c.Self || json.Unmarshal(raw, &c.On) != nil {
+			return nil, fmt.Errorf("%s.on: the component of a method call, with self", at)
+		}
+	}
 	if c.Args, err = decodeExprList(m["args"], at+".args"); err != nil {
 		return nil, err
 	}
@@ -184,6 +207,15 @@ func checkCall(c *CallExpr, at string, sc *scope) error {
 // function is the host's, and may read anything.
 func (r *renderer) hostCall(c *CallExpr) (any, error) {
 	req := CallRequest{Name: c.Name}
+	if c.Self {
+		req.Self, req.Component, req.State = true, c.On, r.state
+		if req.Component == "" && r.def != nil {
+			req.Component = r.def.Name
+		}
+		if req.Component == "" {
+			return nil, &EvalError{c.Name, "a method of the component rendering, and no component is"}
+		}
+	}
 	var err error
 	if req.Args, err = r.values(c.Args); err != nil {
 		return nil, err
