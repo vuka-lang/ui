@@ -28,6 +28,15 @@ type hibernated struct {
 	Path    []string          `json:"p"`
 	Topics  []string          `json:"t,omitempty"`
 	Live    []string          `json:"l,omitempty"`
+	Signals map[string]sigRec `json:"g,omitempty"` // the replicas of its synced signals (signalsync.go)
+}
+
+// sigRec is a signal's replica as it sleeps.
+type sigRec struct {
+	Cur   any    `json:"c"`
+	Ver   uint64 `json:"v"`
+	Srv   bool   `json:"s,omitempty"`
+	LastN uint64 `json:"n,omitempty"`
 }
 
 // keepsEngineState reports whether the component holds state the engine owns,
@@ -54,6 +63,15 @@ func (h *HostComponent) HibernateState() ([]byte, func(), bool) {
 		return nil, nil, false
 	}
 	rec := hibernated{Session: h.session, State: h.state, Seen: h.seen, Topics: h.topics, Live: h.live}
+	for name, c := range h.sig {
+		if !c.has {
+			continue
+		}
+		if rec.Signals == nil {
+			rec.Signals = map[string]sigRec{}
+		}
+		rec.Signals[name] = sigRec{Cur: c.cur, Ver: c.ver, Srv: c.srv, LastN: c.lastN}
+	}
 	if h.path != nil {
 		rec.Path = []string{}
 	}
@@ -85,6 +103,11 @@ func (h *HostComponent) WakeState(state []byte) error {
 	h.setState(rec.State, false) // held in the table again, as a mount's is
 	h.rev = 0                    // the host's kept instance went to sleep with the page
 	h.topics, h.live = rec.Topics, rec.Live
+	h.sig = nil
+	for name, r := range rec.Signals {
+		c := h.cell(name)
+		c.cur, c.has, c.ver, c.srv, c.lastN = r.Cur, true, r.Ver, r.Srv, r.LastN
+	}
 	h.path = nil
 	if rec.Path != nil {
 		h.path = make(map[string]bool, len(rec.Path))

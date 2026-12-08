@@ -228,3 +228,39 @@ func TestSignalManifestErrors(t *testing.T) {
 		})
 	}
 }
+
+// A page put to sleep and woken keeps the replicas of its synced signals:
+// the next call carries what the browser and the host wrote before it slept.
+func TestSyncedSignalsSurviveHibernation(t *testing.T) {
+	app, f := syncApp(t, hosttest.Behavior{})
+	ctx := context.Background()
+	s, err := app.NewSession(ctx, "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(live.ClientMessage{Type: live.EventMsg, Event: ui.Event{Target: "c1:Inc", Type: "click", States: map[string]ui.StateWrite{"c1:open:1": {V: json.RawMessage(`true`), N: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.Hibernate()
+	if err != nil {
+		t.Skipf("the page keeps itself awake: %v", err)
+	}
+	ctx2, render, err := app.Page(ctx, "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := live.Wake(h, ctx2, render)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	f.Reset()
+	w.HandleJSON([]byte(`{"type":"event","ref":9,"target":"c1:Inc","event":"click"}`))
+	if ev := f.CallsOf("event"); len(ev) != 1 || ev[0].Signals["open"] != true {
+		t.Fatalf("the woken page's replica: %+v", ev)
+	}
+}
