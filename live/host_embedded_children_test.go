@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vuka-lang/ui/v2"
 	"github.com/vuka-lang/ui/v2/live/host"
 	"github.com/vuka-lang/ui/v2/live/host/hosttest"
 )
@@ -102,5 +101,4 @@ func TestHostEmbeddedChildrenRefused(t *testing.T) {
 	if _, err := host.DecodeManifest([]byte(bad)); err == nil || !strings.Contains(err.Error(), "takes no content") {
 		t.Fatalf("content for a component without children: %v", err)
 	}
-	_ = ui.Event{}
 }
