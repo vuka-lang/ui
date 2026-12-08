@@ -275,7 +275,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 			switch p.Kind {
 			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs:
 			default:
-				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list, signal or attrs", pat, p.Name, p.Kind)
+				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list or signal", pat, p.Name, p.Kind)
 			}
 			t.params[p.Name] = p.Kind
 		}
