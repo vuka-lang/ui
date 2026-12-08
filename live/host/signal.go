@@ -57,8 +57,11 @@ type Expr struct {
 	IsLit bool
 	P     Path
 	Sig   Path
-	Op    string
-	Args  []Expr
+	// SigVal is a server read of a synced signal: its replica's value at
+	// render, as the host would be given it (signalsync.go).
+	SigVal Path
+	Op     string
+	Args   []Expr
 	// Link is a url expression, a link to a route by name (routes.go):
 	// the server's to evaluate.
 	Link *Link
@@ -286,7 +289,7 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on", "slot")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on", "slot", "sigval")
 	if err != nil {
 		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}
@@ -337,6 +340,10 @@ func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
 		}
 	case len(m) != 1:
 		return nil, fmt.Errorf("%s: an expression has one of lit, p, sig, op", at)
+	case m["sigval"] != nil:
+		if x.SigVal, err = decodePath(m["sigval"], at+".sigval"); err != nil {
+			return nil, err
+		}
 	case m["sig"] != nil:
 		if x.Sig, err = decodePath(m["sig"], at+".sig"); err != nil {
 			return nil, err
@@ -411,6 +418,8 @@ func checkExpr(x *Expr, at string, sc *scope) error {
 				return err
 			}
 		}
+	case x.SigVal != nil:
+		return fmt.Errorf("%s.sigval: a server read of a signal renders on the server, and a signal binding is evaluated by the browser: read the signal itself", at)
 	case x.Sig != nil:
 		return sc.signal(x.Sig, at+".sig", "")
 	case x.P != nil:
