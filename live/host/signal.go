@@ -65,6 +65,9 @@ type Expr struct {
 	// Call is a call expression, a function of the host's run where the
 	// template renders (call.go): the server's to evaluate.
 	Call *CallExpr
+	// Slot is markup a caller writes between a component's tags, handed to
+	// it as a value (slots.go): the server's to evaluate.
+	Slot *SlotArg
 }
 
 // exprOps are an Expr's operations by their operand count; the runtime's
@@ -283,12 +286,16 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on", "slot")
 	if err != nil {
 		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}
 	x := &Expr{}
 	switch {
+	case m["slot"] != nil:
+		if x.Slot, err = decodeSlotArg(m["slot"], at+".slot"); err != nil {
+			return nil, err
+		}
 	case m["call"] != nil:
 		if x.Call, err = decodeCall(m, at); err != nil {
 			return nil, err

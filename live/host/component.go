@@ -50,6 +50,8 @@ type HostComponent struct {
 	props map[string]any // an embedded instance's: what its tag gave (embedded.go)
 	// content: the tag's content, rendered in the parent's scope at its latest render
 	content *ui.Tree
+	// slots: the slots its tag filled, by name, as of its parent's latest render
+	slots map[string]any
 	// stale: TakeProps changed only the content, which the host needn't hear of
 	onlyContent bool
 
@@ -397,7 +399,7 @@ func newSessionID() string {
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
 	h.renders++
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), content: h.content, id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageIfRead(), of: h}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), content: h.content, slots: h.slots, id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageIfRead(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state

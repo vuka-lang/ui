@@ -140,6 +140,9 @@ type Component struct {
 	// Children: an embedded component's tree renders the content its tag
 	// holds, where it has a children node, in its parent's scope.
 	Children bool `json:"children,omitempty"`
+	// Slots names the slots a caller fills (slots.go): fields of the
+	// component's markup that are no state, the values its tag gave.
+	Slots []string `json:"slots,omitempty"`
 	// Reads are queries the engine runs to fill fields of its state, and
 	// Mount, when set, its mount without the host (reads.go).
 	Reads []*Read      `json:"reads,omitempty"`
@@ -332,9 +335,10 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Title    json.RawMessage           `json:"title"`
 			Crumbs   json.RawMessage           `json:"crumbs"`
 			// bind.go
-			OnChange bool `json:"on_change"`
-			Embedded bool `json:"embedded"`
-			Children bool `json:"children"`
+			OnChange bool     `json:"on_change"`
+			Embedded bool     `json:"embedded"`
+			Children bool     `json:"children"`
+			Slots    []string `json:"slots"`
 			// reads.go
 			Reads []*Read      `json:"reads"`
 			Mount *EngineMount `json:"mount"`
@@ -348,7 +352,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -688,6 +692,12 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	state := c.State
 	if state == nil {
 		state = map[string]StateField{}
+	}
+	if len(c.Slots) > 0 {
+		state = maps.Clone(state)
+		for _, s := range c.Slots {
+			state[s] = StateField{Kind: KindAny}
+		}
 	}
 	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, children: c.Children, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {

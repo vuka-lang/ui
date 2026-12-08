@@ -256,6 +256,11 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 				}
 			}
 			treeReads(d.Children, bound, read)
+			for _, st := range d.slotTrees() {
+				treeReads(st, bound, read)
+			}
+		case TCSlot:
+			treeReads(d.Fallback, bound, read)
 		case TAwait:
 			treeReads(d.Then, bound, read)
 			treeReads(d.Fallback, bound, read)

@@ -85,6 +85,9 @@ func (d *Dyn) checkLiveCall(at string, c *Component, names []string) error {
 		return fmt.Errorf("%s.children: %s is a live component, which takes no content (\"children\": false)", at, c.Name)
 	}
 	for _, name := range names {
+		if slices.Contains(c.Slots, name) {
+			continue
+		}
 		f, ok := c.State[name]
 		if !ok || !f.Prop {
 			return fmt.Errorf("%s.args: %s has no prop %q%s", at, c.Name, name, didYouMean(name, c.props()))
@@ -122,7 +125,15 @@ func (r *renderer) live(d *Dyn) (any, error) {
 	}
 	props := make(map[string]any, len(d.Bind))
 	var links map[string]*sigLink
+	var slots map[string]any
 	for name, o := range d.Bind {
+		if slices.Contains(d.live.Slots, name) {
+			if slots == nil {
+				slots = map[string]any{}
+			}
+			slots[name] = r.operand(o)
+			continue
+		}
 		if f := d.live.State[name]; f.Kind == KindSignal {
 			p, _ := sigArg(o)
 			if links == nil {
@@ -159,7 +170,7 @@ func (r *renderer) live(d *Dyn) (any, error) {
 		}
 	}
 	h := New(d.live, r.bridge)
-	h.props, h.state, h.links = props, copyMap(props), links
+	h.props, h.state, h.links, h.slots = props, copyMap(props), links, slots
 	if d.Children != nil {
 		c, err := r.tree(d.Children)
 		if err != nil {
@@ -203,8 +214,8 @@ func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 	if !ok {
 		return false
 	}
-	contentChanged := !reflect.DeepEqual(h.content, f.content)
-	h.content = f.content
+	contentChanged := !reflect.DeepEqual(h.content, f.content) || len(f.slots) > 0 || len(h.slots) > 0
+	h.content, h.slots = f.content, f.slots
 	if reflect.DeepEqual(h.props, f.props) {
 		h.onlyContent = contentChanged
 		return contentChanged

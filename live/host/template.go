@@ -65,6 +65,9 @@ const (
 	// ParamAttrs is a template's Attrs: what its call passes on, which
 	// its markup spreads on an element (fwd.go).
 	ParamAttrs ParamKind = "attrs"
+	// ParamSlot is a slot a caller fills (slots.go): a value of markup, or
+	// null when the caller left it out.
+	ParamSlot ParamKind = "slot"
 )
 
 func init() {
@@ -273,7 +276,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 				return nil, fmt.Errorf("%s: %s twice", pat, p.Name)
 			}
 			switch p.Kind {
-			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs:
+			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs, ParamSlot:
 			default:
 				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list or signal", pat, p.Name, p.Kind)
 			}
@@ -388,6 +391,11 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 			}
 		case !o.IsLit:
 			if err := sc.check(o.P, at+".args."+n); err != nil {
+				return err
+			}
+		}
+		if o.X != nil {
+			if err := checkSlotArgs(o.X, at+".args."+n, *tk, sc); err != nil {
 				return err
 			}
 		}

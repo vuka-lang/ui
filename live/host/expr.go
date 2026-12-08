@@ -50,11 +50,13 @@ const KindHTML Kind = "html"
 // arithmetic, an index, and a list or an object built from its operands
 // (any number; an object's are a string key and its value in turn). A
 // signal's expression, which the browser evaluates, takes none.
-var serverOps = map[string]int{"*": 2, "/": 2, "%": 2, "index": 2, "list": -1, "object": -1}
+var serverOps = map[string]int{"*": 2, "/": 2, "%": 2, "index": 2, "list": -1, "object": -1, "has": 1}
 
 // MarshalJSON writes an expression as the IR holds it.
 func (x Expr) MarshalJSON() ([]byte, error) {
 	switch {
+	case x.Slot != nil:
+		return x.Slot.marshal()
 	case x.Call != nil:
 		return x.Call.marshal()
 	case x.Link != nil:
@@ -277,6 +279,8 @@ func (sc *scope) bound(name string) bool { return sc == nil || slices.Contains(s
 // against the scope; a signal's read is the browser's, never the server's.
 func checkServerExpr(x *Expr, at string, sc *scope) error {
 	switch {
+	case x.Slot != nil:
+		return nil // checked with its call's arguments (checkSlotArgs)
 	case x.Call != nil:
 		return checkCall(x.Call, at, sc)
 	case x.Link != nil:
@@ -365,6 +369,10 @@ func (e *EvalError) Error() string { return e.Op + ": " + e.Why }
 // float64, a string, []any or map[string]any.
 func (r *renderer) value(x *Expr) (any, error) {
 	switch {
+	case x.Slot != nil:
+		return r.slotValue(x.Slot), nil
+	case x.Op == "has":
+		return hasSlot(r.slotOperand(&x.Args[0])), nil
 	case x.Call != nil:
 		return r.hostCall(x.Call)
 	case x.Link != nil:

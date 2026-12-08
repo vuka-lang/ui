@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"reflect"
 	"strconv"
@@ -208,6 +209,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.spread(d)
 	case TChildren:
 		return r.children()
+	case TCSlot:
+		return r.cslot(d)
 	case TAwait:
 		return r.await(d)
 	case TExpr, TAttr, TStyle, TLet:
@@ -780,6 +783,8 @@ func Canon(v any) (any, error) {
 			out[i] = c
 		}
 		return out, nil
+	case *slotVal:
+		return x, nil
 	case json.RawMessage:
 		var out any
 		if err := json.Unmarshal(x, &out); err != nil {
@@ -813,6 +818,7 @@ type node struct {
 	page    any // what ["$page", …] reads (page.go); nil: nothing
 	of      *HostComponent
 	content *ui.Tree // an embedded component's children, rendered by its parent
+	slots   map[string]any
 
 	comp  string               // the component's name
 	forms map[string]*formErrs // its forms' errors, by submit event (formerrors.go)
@@ -831,6 +837,12 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 			st[k] = v
 		}
 		st[PageRoot] = n.page
+	}
+	if len(n.slots) > 0 {
+		base := st
+		st = make(map[string]any, len(base)+len(n.slots))
+		maps.Copy(st, base)
+		maps.Copy(st, n.slots)
 	}
 	got := map[string]any{} // the render's variables, read once
 	var fail error
