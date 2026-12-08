@@ -105,7 +105,9 @@ type feedback struct {
 // A submit's result replaces it, as it does an event's errors, and a page
 // showing it is the visitor's own: no shared render.
 func (h *HostComponent) mountFeedback(ctx context.Context, errs map[string][]string, old map[string]any) error {
-	h.fb = nil
+	if h.rr().fb != nil {
+		h.rw().fb = nil
+	}
 	if len(errs) == 0 && len(old) == 0 {
 		return nil
 	}
@@ -118,7 +120,7 @@ func (h *HostComponent) mountFeedback(ctx context.Context, errs map[string][]str
 		fb.errs = fe
 	}
 	if fb.errs != nil || len(fb.old) > 0 {
-		h.fb = fb
+		h.rw().fb = fb
 		ui.ReadPersonal(ctx)
 	}
 	return nil
@@ -164,11 +166,11 @@ func (h *HostComponent) setFormErrors(event string, ev ui.Event, fe *formErrs) {
 	if ev.Type != "submit" {
 		return
 	}
-	h.fb = nil
-	if fe == nil && h.forms[event] == nil {
+	h.rw().fb = nil
+	if fe == nil && h.rr().forms[event] == nil {
 		return
 	}
-	m := maps.Clone(h.forms) // renders and broadcast keys may hold the old map
+	m := maps.Clone(h.rr().forms) // renders and broadcast keys may hold the old map
 	if m == nil {
 		m = map[string]*formErrs{}
 	}
@@ -180,7 +182,7 @@ func (h *HostComponent) setFormErrors(event string, ev ui.Event, fe *formErrs) {
 	if len(m) == 0 {
 		m = nil
 	}
-	h.forms = m
+	h.rw().forms = m
 }
 
 // resetForm answers a form's reset (the runtime sends a reset button's

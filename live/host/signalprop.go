@@ -85,7 +85,7 @@ func (l *sigLink) written() (any, bool) {
 	if l.owner == nil || len(l.rest) != 0 {
 		return nil, false
 	}
-	c := l.owner.sig[l.field]
+	c := l.owner.rr().sig[l.field]
 	if c == nil || !c.has {
 		return nil, false
 	}

@@ -409,8 +409,8 @@ func (m *Manifest) HeadHTML() string {
 // crumbs from the URL its last fill saw (FillURL), else from its state's
 // URL fields; a page with neither reads "" and no crumbs.
 func (h *HostComponent) pageValue() any {
-	if h.page != nil {
-		return h.page
+	if h.rr().page != nil {
+		return h.rr().page
 	}
 	if h.def == nil {
 		return nil
@@ -475,6 +475,6 @@ func (h *HostComponent) refreshPage(ctx context.Context) error {
 		}
 		crumbs = crumbsOf(v)
 	}
-	h.page = pageValue(title, crumbs)
+	h.rw().page = pageValue(title, crumbs)
 	return nil
 }

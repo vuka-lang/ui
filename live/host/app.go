@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/vuka-lang/ui/v2"
 	"github.com/vuka-lang/ui/v2/live"
@@ -25,7 +28,22 @@ type App struct {
 	routes   []appRoute
 	uploads  *Uploads
 	presence *Presence
+
+	navs  sync.Map     // a URL with no query: its parsed form, shared by the pages at it
+	navsN atomic.Int32 // how many it holds
 }
+
+// pageNav is what serving a URL with no query gives: the same for every page
+// at it, so the pages share one.
+type pageNav struct {
+	u      *url.URL
+	route  *appRoute
+	params map[string]string
+	param  func(name string) string
+}
+
+// maxNavs is how many URLs an app shares the parse of.
+const maxNavs = 1024
 
 type appRoute struct {
 	Route
@@ -129,18 +147,41 @@ func (a *App) Page(ctx context.Context, rawURL string) (context.Context, func(co
 }
 
 func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.ComponentNode, map[string]string, []*Layout, error) {
-	u, err := url.Parse(rawURL)
+	nav, err := a.nav(rawURL)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	c := a.comps[nav.route.Component]
+	ctx = ui.WithPageURL(ctx, nav.u, nav.param)
+	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, nav.route.layouts), Routed: true}
+	return ctx, tag, nav.params, nav.route.live, nil
+}
+
+// nav is rawURL parsed and matched. A URL with no query or fragment is the
+// same for every page at it, and its parse is kept (up to maxNavs of them):
+// nothing writes it.
+func (a *App) nav(rawURL string) (*pageNav, error) {
+	shareable := !strings.ContainsAny(rawURL, "?#")
+	if shareable {
+		if v, ok := a.navs.Load(rawURL); ok {
+			return v.(*pageNav), nil
+		}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
 	r, params, ok := a.matchRoute(u.Path)
 	if !ok {
-		return nil, nil, nil, nil, &NoRouteError{Path: u.Path}
+		return nil, &NoRouteError{Path: u.Path}
 	}
-	c := a.comps[r.Component]
-	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
-	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, r.layouts), Routed: true}
-	return ctx, tag, params, r.live, nil
+	n := &pageNav{u: u, route: r, params: params, param: func(name string) string { return params[name] }}
+	if shareable && a.navsN.Load() < maxNavs {
+		if _, loaded := a.navs.LoadOrStore(rawURL, n); !loaded {
+			a.navsN.Add(1)
+		}
+	}
+	return n, nil
 }
 
 // Route is the live route of rawURL, what a session navigating to it

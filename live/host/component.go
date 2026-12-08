@@ -39,13 +39,34 @@ type HostComponent struct {
 	bridge  HostBridge
 	state   map[string]any
 	session string // what the host knows the instance by
+	mounted bool
+	pres    *Presence // its app's presence
+	ups     *Uploads  // its app's, for its upload fields (upload.go); nil: none kept
+
+	// change tracking (track.go): the version of each state field's value,
+	// the host's revision of the state, and the renders it has had
+	ver     []uint64 // by position in def.fieldPos
+	renders int      // its renders, to keep what they built only once the page is used
+	seq     uint64
+	rev     uint64
+
+	// r holds what few instances have: allocated when one is first written, so
+	// a page that has none (a counter) costs a pointer.
+	r *hostRare
+}
+
+// hostRare is what an instance holds when it has it: its URL fields' fills,
+// an embedded instance's props and content, its topics, streams, memberships,
+// layouts, forms, signals and kept loops. h.rr() reads it, h.rw() is where
+// it is written.
+type hostRare struct {
+	owner *HostComponent // the instance it belongs to: a copy of the tag writes its own
 
 	seen    map[string]string // per URL field: the URL's text it was last filled from
 	snap    map[string]string // per URL query field: its text before an event
 	path    map[string]bool   // the URL fields a path parameter binds
 	urlErr  error             // what the first fill found wrong, for mount
 	fillErr *URLError         // what the last fill after mount found wrong, for an update
-	mounted bool
 
 	props map[string]any // an embedded instance's: what its tag gave (embedded.go)
 	// content: the tag's content, rendered in the parent's scope at its latest render
@@ -61,7 +82,6 @@ type HostComponent struct {
 
 	streams map[string]*ui.Stream[any] // its stream fields' streams (streams.go)
 	tracks  map[string]Track           // its memberships, by topic (presence.go)
-	pres    *Presence                  // its app's presence
 
 	layouts []*Layout // the route's layouts it renders in, outermost first (InLayouts)
 
@@ -73,19 +93,34 @@ type HostComponent struct {
 	hforms map[string]*ui.HostForm // its form fields' forms (form.go)
 	sig    map[string]*sigCell     // its synced signals' replicas (signalsync.go)
 	links  map[string]*sigLink     // the parent's signals its signal props are (signalprop.go)
-	ups    *Uploads                // its app's, for its upload fields (upload.go); nil: none kept
 
-	// change tracking (track.go): the version of each state field's value,
-	// what its loops rendered, the host's revision of the state and the
-	// fields the engine wrote since, and the large values it holds in the
-	// process's table (statestore.go)
-	ver     []uint64 // by position in def.fieldPos
-	renders int      // its renders, to keep what they built only once the page is used
-	seq     uint64
-	loops   map[uint64]*loopCache
-	rev     uint64
-	wrote   map[string]bool
-	holds   *stateHolds
+	loops map[uint64]*loopCache
+	wrote map[string]bool
+	holds *stateHolds
+}
+
+var zeroRare hostRare
+
+// rr is the instance's rare fields to read: the zero ones when it has none.
+func (h *HostComponent) rr() *hostRare {
+	if h.r == nil {
+		return &zeroRare
+	}
+	return h.r
+}
+
+// rw is the instance's rare fields to write, its own: made at the first write,
+// and again for a copy of a tag whose fields the tag wrote.
+func (h *HostComponent) rw() *hostRare {
+	if h.r == nil || h.r.owner != h {
+		n := &hostRare{}
+		if h.r != nil {
+			*n = *h.r
+		}
+		n.owner = h
+		h.r = n
+	}
+	return h.r
 }
 
 var (
@@ -122,8 +157,8 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if h.def == nil || h.bridge == nil {
 		return fmt.Errorf("host: a HostComponent is made by New, with its component and bridge")
 	}
-	if h.urlErr != nil {
-		return h.urlErr
+	if h.rr().urlErr != nil {
+		return h.rr().urlErr
 	}
 	if h.session == "" {
 		h.session = newSessionID()
@@ -167,10 +202,14 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	h.newStreams()
 	h.applyStreams(ops)
 	h.applyTracks(ctx, tracks, res.Untrack)
-	h.topics = slices.Clone(res.Subscribe)
-	h.live = h.liveTopics()
-	if len(h.live) > 0 {
-		h.Subscribe(h.live...)
+	if t := slices.Clone(res.Subscribe); t != nil || h.rr().topics != nil {
+		h.rw().topics = t
+	}
+	if l := h.liveTopics(); l != nil || h.rr().live != nil {
+		h.rw().live = l
+	}
+	if len(h.rr().live) > 0 {
+		h.Subscribe(h.rr().live...)
 	}
 	if h.keepsUploads() {
 		h.ups.open(h.session, h.def)
@@ -237,14 +276,15 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	h.applyStreams(ops)
 	h.applyTracks(ctx, tracks, res.Untrack)
 	if res.Subscribe != nil {
-		h.topics = slices.Clone(res.Subscribe)
+		h.rw().topics = slices.Clone(res.Subscribe)
 	}
-	if live := h.liveTopics(); !sameTopics(h.live, live) {
-		h.live, h.newTopics = live, true
+	if live := h.liveTopics(); !sameTopics(h.rr().live, live) {
+		rw := h.rw()
+		rw.live, rw.newTopics = live, true
 	}
 	h.apply(p)
 	if what == "event" {
-		h.pushed = p
+		h.rw().pushed = p
 	}
 	return nil
 }
@@ -259,14 +299,14 @@ func sameTopics(a, b []string) bool {
 // NewTopics is the topics the host's last result listed, when they
 // changed since the session last read them (live.TopicSetter).
 func (h *HostComponent) NewTopics() ([]string, bool) {
-	if !h.newTopics {
+	if !h.rr().newTopics {
 		return nil, false
 	}
-	h.newTopics = false
+	h.rw().newTopics = false
 	if h.keepsUploads() {
-		return append(slices.Clone(h.live), UploadTopic(h.session)), true
+		return append(slices.Clone(h.rr().live), UploadTopic(h.session)), true
 	}
-	return slices.Clone(h.live), true
+	return slices.Clone(h.rr().live), true
 }
 
 // URLPatch is the message a navigation to another URL of an instance's
@@ -297,8 +337,8 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if !ok || !upd {
 		return fmt.Errorf("host: %s takes no update of %T", h.def.Name, msg)
 	}
-	if e := h.fillErr; e != nil {
-		h.fillErr = nil
+	if e := h.rr().fillErr; e != nil {
+		h.rw().fillErr = nil
 		return e
 	}
 	u := p.URL
@@ -408,7 +448,7 @@ func newSessionID() string {
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
 	h.renders++
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), content: h.content, slots: h.slots, id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageIfRead(), of: h}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), content: h.rr().content, slots: h.rr().slots, id: h.ID(), layouts: h.rr().layouts, streams: h.rr().streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.rr().forms, fb: h.rr().fb, page: h.pageIfRead(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -454,7 +494,7 @@ func (h *HostComponent) EventByName(name string) live.EventFunc {
 }
 
 func (h *HostComponent) event(ctx context.Context, name string, ev ui.Event) error {
-	h.pushed = nil
+	h.rw().pushed = nil
 	args := make([]any, 0, len(ev.Args)+1)
 	for i, raw := range ev.Args {
 		var v any
@@ -570,7 +610,7 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 	if of, ok := isPresenceTopic(topic); ok {
 		// a presence diff: the list it changed renders again, and a host
 		// subscribing to the topic is told
-		if !slices.Contains(h.topics, of) {
+		if !slices.Contains(h.rr().topics, of) {
 			return true, nil
 		}
 		diff, err := presenceDiff(msg)
@@ -622,7 +662,7 @@ func (h *HostComponent) KeyScope() any {
 	if h.def == nil {
 		return nil
 	}
-	sc := hostScope{Component: h.def.Name, State: h.state, Forms: h.forms}
+	sc := hostScope{Component: h.def.Name, State: h.state, Forms: h.rr().forms}
 	if h.keepsUploads() {
 		sc.Session = h.session // its uploads are its own, and their controls
 	}
@@ -735,23 +775,24 @@ const absent = "\x01" // a parameter the URL doesn't have
 func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
 	if h.def != nil && (h.def.Title != nil || len(h.def.Crumbs) > 0) {
 		st := h.def.URLState(ctx, q)
-		h.page = pageValue(h.def.PageTitle(st), h.def.PageCrumbs(st))
+		h.rw().page = pageValue(h.def.PageTitle(st), h.def.PageCrumbs(st))
 	}
 	if h.def == nil || len(h.def.urls) == 0 {
 		return false
 	}
-	first := h.seen == nil
+	first := h.rr().seen == nil
 	if first {
-		h.seen, h.path = map[string]string{}, map[string]bool{}
+		rw := h.rw()
+		rw.seen, rw.path = map[string]string{}, map[string]bool{}
 	}
-	h.fillErr = nil
+	h.rw().fillErr = nil
 	changed := false
 	for _, f := range h.def.urls {
 		txt, has := ui.PageParam(ctx, f.param), false
 		if txt != "" {
 			has = true
 			if first {
-				h.path[f.field] = true
+				h.rr().path[f.field] = true
 			}
 		} else if vs, ok := q[f.param]; ok && len(vs) > 0 {
 			txt, has = vs[0], true
@@ -760,27 +801,27 @@ func (h *HostComponent) FillURL(ctx context.Context, q url.Values) bool {
 		if has {
 			key = txt
 		}
-		if last, ok := h.seen[f.field]; ok && last == key {
+		if last, ok := h.rr().seen[f.field]; ok && last == key {
 			continue
 		}
-		h.seen[f.field] = key
+		h.rr().seen[f.field] = key
 		var v any
 		if has {
 			var err error
 			if v, err = parseKind(f.kind, txt); err != nil {
-				e := h.fillErr
+				e := h.rr().fillErr
 				if first {
-					e, _ = h.urlErr.(*URLError)
+					e, _ = h.rr().urlErr.(*URLError)
 				}
 				if e == nil {
 					e = &URLError{Fields: map[string]string{}}
 				}
 				if first {
-					h.urlErr = e
+					h.rw().urlErr = e
 				} else {
-					h.fillErr = e
+					h.rw().fillErr = e
 				}
-				e.Path = e.Path || h.path[f.field]
+				e.Path = e.Path || h.rr().path[f.field]
 				e.Fields[f.param] = err.Error()
 				continue
 			}
@@ -842,7 +883,7 @@ func (h *HostComponent) queryFields(each func(f urlField)) {
 		return
 	}
 	for _, f := range h.def.urls {
-		if !h.path[f.field] {
+		if !h.rr().path[f.field] {
 			each(f)
 		}
 	}
@@ -850,28 +891,28 @@ func (h *HostComponent) queryFields(each func(f urlField)) {
 
 // SnapshotURL records the query-bound fields' texts, before an event.
 func (h *HostComponent) SnapshotURL() {
-	h.snap = map[string]string{}
+	h.rw().snap = map[string]string{}
 	h.queryFields(func(f urlField) {
 		s, ok := urlText(h.state[f.field])
 		if !ok {
 			s = absent
 		}
-		h.snap[f.field] = s
+		h.rr().snap[f.field] = s
 	})
 }
 
 // URLChanges writes into q the query-bound fields the event changed.
 func (h *HostComponent) URLChanges(q url.Values) bool {
-	if h.snap == nil {
+	if h.rr().snap == nil {
 		return false
 	}
-	defer func() { h.snap = nil }()
-	if h.seen == nil {
-		h.seen = map[string]string{}
+	defer func() { h.rw().snap = nil }()
+	if h.rr().seen == nil {
+		h.rw().seen = map[string]string{}
 	}
 	changed := false
 	h.queryFields(func(f urlField) {
-		before, ok := h.snap[f.field]
+		before, ok := h.rr().snap[f.field]
 		if !ok {
 			return
 		}
@@ -888,7 +929,7 @@ func (h *HostComponent) URLChanges(q url.Values) bool {
 		} else {
 			q.Del(f.param)
 		}
-		h.seen[f.field] = key // the URL it writes is the state's already
+		h.rr().seen[f.field] = key // the URL it writes is the state's already
 		changed = true
 	})
 	return changed
@@ -905,7 +946,7 @@ func (h *HostComponent) URLParams() []string {
 // its tree, its layouts and the templates it calls don't name the title or
 // the crumbs.
 func (h *HostComponent) pageIfRead() any {
-	if h.def != nil && h.def.uses != nil && !h.def.uses.page && len(h.def.uses.calls) == 0 && len(h.layouts) == 0 {
+	if h.def != nil && h.def.uses != nil && !h.def.uses.page && len(h.def.uses.calls) == 0 && len(h.rr().layouts) == 0 {
 		return nil
 	}
 	return h.pageValue()

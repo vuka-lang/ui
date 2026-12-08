@@ -169,13 +169,14 @@ func (r *renderer) live(d *Dyn) (any, error) {
 		}
 	}
 	h := New(d.live, r.bridge)
-	h.props, h.state, h.links, h.slots = props, copyMap(props), links, slots
+	rw := h.rw()
+	rw.props, h.state, rw.links, rw.slots = props, copyMap(props), links, slots
 	if d.Children != nil {
 		c, err := r.tree(d.Children)
 		if err != nil {
 			return nil, err
 		}
-		h.content = c
+		h.rw().content = c
 	}
 	if r.host != nil {
 		h.pres, h.ups = r.host.pres, r.host.ups
@@ -208,24 +209,25 @@ func (h *HostComponent) TagName() string {
 func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 	f, ok := from.(*HostComponent)
 	if ok {
-		h.links = f.links // the parent's signals, as of its latest render
+		h.rw().links = f.rr().links // the parent's signals, as of its latest render
 	}
 	if !ok {
 		return false
 	}
-	contentChanged := !reflect.DeepEqual(h.content, f.content) || len(f.slots) > 0 || len(h.slots) > 0
-	h.content, h.slots = f.content, f.slots
-	if reflect.DeepEqual(h.props, f.props) {
-		h.onlyContent = contentChanged
+	contentChanged := !reflect.DeepEqual(h.rr().content, f.rr().content) || len(f.rr().slots) > 0 || len(h.rr().slots) > 0
+	rw := h.rw()
+	rw.content, rw.slots = f.rr().content, f.rr().slots
+	if reflect.DeepEqual(h.rr().props, f.rr().props) {
+		h.rw().onlyContent = contentChanged
 		return contentChanged
 	}
-	h.onlyContent = false
-	h.props = f.props
+	h.rw().onlyContent = false
+	h.rw().props = f.rr().props
 	next := maps.Clone(h.state)
 	if next == nil {
 		next = map[string]any{}
 	}
-	for k, v := range f.props {
+	for k, v := range f.rr().props {
 		next[k] = v
 	}
 	h.setState(next, true)
@@ -239,8 +241,8 @@ func (h *HostComponent) UpdateProps(ctx context.Context) error {
 	if !ok || !h.mounted {
 		return nil
 	}
-	if h.onlyContent {
-		h.onlyContent = false
+	if h.rr().onlyContent {
+		h.rw().onlyContent = false
 		return nil
 	}
 	u := ""

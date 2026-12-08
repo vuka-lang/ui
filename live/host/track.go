@@ -71,6 +71,7 @@ func (c *Component) track() {
 		c.fieldPos[name] = len(c.fieldPos)
 	}
 	c.lets = map[string]bool{}
+	c.plain = c.uses != nil && len(c.uses.vars) == 0 && len(c.uses.calls) == 0 && c.IR != nil && plainBody(c.IR)
 	if c.IR != nil {
 		collectLets(c.IR, c.lets)
 		c.trackTree(c.IR, "")
@@ -241,10 +242,10 @@ func (h *HostComponent) patchState(fields []string, m map[string]any) {
 func (h *HostComponent) changed(field string, next map[string]any, wrote bool) {
 	h.bump(field)
 	if wrote {
-		if h.wrote == nil {
-			h.wrote = map[string]bool{}
+		if h.rr().wrote == nil {
+			h.rw().wrote = map[string]bool{}
 		}
-		h.wrote[field] = true
+		h.rr().wrote[field] = true
 	}
 	var v any
 	if next != nil {
@@ -280,8 +281,8 @@ func (h *HostComponent) sentState() (rev uint64, wrote []string) {
 	if h.def == nil || len(h.def.formTypes) > 0 || h.rev == 0 {
 		return 0, nil
 	}
-	if len(h.wrote) > 0 {
-		wrote = slices.Sorted(maps.Keys(h.wrote))
+	if len(h.rr().wrote) > 0 {
+		wrote = slices.Sorted(maps.Keys(h.rr().wrote))
 	}
 	return h.rev, wrote
 }
@@ -296,7 +297,9 @@ func (h *HostComponent) revision() Revision {
 // the fields the engine wrote are the host's now.
 func (h *HostComponent) tookRev(rev uint64) {
 	h.rev = rev
-	h.wrote = nil
+	if h.rr().wrote != nil {
+		h.rw().wrote = nil
+	}
 }
 
 // share is nw with every part equal to its place in old replaced by old's
@@ -400,7 +403,7 @@ func (r *renderer) loopFrames(d *Dyn, items []any, keys []string, render func(i 
 	var prev *loopCache
 	var vers []uint64
 	if h != nil && g != nil && g.items != nil && len(r.vars) == 1 {
-		prev = h.loops[g.id]
+		prev = h.rr().loops[g.id]
 		vers = make([]uint64, len(g.items))
 		for i, f := range g.items {
 			vers[i] = h.versionOf(f)
@@ -454,10 +457,10 @@ func (r *renderer) loopFrames(d *Dyn, items []any, keys []string, render func(i 
 	if vers != nil && h.renders > 1 {
 		// kept from the second render on: a page nobody has used holds no
 		// copy of its frames beside the table's
-		if h.loops == nil {
-			h.loops = map[uint64]*loopCache{}
+		if h.rr().loops == nil {
+			h.rw().loops = map[uint64]*loopCache{}
 		}
-		h.loops[g.id] = &loopCache{items: items, list: l, vers: vers}
+		h.rr().loops[g.id] = &loopCache{items: items, list: l, vers: vers}
 	}
 	return l, nil
 }

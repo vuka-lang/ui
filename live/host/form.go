@@ -443,7 +443,7 @@ type ChoicesResult struct {
 // form is the instance's form of the form field name, made at its first
 // use: empty, its choices asked of the host.
 func (h *HostComponent) form(name string) *ui.HostForm {
-	if f, ok := h.hforms[name]; ok {
+	if f, ok := h.rr().hforms[name]; ok {
 		return f
 	}
 	ht := h.def.formTypes[name]
@@ -457,10 +457,10 @@ func (h *HostComponent) form(name string) *ui.HostForm {
 	f.Clean = func(ctx context.Context, field string, values map[string]any, live bool) (map[string][]string, error) {
 		return h.askClean(ctx, name, field, values, live)
 	}
-	if h.hforms == nil {
-		h.hforms = map[string]*ui.HostForm{}
+	if h.rr().hforms == nil {
+		h.rw().hforms = map[string]*ui.HostForm{}
 	}
-	h.hforms[name] = f
+	h.rr().hforms[name] = f
 	return f
 }
 
@@ -662,7 +662,7 @@ func (r hostRedirect) RedirectLocation() string { return string(r) }
 // result is its redirect.
 func (h *HostComponent) formEvent(ctx context.Context, form, event string, extra []any, submit bool) error {
 	f := h.form(form)
-	h.pushed = nil
+	h.rw().pushed = nil
 	vals := f.Values()
 	if h.ups != nil {
 		for name, file := range f.Files() {

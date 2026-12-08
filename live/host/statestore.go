@@ -101,10 +101,10 @@ func releaseHolds(hs *stateHolds) {
 // in its place, returning the entry's value to use in place of v: nil when v
 // is too small, or the table is off.
 func (h *HostComponent) hold(field string, v any) any {
-	if h.holds != nil {
-		if e := h.holds.held[field]; e != nil {
+	if h.rr().holds != nil {
+		if e := h.rr().holds.held[field]; e != nil {
 			release(e)
-			delete(h.holds.held, field)
+			delete(h.rr().holds.held, field)
 		}
 	}
 	if !ShareState {
@@ -115,18 +115,18 @@ func (h *HostComponent) hold(field string, v any) any {
 		return nil
 	}
 	e := intern(hash, v)
-	if h.holds == nil {
-		h.holds = &stateHolds{held: map[string]*stateEntry{}}
-		runtime.AddCleanup(h, releaseHolds, h.holds)
+	if h.rr().holds == nil {
+		h.rw().holds = &stateHolds{held: map[string]*stateEntry{}}
+		runtime.AddCleanup(h, releaseHolds, h.rr().holds)
 	}
-	h.holds.held[field] = e
+	h.rr().holds.held[field] = e
 	return e.v
 }
 
 // releaseState lets go of every value the instance holds.
 func (h *HostComponent) releaseState() {
-	if h.holds != nil {
-		releaseHolds(h.holds)
+	if h.rr().holds != nil {
+		releaseHolds(h.rr().holds)
 	}
 }
 

@@ -305,8 +305,8 @@ func (h *HostComponent) EventResultByName(name string) live.EventResultFunc {
 		if err := h.event(ctx, name, ev); err != nil {
 			return nil, err
 		}
-		p := h.pushed
-		h.pushed = nil
+		p := h.rr().pushed
+		h.rw().pushed = nil
 		if p == nil {
 			return nil, nil
 		}
