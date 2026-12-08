@@ -138,9 +138,10 @@ type Dyn struct {
 	Class string `json:"class,omitempty"`
 	// a lazy region's (show.go): shown again each time, waits to be seen,
 	// leaves showing to the element around it
-	Each bool `json:"-"`
-	Seen bool `json:"-"`
-	Bare bool `json:"-"`
+	Toggles map[string]*Expr `json:"-"` // a bclass's toggles
+	Each    bool             `json:"-"`
+	Seen    bool             `json:"-"`
+	Bare    bool             `json:"-"`
 	// an island's members but its content, Children (island.go)
 	Island *Island `json:"-"`
 
@@ -523,7 +524,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeBindValue(m, at)
 	case TKit:
 		return d.decodeKit(m, at)
-	case TShow, TTemporary, TLazy:
+	case TShow, TTemporary, TLazy, TBindClass:
 		return d.decodeShow(m, at)
 	}
 	return nil
@@ -958,7 +959,7 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkBindValue(at, tk, sc)
 	case TKit:
 		return d.checkKit(at, tk, sc)
-	case TShow, TTemporary, TLazy:
+	case TShow, TTemporary, TLazy, TBindClass:
 		return d.checkShow(at, tk, sc)
 	}
 	return nil

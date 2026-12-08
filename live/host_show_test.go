@@ -137,3 +137,21 @@ func TestHostTemporarySentOnce(t *testing.T) {
 		t.Fatalf("another value is sent (%d bytes, %d when unchanged): %s", c.Bytes, same, c.HTML())
 	}
 }
+
+const classIR = `{"s":["<p","></p>"],"d":[{"t":"bclass","parts":[{"lit":"a b"},{"lit":" sel","if":{"p":["warm"]}}],"on":{"on":{"op":"==","args":[{"sig":["tab"]},{"lit":"env"}]},"off":{"op":"!","args":[{"sig":["open"]}]}}}]}`
+
+// A class attribute with toggles reading signals carries the classes that
+// hold at render and the binding the browser follows; the element's other
+// classes are the server's.
+func TestHostClassBindsSignals(t *testing.T) {
+	c, _ := showClient(t, classIR, `"tab":{"kind":"signal","initial":"env"},"open":{"kind":"signal","initial":true},"warm":{"kind":"bool"}`, ``, hosttest.Behavior{
+		Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+			st["warm"] = true
+			return st, nil, nil
+		},
+	})
+	html := c.HTML()
+	if !strings.Contains(html, `class="a b on sel"`) || !strings.Contains(html, `data-vk-b-class="[&#34;class&#34;,{&#34;off&#34;:[&#34;!&#34;`) {
+		t.Fatalf("the class binding: %s", html)
+	}
+}

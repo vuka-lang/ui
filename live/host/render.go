@@ -225,6 +225,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.battr(d)
 	case TShow:
 		return r.show(d)
+	case TBindClass:
+		return r.bclass(d)
 	case TTemporary:
 		return r.temporary(d)
 	case TLazy:

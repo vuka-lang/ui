@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vuka-lang/ui/v2"
 )
@@ -18,6 +21,14 @@ import (
 //	show      {"t":"show", "x":<expr>, "as":"attr"|"el"}
 //	temporary {"t":"temporary", "of":<value-or-literal>, "tree":<tree>}
 //	lazy      {"t":"lazy", "when":<expr>, "tree":<tree>, "loading":<tree-or-null>, "each":true, "seen":true, "bare":true}
+//	bclass    {"t":"bclass", "parts":[<value-or-literal>…], "on":{"selected":<expr>}}
+//
+// A bclass node is an element's class attribute with class:name toggles
+// reading signals, between its start tag's attributes: the class list of
+// its parts (a cat's, whose parts may toggle on a condition of the
+// server's) with each name of "on" whose expression holds, and the
+// runtime's data-vk-b-class, which the browser follows as the signals
+// change, toggling the names and leaving the element's other classes be.
 //
 // A show node renders between a start tag's attributes: the show=
 // attribute's hidden and data-vk-v ("attr"), or <ui.Show>'s <vk-show>
@@ -45,6 +56,7 @@ const (
 	TShow      = "show"
 	TTemporary = "temporary"
 	TLazy      = "lazy"
+	TBindClass = "bclass"
 )
 
 // The forms of a show node (Dyn.As).
@@ -56,12 +68,32 @@ const (
 func init() {
 	nodeFields[TShow] = struct{ required, optional []string }{[]string{"t", "x"}, []string{"as"}}
 	nodeFields[TTemporary] = struct{ required, optional []string }{[]string{"t", "of", "tree"}, nil}
+	nodeFields[TBindClass] = struct{ required, optional []string }{[]string{"t", "parts", "on"}, nil}
 	nodeFields[TLazy] = struct{ required, optional []string }{[]string{"t", "when", "tree"}, []string{"loading", "each", "seen", "bare"}}
 }
 
 func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
 	var err error
 	switch d.T {
+	case TBindClass:
+		if d.Parts, err = decodeOperands(m["parts"], at+".parts"); err != nil {
+			return err
+		}
+		d.Classes = true
+		var on map[string]json.RawMessage
+		if err := json.Unmarshal(m["on"], &on); err != nil || len(on) == 0 {
+			return fmt.Errorf("%s.on: want an object of class names and expressions", at)
+		}
+		d.Toggles = make(map[string]*Expr, len(on))
+		for n, raw := range on {
+			if strings.TrimSpace(n) == "" || strings.ContainsAny(n, " \t\n\"'<>") {
+				return fmt.Errorf("%s.on: %q isn't a class's name", at, n)
+			}
+			if d.Toggles[n], err = decodeExpr(raw, at+".on."+n); err != nil {
+				return err
+			}
+		}
+		return nil
 	case TShow:
 		d.As = ShowAttr
 		if a, ok := m["as"]; ok {
@@ -101,6 +133,21 @@ func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
 
 func (d *Dyn) checkShow(at string, tk *tokenizer, sc *scope) error {
 	switch d.T {
+	case TBindClass:
+		if d.hc.kind != stInTag {
+			return fmt.Errorf("%s: a class binding renders between a start tag's attributes, not %s", at, tk.where())
+		}
+		for i, o := range d.Parts {
+			if err := checkOperand(o, fmt.Sprintf("%s.parts[%d]", at, i), sc); err != nil {
+				return err
+			}
+		}
+		for _, n := range slices.Sorted(maps.Keys(d.Toggles)) {
+			if err := checkExpr(d.Toggles[n], at+".on."+n, sc); err != nil {
+				return err
+			}
+		}
+		return nil
 	case TShow:
 		if d.hc.kind != stInTag {
 			return fmt.Errorf("%s: a show renders between a start tag's attributes, not %s", at, tk.where())
@@ -149,6 +196,42 @@ func exprSignals(x *Expr) bool {
 		}
 	}
 	return false
+}
+
+// bclass renders a class attribute with toggles reading signals, and the
+// binding the browser follows.
+func (r *renderer) bclass(d *Dyn) (any, error) {
+	list, err := r.catClasses(d)
+	if err != nil {
+		return nil, &RenderError{"class list", err}
+	}
+	on := map[string]bool{}
+	for _, n := range strings.Fields(list) {
+		on[n] = true
+	}
+	obj := map[string]any{}
+	for _, n := range slices.Sorted(maps.Keys(d.Toggles)) {
+		x, err := r.exprJSON(d.Toggles[n])
+		if err != nil {
+			return nil, &RenderError{"class " + n, err}
+		}
+		obj[n] = x
+		for _, w := range strings.Fields(n) {
+			on[w] = jsTruthy(r.eval(d.Toggles[n]))
+		}
+	}
+	names := make([]string, 0, len(on))
+	for n, ok := range on {
+		if ok {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	j, err := marshal([]any{"class", obj})
+	if err != nil {
+		return nil, &RenderError{"class binding", err}
+	}
+	return ` class="` + ui.EscapeText(strings.Join(names, " ")) + `" data-vk-b-class="` + ui.EscapeText(string(j)) + `"`, nil
 }
 
 // show renders a show node's attributes.
