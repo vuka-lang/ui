@@ -66,6 +66,7 @@ type HostComponent struct {
 	fb     *feedback               // the errors and old input its mount brought, until a form is submitted
 	hforms map[string]*ui.HostForm // its form fields' forms (form.go)
 	sig    map[string]*sigCell     // its synced signals' replicas (signalsync.go)
+	links  map[string]*sigLink     // the parent's signals its signal props are (signalprop.go)
 	ups    *Uploads                // its app's, for its upload fields (upload.go); nil: none kept
 
 	// change tracking (track.go): the version of each state field's value,
@@ -129,7 +130,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st), Base: base(ctx)})
+	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st), Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}

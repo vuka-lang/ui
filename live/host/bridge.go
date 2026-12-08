@@ -68,6 +68,10 @@ type MountRequest struct {
 	// (routes.go): what a link the host writes carries, as web.Route's
 	// does in a Go handler. "" at the root or without a request.
 	Base string `json:"base,omitempty"`
+	// Signals are the values of the signals its parent handed the
+	// instance (signalprop.go) that have been written, by prop; the
+	// others start at their initial values. The "signals" cap.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // MountResult is mount's result.

@@ -591,9 +591,14 @@ func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
 }
 
 func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
-	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on")
+	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on", "sig")
 	if err != nil {
 		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…}, or an operation {\"op\",\"args\"})", err)
+	}
+	if _, ok := m["sig"]; ok && m["op"] == nil {
+		// a signal handed on: a component's or an island's prop (signalprop.go)
+		x, err := decodeExpr(raw, at)
+		return Operand{X: x}, err
 	}
 	if c, ok := m["if"]; ok {
 		cond, err := decodeExpr(c, at+".if")

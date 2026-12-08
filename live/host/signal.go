@@ -491,8 +491,8 @@ func (sc *scope) signal(p Path, at, op string) error {
 		return nil
 	case sc.slots != nil:
 		return fmt.Errorf("%s: a layout reads no signal: layouts are stateless (%s is the page's)", at, p[0])
-	case sc.tpl != nil:
-		return fmt.Errorf("%s: template %s has no signals: a template component reads its params (pass the value from the page)", at, sc.tpl.Name)
+	case sc.tpl != nil && sc.fields[p[0]].Kind != KindSignal:
+		return fmt.Errorf("%s: template %s has no signal %s: a template component reads its params, and the signals its caller hands it (a param of kind signal)", at, sc.tpl.Name, p[0])
 	case sc.fields == nil:
 		return nil
 	}

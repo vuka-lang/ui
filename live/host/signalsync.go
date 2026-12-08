@@ -46,7 +46,18 @@ func (h *HostComponent) cell(name string) *sigCell {
 // written, by field; nil when none is.
 func (h *HostComponent) signalValues() map[string]any {
 	var out map[string]any
+	for name, l := range h.links {
+		if v, ok := l.written(); ok {
+			if out == nil {
+				out = map[string]any{}
+			}
+			out[name] = v
+		}
+	}
 	for name, c := range h.sig {
+		if h.links[name] != nil {
+			continue
+		}
 		if !c.has {
 			continue
 		}
@@ -105,8 +116,16 @@ func (h *HostComponent) takeSignals(writes map[string]any) (func(), error) {
 		return func() {}, nil
 	}
 	vals := make(map[string]any, len(writes))
+	owned := map[string]*sigLink{}
 	for _, name := range sortedNames(writes) {
 		f, ok := h.def.signals[name]
+		if l := h.links[name]; l != nil && ok {
+			if l.owner == nil || len(l.rest) != 0 {
+				return nil, fmt.Errorf("host: %s's result writes %s, a signal its parent passed that isn't a whole signal of an instance: the browser holds it alone", h.def.Name, name)
+			}
+			f, ok = l.owner.def.signals[l.field]
+			owned[name] = l
+		}
 		switch {
 		case !ok:
 			return nil, fmt.Errorf("host: %s's result writes signal %q, which its manifest doesn't declare", h.def.Name, name)
@@ -127,7 +146,11 @@ func (h *HostComponent) takeSignals(writes map[string]any) (func(), error) {
 	}
 	return func() {
 		for name, v := range vals {
-			c := h.cell(name)
+			owner, field := h, name
+			if l := owned[name]; l != nil {
+				owner, field = l.owner, l.field
+			}
+			c := owner.cell(field)
 			c.cur, c.has, c.ver, c.srv = v, true, track.Next(), true
 		}
 	}, nil
@@ -138,11 +161,7 @@ func (h *HostComponent) takeSignals(writes map[string]any) (func(), error) {
 func decodeSignal(f StateField, raw json.RawMessage) (any, error) {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil, err
-	}
-	v, err := Canon(v)
-	if err != nil {
-		return nil, err
+		return nil, err // json's own types: canonical already
 	}
 	if f.Initial != nil && v != nil && jsonType(f.Initial) != jsonType(v) {
 		return nil, fmt.Errorf("%s, not %s", jsonType(v), jsonType(f.Initial))
@@ -172,6 +191,9 @@ func (r *renderer) replica(name string) *sigCell {
 // replica's value when a write landed, else its initial value; a derived
 // signal's expression over those.
 func (r *renderer) sigValue(p Path) any {
+	if l := r.links[p[0]]; l != nil {
+		return l.value(p[1:])
+	}
 	f := r.sigs[p[0]]
 	var v any
 	switch {
@@ -205,6 +227,9 @@ func (r *renderer) signalKey(name string) string {
 // kind: "sy" (synced) and its version, "k" (kept), "sh" (shared), "w" (the
 // push of its notify event), and for a derived signal "x", its expression.
 func (r *renderer) ref(p Path) (map[string]any, error) {
+	if l := r.links[p[0]]; l != nil {
+		return l.ref(p[1:])
+	}
 	f := r.sigs[p[0]]
 	m := map[string]any{"s": r.signalKey(p[0])}
 	if f.from != nil {

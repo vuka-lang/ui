@@ -45,9 +45,9 @@ func (c *Component) checkEmbedded(at string) error {
 		}
 		if f.Prop {
 			switch f.Kind {
-			case KindString, KindInt, KindFloat, KindBool, KindAny:
+			case KindString, KindInt, KindFloat, KindBool, KindAny, KindSignal:
 			default:
-				return fmt.Errorf("%s.state.%s: a prop is a string, int, float, bool or any field, and this one is %s", at, name, f.Kind)
+				return fmt.Errorf("%s.state.%s: a prop is a string, int, float, bool, any or signal field, and this one is %s", at, name, f.Kind)
 			}
 		}
 	}
@@ -87,6 +87,9 @@ func (d *Dyn) checkLiveCall(at string, c *Component, names []string) error {
 		if !ok || !f.Prop {
 			return fmt.Errorf("%s.args: %s has no prop %q%s", at, c.Name, name, didYouMean(name, c.props()))
 		}
+		if f.Kind == KindSignal {
+			continue // the caller's signal, checked with the call's arguments
+		}
 		if o := d.Bind[name]; o.IsLit && o.Lit != nil && !litFits(f.Kind, o.Lit) {
 			return fmt.Errorf("%s.args.%s: %s, and %s's %s is a %s prop", at, name, jsonType(o.Lit), c.Name, name, f.Kind)
 		}
@@ -116,7 +119,16 @@ func (r *renderer) live(d *Dyn) (any, error) {
 		return nil, &RenderError{label, fmt.Errorf("no host bridge to run the component")}
 	}
 	props := make(map[string]any, len(d.Bind))
+	var links map[string]*sigLink
 	for name, o := range d.Bind {
+		if f := d.live.State[name]; f.Kind == KindSignal {
+			p, _ := sigArg(o)
+			if links == nil {
+				links = map[string]*sigLink{}
+			}
+			links[name] = r.linkTo(p)
+			continue
+		}
 		v, err := Canon(r.operand(o))
 		if err != nil {
 			return nil, &RenderError{label, fmt.Errorf("prop %s: %w", name, err)}
@@ -145,7 +157,7 @@ func (r *renderer) live(d *Dyn) (any, error) {
 		}
 	}
 	h := New(d.live, r.bridge)
-	h.props, h.state = props, copyMap(props)
+	h.props, h.state, h.links = props, copyMap(props), links
 	if r.host != nil {
 		h.pres, h.ups = r.host.pres, r.host.ups
 	}
@@ -176,6 +188,9 @@ func (h *HostComponent) TagName() string {
 // from the last it took, they are written over the instance's state.
 func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 	f, ok := from.(*HostComponent)
+	if ok {
+		h.links = f.links // the parent's signals, as of its latest render
+	}
 	if !ok || reflect.DeepEqual(h.props, f.props) {
 		return false
 	}
