@@ -238,6 +238,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.show(d)
 	case TBindClass:
 		return r.bclass(d)
+	case TScope:
+		return r.scope(d)
 	case TTemporary:
 		return r.temporary(d)
 	case TLazy:

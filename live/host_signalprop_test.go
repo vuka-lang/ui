@@ -270,3 +270,44 @@ func TestHostKeyedInfoRefusesSignalWrites(t *testing.T) {
 		t.Fatalf("a keyed info wrote a signal: %v", err)
 	}
 }
+
+// A template with a script is found by its name on its root, with its
+// signals by name: the browser's ctx.state(name).
+func TestHostScopeNode(t *testing.T) {
+	m := strings.Replace(propManifest,
+		`"ir":{"s":["<dialog class=\"modal\"","><button class=\"x\"",">x</button></dialog>"],"d":[`,
+		`"ir":{"s":["<dialog class=\"modal\"","","><button class=\"x\"",">x</button></dialog>"],"d":[{"t":"scope","name":"components.Modal","states":["Show"]},`, 1)
+	mm, err := host.DecodeManifest([]byte(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(mm, hosttest.NewFake(map[string]hosttest.Behavior{"Page": {}, "components.Panel": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := c.HTML()
+	i := strings.Index(html, `<dialog class="modal" data-vk-s="components.Modal" data-vk-st="`)
+	if i < 0 {
+		t.Fatalf("no scope on the root: %s", html)
+	}
+	rest := html[i:]
+	rest = rest[:strings.Index(rest, ">")]
+	for _, want := range []string{"&#34;show&#34;:{", "&#34;sy&#34;:1", "&#34;s&#34;:&#34;c1:open:1&#34;"} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("no %s in %s", want, rest)
+		}
+	}
+	bad := strings.Replace(m, `"states":["Show"]`, `"states":["Nope"]`, 1)
+	if _, err := host.DecodeManifest([]byte(bad)); err == nil || !strings.Contains(err.Error(), "Nope") {
+		t.Fatalf("a scope naming no signal: %v", err)
+	}
+}

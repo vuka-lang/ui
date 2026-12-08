@@ -140,6 +140,7 @@ type Dyn struct {
 	// a lazy region's (show.go): shown again each time, waits to be seen,
 	// leaves showing to the element around it
 	Toggles map[string]*Expr `json:"-"` // a bclass's toggles
+	Names   []string         `json:"-"` // a scope's states
 	Each    bool             `json:"-"`
 	Seen    bool             `json:"-"`
 	Bare    bool             `json:"-"`
@@ -537,7 +538,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeBindValue(m, at)
 	case TKit:
 		return d.decodeKit(m, at)
-	case TShow, TTemporary, TLazy, TBindClass:
+	case TShow, TTemporary, TLazy, TBindClass, TScope:
 		return d.decodeShow(m, at)
 	case TFwdEl:
 		return d.decodeFwdEl(m, at)
@@ -989,7 +990,7 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkBindValue(at, tk, sc)
 	case TKit:
 		return d.checkKit(at, tk, sc)
-	case TShow, TTemporary, TLazy, TBindClass:
+	case TShow, TTemporary, TLazy, TBindClass, TScope:
 		return d.checkShow(at, tk, sc)
 	case TFwdEl:
 		return d.checkFwdEl(at, tk, sc)
