@@ -43,7 +43,10 @@ func propClient(t *testing.T) (*livetest.Client, *hosttest.Fake) {
 	f := hosttest.NewFake(map[string]hosttest.Behavior{
 		"Page": {Mount: func(st map[string]any, _ string) (map[string]any, []string, error) { st["n"] = 0; return st, nil, nil }},
 		"components.Panel": {
-			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) { st["closed"] = 0; return st, nil, nil },
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				st["closed"] = 0
+				return st, nil, nil
+			},
 			Results: map[string]func(map[string]any, []any) (host.StateResult, error){
 				"Close": func(st map[string]any, _ []any) (host.StateResult, error) {
 					st["closed"] = hosttest.Num(st["closed"]) + 1
@@ -133,10 +136,10 @@ func initHandlerOf(html, event string) string {
 
 func TestHostSignalParamErrors(t *testing.T) {
 	bad := map[string]struct{ args, want string }{
-		"a value":     {`{"Show":{"lit":true}}`, "takes the caller's signal"},
-		"a path":      {`{"Show":{"p":["n"]}}`, "takes the caller's signal"},
-		"not a sig":   {`{"Show":{"sig":["n"]}}`, "isn't a signal"},
-		"missing":     {`{}`, `missing components.Modal's param "Show"`},
+		"a value":      {`{"Show":{"lit":true}}`, "takes the caller's signal"},
+		"a path":       {`{"Show":{"p":["n"]}}`, "takes the caller's signal"},
+		"not a sig":    {`{"Show":{"sig":["n"]}}`, "isn't a signal"},
+		"missing":      {`{}`, `missing components.Modal's param "Show"`},
 		"an operation": {`{"Show":{"op":"!","args":[{"sig":["open"]}]}}`, "takes the caller's signal"},
 	}
 	for name, tc := range bad {
