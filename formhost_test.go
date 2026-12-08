@@ -88,3 +88,42 @@ func TestHostFormValues(t *testing.T) {
 		}
 	}
 }
+
+// A date field's value is text: the day, or the day and the time of day to
+// the minute; empty is null when optional, and the control is a date's.
+func TestHostFormDates(t *testing.T) {
+	ht, err := ui.NewHostFormType(ui.HostFormSpec{Type: "Booking", Fields: []ui.HostFormField{
+		{Name: "day", Kind: "date", Widget: "date"},
+		{Name: "starts", Kind: "date", Optional: true, Widget: "datetime-local"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ui.NewHostForm(ht)
+	if got := f.Values(); got["day"] != nil || got["starts"] != nil {
+		t.Fatalf("empty values %#v", got)
+	}
+	if err := f.Set(map[string]any{"day": "2026-12-08", "starts": "2026-12-08T14:30:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Values(); got["day"] != "2026-12-08" || got["starts"] != "2026-12-08T14:30" {
+		t.Fatalf("values %#v", got)
+	}
+	if err := f.Set(map[string]any{"day": "next tuesday"}); err == nil || !strings.Contains(err.Error(), "isn't a date") {
+		t.Fatalf("a bad date: %v", err)
+	}
+	if err := f.Set(map[string]any{"starts": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Values(); got["starts"] != nil {
+		t.Fatalf("a date set to null: %#v", got)
+	}
+	var b strings.Builder
+	form := ui.Form{For: f.For()}
+	if err := form.Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if html := b.String(); !strings.Contains(html, `type="date"`) || !strings.Contains(html, `type="datetime-local"`) {
+		t.Fatalf("the date controls:\n%s", html)
+	}
+}

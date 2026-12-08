@@ -120,3 +120,147 @@ func (f *Fake) Choices(_ context.Context, req host.ChoicesRequest) (host.Choices
 	}
 	return host.ChoicesResult{Choices: cs}, nil
 }
+
+// CheckManifest is the manifest of the test app with a form the host
+// checks: Check at /check renders its form login (an email checked by the
+// host once its rules pass, a password, and the form's own check) with
+// <ui.Form for={login} onSubmit={save}/>.
+const CheckManifest = `{
+  "v": 0,
+  "name": "checks",
+  "routes": [{"path": "/check", "component": "Check"}],
+  "components": [{
+    "name": "Check",
+    "ir": {
+      "s": ["<main>", "<p class=\"count\">", "</p></main>"],
+      "d": [
+        {"t": "kit", "component": "ui.Form", "props": {"for": {"p": ["login"]}, "onSubmit": {"event": "save"}}},
+        {"t": "v", "p": ["count"], "esc": "text"}
+      ]
+    },
+    "state": {
+      "count": {"kind": "int"},
+      "login": {"kind": "form", "form": {"type": "Login", "clean": true, "fields": [
+        {"name": "email", "kind": "string", "validate": "email", "clean": true},
+        {"name": "password", "kind": "string", "widget": "password"}
+      ]}}
+    },
+    "events": ["save"]
+  }]
+}`
+
+// CheckApp is the decoded CheckManifest.
+func CheckApp() *host.Manifest {
+	m, err := host.DecodeManifest([]byte(CheckManifest))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// CheckBehaviors are CheckManifest's component as its host runs it: the
+// email's check refuses taken@example.com, and, while the visitor types,
+// passes without asking the outside world; the form's check refuses a
+// password equal to the email, at the password, and the word "admin" for
+// both, in the form's summary. save counts a login.
+func CheckBehaviors() map[string]Behavior {
+	return map[string]Behavior{"Check": {
+		Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+			st["count"] = 0
+			return st, nil, nil
+		},
+		Events: map[string]func(map[string]any, []any) (map[string]any, error){
+			"save": func(st map[string]any, _ []any) (map[string]any, error) {
+				n, _ := st["count"].(float64)
+				st["count"] = n + 1
+				return st, nil
+			},
+		},
+		Clean: func(_ map[string]any, form, field string, values map[string]any, live bool) (map[string][]string, error) {
+			email, _ := values["email"].(string)
+			password, _ := values["password"].(string)
+			switch field {
+			case "email":
+				if !live && email == "taken@example.com" {
+					return map[string][]string{"email": {"That email address is already registered"}}, nil
+				}
+			case "":
+				switch {
+				case password != "" && password == email:
+					return map[string][]string{"password": {"Choose a password that isn't your email"}}, nil
+				case password == "admin":
+					return map[string][]string{"": {"The word admin is no password"}}, nil
+				}
+			}
+			return nil, nil
+		},
+	}}
+}
+
+var _ host.CleanBridge = (*Fake)(nil)
+
+// Clean answers the clean call with the behavior's Clean.
+func (f *Fake) Clean(_ context.Context, req host.CleanRequest) (host.CleanResult, error) {
+	f.record(Call{Method: "clean", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Form + "." + req.Field, Data: req.Values})
+	b, err := f.behavior(req.Component)
+	if err != nil {
+		return host.CleanResult{}, err
+	}
+	if b.Clean == nil {
+		return host.CleanResult{}, &host.Error{Code: "unknown_method", Message: "no clean for " + req.Form + "." + req.Field}
+	}
+	errs, err := b.Clean(copyState(req.State), req.Form, req.Field, req.Values, req.Live)
+	if err != nil {
+		return host.CleanResult{}, &host.Error{Code: "handler_failed", Message: err.Error()}
+	}
+	return host.CleanResult{Errors: errs}, nil
+}
+
+// OwnMarkupManifest is the manifest of the test app whose form lays itself
+// out: Own at /own renders its form login with <form for={login}
+// onSubmit={save} class="stack">, a label, the error, the control, a
+// select and a textarea of fields, and the summary where the markup puts
+// it.
+const OwnMarkupManifest = `{
+  "v": 0,
+  "name": "own",
+  "routes": [{"path": "/own", "component": "Own"}],
+  "components": [{
+    "name": "Own",
+    "ir": {
+      "s": ["<main>", "</main>"],
+      "d": [
+        {"t": "kit", "component": "ui.FormElement",
+         "props": {"for": {"p": ["login"]}, "onSubmit": {"event": "save"}, "class": {"lit": "stack"}},
+         "attrs": [{"name": "aria-label", "value": {"lit": "Log in"}}],
+         "children": {"s": ["", "", "", "<div class=\"sum\">", "</div>", "", "", "<button>Go</button>"],
+          "d": [
+            {"t": "kit", "component": "ui.FormLabel", "props": {"for": {"p": ["login", "email"]}}},
+            {"t": "kit", "component": "ui.Error", "props": {"for": {"p": ["login", "email"]}}},
+            {"t": "kit", "component": "ui.FormControl", "props": {"for": {"p": ["login", "email"]}, "class": {"lit": "input"}}},
+            {"t": "kit", "component": "ui.Summary", "props": {}},
+            {"t": "kit", "component": "ui.FormControl", "props": {"for": {"p": ["login", "plan"]}, "tag": {"lit": "select"}}},
+            {"t": "kit", "component": "ui.FormControl", "props": {"for": {"p": ["login", "note"]}, "tag": {"lit": "textarea"}, "class": {"lit": "area"}}},
+            {"t": "kit", "component": "ui.Choices", "props": {"for": {"p": ["login", "plan"]}}}
+          ]}}
+      ]
+    },
+    "state": {
+      "login": {"kind": "form", "form": {"type": "Login", "fields": [
+        {"name": "email", "kind": "string", "validate": "email"},
+        {"name": "plan", "kind": "string", "choices": [{"value": "free", "label": "Free"}, {"value": "pro", "label": "Pro"}]},
+        {"name": "note", "kind": "string", "optional": true}
+      ]}}
+    },
+    "events": ["save"]
+  }]
+}`
+
+// OwnMarkupApp is the decoded OwnMarkupManifest.
+func OwnMarkupApp() *host.Manifest {
+	m, err := host.DecodeManifest([]byte(OwnMarkupManifest))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}

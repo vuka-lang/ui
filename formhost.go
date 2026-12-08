@@ -36,6 +36,9 @@ import (
 type HostFormSpec struct {
 	Type   string
 	Fields []HostFormField
+	// Clean has the form's own check asked of HostForm's Clean func, after
+	// every field's: a Go form's Clean method, which may name any field.
+	Clean bool
 }
 
 // HostFormField is one field of a host form.
@@ -43,8 +46,10 @@ type HostFormField struct {
 	// Name is the field's path in the form, its controls' name and the key
 	// of its value: letters, digits and _, from a letter.
 	Name string
-	// Kind is its value's: "string", "int", "float", "bool" or "list" (a
-	// list of strings: a checkbox per choice, or a multiple select).
+	// Kind is its value's: "string", "int", "float", "bool", "list" (a
+	// list of strings: a checkbox per choice, or a multiple select) or
+	// "date" (a time as text: "2026-12-08", "2026-12-08T14:30" or an
+	// RFC 3339 time; its widget "date", "datetime-local" or "time").
 	Kind string
 	// Optional lets a string, int or float field stay empty: its value is
 	// then null. A plain one must be filled, as a FormFor's plain field.
@@ -61,10 +66,13 @@ type HostFormField struct {
 	// choices follow another field's (Depends names those).
 	Dynamic bool
 	Depends []string
+	// Clean has the field checked by HostForm's Clean func once its rules
+	// passed: a Go form's Clean<Field> method.
+	Clean bool
 }
 
 // HostKinds are the kinds a host form's field takes.
-var HostKinds = []string{"string", "int", "float", "bool", "list"}
+var HostKinds = []string{"string", "int", "float", "bool", "list", "date"}
 
 // HostFormType is a host form's declaration, checked and built: the
 // struct type its instances are (NewHostForm).
@@ -215,6 +223,15 @@ func (ht *HostFormType) build() (*formType, error) {
 				f.input = "select"
 			}
 		}
+		if decl.Clean {
+			m := hostCleanMethod(t, decl.Name, decl.Name)
+			ft.cleans[f.path] = m
+			ft.own[m] = true
+		}
+	}
+	if ht.spec.Clean {
+		ft.clean = hostCleanMethod(t, "", "")
+		ft.own[ft.clean] = true
 	}
 	return ft, nil
 }
@@ -247,6 +264,61 @@ func hostChoicesMethod(t reflect.Type, name string) *vuka.Method {
 		return []reflect.Value{reflect.ValueOf(opts), reflect.ValueOf(&err).Elem()}
 	})
 	return &vuka.Method{Method: reflect.Method{Name: hostGoName(name) + "Choices", Type: fnType, Func: fn}, Decl: fn}
+}
+
+// hostCleanMethod is the Clean<Field> method of a host form's field (the
+// form's own Clean for field ""): it asks the form's Clean func, with the
+// form's values, and answers what the host reported as the form's errors:
+// a field's message at its path, "" at the form's own.
+func hostCleanMethod(t reflect.Type, field, path string) *vuka.Method {
+	fnType := reflect.FuncOf([]reflect.Type{reflect.PointerTo(t), reflect.TypeFor[context.Context]()},
+		[]reflect.Type{reflect.TypeFor[error]()}, false)
+	name := "Clean"
+	if field != "" {
+		name += hostGoName(field)
+	}
+	fn := reflect.MakeFunc(fnType, func(in []reflect.Value) []reflect.Value {
+		form := in[0].Elem()
+		ctx := in[1].Interface().(context.Context)
+		hf, _ := form.Field(hostRefField).Interface().(*HostForm)
+		var err error
+		if hf == nil || hf.Clean == nil {
+			err = fmt.Errorf("the host form asks the host to check it, and nothing asks")
+		} else {
+			var errs map[string][]string
+			errs, err = hf.Clean(ctx, field, hostValues(form.Field(hostValueField), hf.ht), forms.Live(ctx))
+			if err == nil {
+				err = hostCleanErrors(errs, path)
+			}
+		}
+		return []reflect.Value{reflect.ValueOf(&err).Elem()}
+	})
+	return &vuka.Method{Method: reflect.Method{Name: name, Type: fnType, Func: fn}, Decl: fn}
+}
+
+// hostCleanErrors are a Clean answer's errors as the form's: a field's
+// messages at the field, the form's own under "". A field-level check's
+// errors without a field are its field's (path).
+func hostCleanErrors(errs map[string][]string, path string) error {
+	keys := make([]string, 0, len(errs))
+	for k := range errs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out forms.Errors
+	for _, k := range keys {
+		at := k
+		if k == "" {
+			at = path
+		}
+		for _, m := range errs[k] {
+			out = append(out, forms.Error{Key: m, Path: at})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // hostTag is the struct tag of a host form's field: its declaration as a
@@ -314,6 +386,11 @@ func hostKindType(kind string, optional bool) (reflect.Type, error) {
 			return nil, fmt.Errorf("a list is optional already: none chosen is []")
 		}
 		t = reflect.TypeFor[[]string]()
+	case "date":
+		t = timeType
+		if optional {
+			t = reflect.TypeFor[vuka.Option[time.Time]]()
+		}
 	default:
 		return nil, fmt.Errorf("kind %q, not one of %s", kind, strings.Join(HostKinds, ", "))
 	}
@@ -351,6 +428,16 @@ func hostGoName(name string) string {
 // Spec is the declaration the type was built from.
 func (ht *HostFormType) Spec() HostFormSpec { return ht.spec }
 
+// FieldNamed is the form's field of that name; nil when it has none.
+func (s HostFormSpec) FieldNamed(name string) *HostFormField {
+	for i := range s.Fields {
+		if s.Fields[i].Name == name {
+			return &s.Fields[i]
+		}
+	}
+	return nil
+}
+
 // Identity is the form's identity: its <form>'s id and its controls' ids'
 // first part ("signup").
 func (ht *HostFormType) Identity() string { return ht.ft.name }
@@ -363,6 +450,11 @@ type HostForm struct {
 	// Choices gives a dynamic field's choices (HostFormField.Dynamic),
 	// given the form's values: the host's answer.
 	Choices func(ctx context.Context, field string, values map[string]any) ([]Option, error)
+	// Clean checks a form as the host does: field "" is the form's own
+	// Clean, else the field's Clean<Field>, with the form's values and
+	// whether the visitor is still typing (forms.Live). It answers the
+	// errors by field ("" for the form's), none when the form passes.
+	Clean func(ctx context.Context, field string, values map[string]any, live bool) (map[string][]string, error)
 }
 
 // NewHostForm is a new instance of the form ht, its values empty.
@@ -406,6 +498,30 @@ func hostValues(v reflect.Value, ht *HostFormType) map[string]any {
 	return out
 }
 
+// hostTime is a date field's value as text: the day alone when it holds
+// no time of day, else to the minute, as a Go form's date control shows
+// it; null when empty.
+func hostTime(t time.Time) any {
+	switch {
+	case t.IsZero():
+		return nil
+	case t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0:
+		return t.Format(time.DateOnly)
+	}
+	return t.Format("2006-01-02T15:04")
+}
+
+var hostTimeLayouts = []string{time.DateOnly, "2006-01-02T15:04", "2006-01-02T15:04:05", time.RFC3339, "15:04"}
+
+func parseHostTime(s string) (time.Time, bool) {
+	for _, layout := range hostTimeLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func hostJSON(v reflect.Value) any {
 	switch {
 	case isOption(v.Type()):
@@ -414,6 +530,8 @@ func hostJSON(v reflect.Value) any {
 			return nil
 		}
 		return hostJSON(val)
+	case v.Type() == timeType:
+		return hostTime(v.Interface().(time.Time))
 	case v.Kind() == reflect.String:
 		return v.String()
 	case v.Kind() == reflect.Int64:
@@ -480,6 +598,22 @@ func setHostValue(dst reflect.Value, x any) error {
 	}
 	if x == nil {
 		dst.SetZero()
+		return nil
+	}
+	if dst.Type() == timeType {
+		s, ok := x.(string)
+		if !ok {
+			return fmt.Errorf("%s, not a date as text", hostJSONType(x))
+		}
+		if s == "" {
+			dst.SetZero()
+			return nil
+		}
+		t, ok := parseHostTime(s)
+		if !ok {
+			return fmt.Errorf("%q isn't a date: 2026-12-08, 2026-12-08T14:30 or an RFC 3339 time", s)
+		}
+		dst.Set(reflect.ValueOf(t))
 		return nil
 	}
 	switch dst.Kind() {
