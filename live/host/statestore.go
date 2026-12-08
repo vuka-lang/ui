@@ -89,7 +89,7 @@ func (e *stateLeak) Error() string {
 // record itself, for the most pages have one.
 type stateHolds struct {
 	first heldEntry
-	more  []heldEntry
+	more  *[]heldEntry // a pointer: few pages hold more than one
 }
 
 type heldEntry struct {
@@ -101,15 +101,20 @@ func (hs *stateHolds) drop(field string) {
 	if hs.first.e != nil && hs.first.field == field {
 		release(hs.first.e)
 		hs.first = heldEntry{}
-		if n := len(hs.more); n > 0 {
-			hs.first, hs.more = hs.more[n-1], hs.more[:n-1]
+		if hs.more != nil {
+			if n := len(*hs.more); n > 0 {
+				hs.first, *hs.more = (*hs.more)[n-1], (*hs.more)[:n-1]
+			}
 		}
 		return
 	}
-	for i, h := range hs.more {
+	if hs.more == nil {
+		return
+	}
+	for i, h := range *hs.more {
 		if h.field == field {
 			release(h.e)
-			hs.more = append(hs.more[:i], hs.more[i+1:]...)
+			*hs.more = append((*hs.more)[:i], (*hs.more)[i+1:]...)
 			return
 		}
 	}
@@ -120,7 +125,10 @@ func (hs *stateHolds) add(field string, e *stateEntry) {
 		hs.first = heldEntry{field, e}
 		return
 	}
-	hs.more = append(hs.more, heldEntry{field, e})
+	if hs.more == nil {
+		hs.more = new([]heldEntry)
+	}
+	*hs.more = append(*hs.more, heldEntry{field, e})
 }
 
 func releaseHolds(hs *stateHolds) {
@@ -128,8 +136,10 @@ func releaseHolds(hs *stateHolds) {
 		release(hs.first.e)
 		hs.first = heldEntry{}
 	}
-	for _, h := range hs.more {
-		release(h.e)
+	if hs.more != nil {
+		for _, h := range *hs.more {
+			release(h.e)
+		}
 	}
 	hs.more = nil
 }

@@ -66,7 +66,15 @@ func (s *Session) treeUpdates() ([]TreeUpdate, error) {
 func (s *Session) Trim() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.trees || s.closed || s.undiffed {
+	if s.closed {
+		return
+	}
+	for _, in := range s.byID {
+		if k, ok := in.comp.(interface{ TrimKept() }); ok {
+			k.TrimKept()
+		}
+	}
+	if !s.trees || s.undiffed {
 		return
 	}
 	for _, in := range s.byID {
