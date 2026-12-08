@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vuka-lang/ui/v2"
@@ -112,7 +113,7 @@ func (c *Component) trackTree(t *Tree, path string) {
 		case TKit:
 			keep = true
 		}
-		if !keep || !c.guardable(d.Deps) {
+		if !keep || !c.guardable(d.Deps) || readsBeyondDeps(d) {
 			continue
 		}
 		h := fnv.New64a()
@@ -162,11 +163,14 @@ func plainBody(t *Tree) bool {
 	return true
 }
 
+// versionSeq numbers the versions of every instance's fields: none is another's.
+var versionSeq atomic.Uint64
+
 // versionOf is the version of a state field's value: a number no other
 // value of the field had.
 func (h *HostComponent) versionOf(field string) uint64 {
-	if i, ok := h.def.fieldPos[field]; ok && i < len(h.ver) {
-		return h.ver[i]
+	if i, ok := h.def.fieldPos[field]; ok && i < len(h.cells) {
+		return h.cells[i].ver
 	}
 	return 0
 }
@@ -176,11 +180,8 @@ func (h *HostComponent) bump(field string) {
 	if !ok {
 		return
 	}
-	if h.ver == nil {
-		h.ver = make([]uint64, len(h.def.fieldPos))
-	}
-	h.seq++
-	h.ver[i] = h.seq
+	h.cellsOf()
+	h.cells[i].ver = versionSeq.Add(1)
 }
 
 // setState makes next the instance's state. A field whose value is equal to
@@ -594,4 +595,44 @@ func listLen(v any) int {
 		return 0
 	}
 	return keepMinItems // not a list the engine can count: kept as before
+}
+
+// readsBeyondDeps reports whether a node holds one the compiler's deps can't
+// speak for: a slot's content reads the caller's names in the caller's scope,
+// a component's slot and an action it forwards read what its caller handed it.
+// Such a node is never kept by the versions of fields, whatever it names.
+func readsBeyondDeps(d *Dyn) bool {
+	switch d.T {
+	case TCSlot, TAct:
+		return true
+	case TCall:
+		for _, o := range d.Bind {
+			if o.X != nil && exprHasSlot(o.X) {
+				return true
+			}
+		}
+	}
+	for _, t := range []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Fallback, d.Error} {
+		if t == nil {
+			continue
+		}
+		for i := range t.D {
+			if readsBeyondDeps(&t.D[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func exprHasSlot(x *Expr) bool {
+	if x.Slot != nil {
+		return true
+	}
+	for i := range x.Args {
+		if exprHasSlot(&x.Args[i]) {
+			return true
+		}
+	}
+	return false
 }

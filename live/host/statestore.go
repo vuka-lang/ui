@@ -4,7 +4,6 @@ import (
 	"hash/maphash"
 	"math"
 	"os"
-	"runtime"
 	"sync"
 )
 
@@ -20,8 +19,7 @@ import (
 // collision costs a second entry. Every entry counts its holders, an instance
 // holding one for each field it has of it, and leaves the table when the last
 // lets go: an instance lets go of a value it replaces and of all it holds at
-// Unmount, and the collector backs that up for one dropped without (a page
-// put to sleep).
+// Unmount, and when its mount fails or its page goes to sleep.
 
 // ShareState is whether instances hold their large state values once per
 // process. VUKA_LIVE_SHARE=off turns it off, as it does for render trees.
@@ -87,8 +85,12 @@ func (e *stateLeak) Error() string {
 	return "host: the state table holds values after every instance was let go"
 }
 
-// stateHolds are the entries an instance holds, by field.
-type stateHolds struct{ held []heldEntry }
+// stateHolds are the entries an instance holds, by field: the first in the
+// record itself, for the most pages have one.
+type stateHolds struct {
+	first heldEntry
+	more  []heldEntry
+}
 
 type heldEntry struct {
 	field string
@@ -96,20 +98,40 @@ type heldEntry struct {
 }
 
 func (hs *stateHolds) drop(field string) {
-	for i, h := range hs.held {
+	if hs.first.e != nil && hs.first.field == field {
+		release(hs.first.e)
+		hs.first = heldEntry{}
+		if n := len(hs.more); n > 0 {
+			hs.first, hs.more = hs.more[n-1], hs.more[:n-1]
+		}
+		return
+	}
+	for i, h := range hs.more {
 		if h.field == field {
 			release(h.e)
-			hs.held = append(hs.held[:i], hs.held[i+1:]...)
+			hs.more = append(hs.more[:i], hs.more[i+1:]...)
 			return
 		}
 	}
 }
 
+func (hs *stateHolds) add(field string, e *stateEntry) {
+	if hs.first.e == nil {
+		hs.first = heldEntry{field, e}
+		return
+	}
+	hs.more = append(hs.more, heldEntry{field, e})
+}
+
 func releaseHolds(hs *stateHolds) {
-	for _, h := range hs.held {
+	if hs.first.e != nil {
+		release(hs.first.e)
+		hs.first = heldEntry{}
+	}
+	for _, h := range hs.more {
 		release(h.e)
 	}
-	hs.held = nil
+	hs.more = nil
 }
 
 // hold lets go of the value the instance held for field and holds v's entry
@@ -128,19 +150,16 @@ func (h *HostComponent) hold(field string, v any) any {
 	}
 	e := intern(hash, v)
 	if h.holds == nil {
-		hs := &stateHolds{}
-		h.holds = hs
-		runtime.AddCleanup(h, releaseHolds, hs)
+		h.holds = &stateHolds{}
 	}
-	hs := h.holds
-	hs.held = append(hs.held, heldEntry{field, e})
+	h.holds.add(field, e)
 	return e.v
 }
 
 // releaseState lets go of every value the instance holds.
 func (h *HostComponent) releaseState() {
-	if hs := h.holds; hs != nil {
-		releaseHolds(hs)
+	if h.holds != nil {
+		releaseHolds(h.holds)
 	}
 }
 

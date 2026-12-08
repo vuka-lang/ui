@@ -38,15 +38,13 @@ type HostComponent struct {
 	def      *Component
 	*hostApp                // the app's bridge, presence and uploads, shared by the instances of its tags
 	stm      map[string]any // its state as a map, while it is read or changed (st); nil when idle
-	vals     []any          // its state while idle, by position in def.fieldPos (compact)
+	cells    []cell         // its fields while idle, and the version of each, by position in def.fieldPos
 	session  string         // what the host knows the instance by
 	mounted  bool
+	compact_ bool // its state is in cells (st)
 	used     bool // an event, a message or a write came: what its renders kept is worth keeping
 
-	// change tracking (track.go): the version of each state field's value,
-	// the host's revision of the state, and the renders it has had
-	ver []uint64 // by position in def.fieldPos
-	seq uint64
+	// change tracking (track.go): the host's revision of the state
 	rev uint64
 
 	// r holds what few instances have: allocated when one is first written, so
@@ -112,15 +110,22 @@ var zeroRare hostRare
 // stateAbsent stands in vals for a field the state doesn't have.
 var stateAbsent any = new(struct{ absent byte })
 
-// st is the instance's state as a map: built from the compact form it keeps
-// while idle, and kept until the call or render under way compacts it again.
-// nil for an instance with no state yet.
+// cell is a state field: its value while the instance is idle, and the version
+// of that value (track.go).
+type cell struct {
+	v   any
+	ver uint64
+}
+
+// st is the instance's state as a map: built from the cells it keeps while
+// idle, and kept until the call or render under way compacts it again. nil for
+// an instance with no state yet.
 func (h *HostComponent) st() map[string]any {
-	if h.stm == nil && h.vals != nil {
-		m := make(map[string]any, len(h.vals))
+	if h.stm == nil && h.compact_ {
+		m := make(map[string]any, len(h.cells))
 		for name, i := range h.def.fieldPos {
-			if i < len(h.vals) && h.vals[i] != stateAbsent {
-				m[name] = h.vals[i]
+			if i < len(h.cells) && h.cells[i].v != stateAbsent {
+				m[name] = h.cells[i].v
 			}
 		}
 		h.stm = m
@@ -128,28 +133,37 @@ func (h *HostComponent) st() map[string]any {
 	return h.stm
 }
 
-// compact keeps the state as the slice its manifest's field order gives, and
+// compact keeps the state as the cells its manifest's field order gives, and
 // lets the map go: an idle page holds its fields, not a map of them. A state
 // with a name the manifest doesn't declare stays a map.
 func (h *HostComponent) compact() {
 	if h.stm == nil || h.def == nil || h.def.fieldPos == nil {
 		return
 	}
-	if len(h.vals) != len(h.def.fieldPos) {
-		h.vals = make([]any, len(h.def.fieldPos))
-	}
-	for i := range h.vals {
-		h.vals[i] = stateAbsent
+	h.cellsOf()
+	for i := range h.cells {
+		h.cells[i].v = stateAbsent
 	}
 	for k, v := range h.stm {
 		i, ok := h.def.fieldPos[k]
 		if !ok {
-			h.vals = nil
+			h.compact_ = false
 			return
 		}
-		h.vals[i] = v
+		h.cells[i].v = v
 	}
+	h.compact_ = true
 	h.stm = nil
+}
+
+// cellsOf makes the cells, each absent and at version 0.
+func (h *HostComponent) cellsOf() {
+	if len(h.cells) != len(h.def.fieldPos) {
+		h.cells = make([]cell, len(h.def.fieldPos))
+		for i := range h.cells {
+			h.cells[i].v = stateAbsent
+		}
+	}
 }
 
 // rr is the instance's rare fields to read: the zero ones when it has none.
@@ -205,6 +219,14 @@ func (h *HostComponent) State() map[string]any { return h.st() }
 func (h *HostComponent) LiveSchema(l *ui.LiveSchema) { l.Mount(h.mount) }
 
 func (h *HostComponent) mount(ctx context.Context) error {
+	err := h.mount0(ctx)
+	if err != nil {
+		h.releaseState() // an instance whose mount failed is never unmounted
+	}
+	return err
+}
+
+func (h *HostComponent) mount0(ctx context.Context) error {
 	if h.def == nil || h.bridge == nil {
 		return fmt.Errorf("host: a HostComponent is made by New, with its component and bridge")
 	}
@@ -495,7 +517,7 @@ func (h *HostComponent) accept(st map[string]any, changed []string, owned bool) 
 }
 
 func newSessionID() string {
-	var b [12]byte
+	var b [8]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
