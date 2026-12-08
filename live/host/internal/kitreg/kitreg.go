@@ -56,6 +56,15 @@ var Unavailable = map[string]string{
 	"ui.ModalOf":    "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>",
 	"ui.ConfirmBox": "a dialog the page opens with ui.JS.Call(ui.ConfirmBox{…}), a Go value: use <ui.Modal> and an event",
 	"ui.Notice":     "a toast the page opens with ui.JS.Call(ui.Notice{…}), a Go value: use <ui.Toast>",
+	"ui.Show":       "it follows browser state, which a host page doesn't have yet",
+	"ui.Lazy":       "it follows browser state, which a host page doesn't have yet",
+	"ui.Teleport":   "it follows browser state, which a host page doesn't have yet",
+	"ui.Temporary":  "it follows browser state, which a host page doesn't have yet",
+	"ui.ShowOnce":   "it follows browser state, which a host page doesn't have yet",
+	"ui.Choices":    "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Error":      "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Summary":    "it renders a Go form's errors: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Fieldset":   "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
 	"ui.FormFor":    "a Go form binds a Go struct: declare a form field (kind form) and render it with <ui.Form for={…}>",
 }
 
