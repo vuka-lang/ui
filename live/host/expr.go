@@ -650,6 +650,17 @@ func (r *renderer) exprNode(d *Dyn) (any, error) {
 		}
 		if sv, ok := v.(*slotVal); ok && d.Rebind {
 			sv.self = d.Name
+			// the markup funcs bound so far saw the name as it was declared:
+			// they see the func it is assigned now, so funcs call each other
+			for _, o := range r.vars {
+				if other, ok := o.item.(*slotVal); ok && other != sv {
+					for i := range other.r.vars {
+						if other.r.vars[i].name == d.Name {
+							other.r.vars[i].item = sv
+						}
+					}
+				}
+			}
 		}
 		if d.Rebind {
 			for i := len(r.vars) - 1; i >= 0; i-- {

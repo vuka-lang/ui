@@ -37,3 +37,17 @@ func TestSlotCallingItselfWithoutEndFails(t *testing.T) {
 		t.Fatalf("an endless markup func: %v", err)
 	}
 }
+
+// Funcs declared before either is assigned call each other.
+func TestSlotsCallEachOther(t *testing.T) {
+	ir := `{"s":["<p>","","","","","</p>"],"d":[
+		{"t":"let","name":"a","x":{"lit":null}},
+		{"t":"let","name":"b","x":{"lit":null}},
+		{"t":"let","name":"a","set":true,"x":{"slot":{"let":["n"],"tree":{"s":["<i>","","</i>"],"d":[{"t":"v","p":["n"],"esc":"text"},{"t":"if","c":{"op":"<","args":[{"p":["n"]},{"lit":3}]},"then":{"s":["",""],"d":[{"t":"cslot","p":["b"],"args":[{"op":"+","args":[{"p":["n"]},{"lit":1}]}]}]},"else":null}]}}}},
+		{"t":"let","name":"b","set":true,"x":{"slot":{"let":["n"],"tree":{"s":["<b>","","</b>"],"d":[{"t":"v","p":["n"],"esc":"text"},{"t":"if","c":{"op":"<","args":[{"p":["n"]},{"lit":3}]},"then":{"s":["",""],"d":[{"t":"cslot","p":["a"],"args":[{"op":"+","args":[{"p":["n"]},{"lit":1}]}]}]},"else":null}]}}}},
+		{"t":"cslot","p":["a"],"args":[{"lit":0}]}]}`
+	tr := renderPage(t, templatesManifest(ir, `[]`), `{"title":"T","items":[]}`)
+	if got, want := html(tr), `<p><i>0<b>1<i>2<b>3</b></i></b></i></p>`; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
