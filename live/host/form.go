@@ -543,7 +543,7 @@ func (r *renderer) formProp(comp string, kv KitValue) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if isFormTag(comp) {
+	if takesForm(comp) {
 		if field != "" {
 			return nil, fmt.Errorf("for={%s}: <ui.Form> takes the form, for={%s}", strings.Join(kv.Op.P, "."), kv.Op.P[0])
 		}
@@ -575,6 +575,10 @@ func (r *renderer) formHandler(name string, kv KitValue, form string) any {
 // <form for> element, <ui.FormElement>.
 func isFormTag(comp string) bool { return comp == "ui.Form" || comp == "ui.FormElement" }
 
+// takesForm reports whether a kit tag's for names the form itself: the form's
+// tags, and a control outside it (ui.FormBound).
+func takesForm(comp string) bool { return isFormTag(comp) || comp == "ui.FormBound" }
+
 // kindForm is the kit prop kind of a for={…} naming a host form or one of
 // its fields: ui.Form's, ui.Field's and the other controls' For.
 const kindForm = "form"
@@ -588,7 +592,7 @@ func checkFormProp(at, comp string, v KitValue, sc *scope) error {
 	}
 	p := v.Op.P
 	want := 2
-	if isFormTag(comp) {
+	if takesForm(comp) {
 		want = 1
 	}
 	if len(p) != want {
