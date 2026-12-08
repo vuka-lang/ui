@@ -310,10 +310,12 @@ func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
 		}
 		n, ok := exprOps[x.Op]
 		if !ok {
-			return nil, fmt.Errorf("%s.op: %q isn't one of the runtime's operations", at, x.Op)
+			if n, ok = serverOps[x.Op]; !ok {
+				return nil, fmt.Errorf("%s.op: %q isn't one of the runtime's operations", at, x.Op)
+			}
 		}
 		var args []json.RawMessage
-		if err := json.Unmarshal(m["args"], &args); err != nil || len(args) != n && !(x.Op == "can" && len(args) == 2) {
+		if err := json.Unmarshal(m["args"], &args); err != nil || n >= 0 && len(args) != n && !(x.Op == "can" && len(args) == 2) || x.Op == "object" && len(args)%2 != 0 {
 			if x.Op == "can" {
 				return nil, fmt.Errorf("%s.args: can takes a perm, or an ability and a record", at)
 			}
@@ -394,6 +396,8 @@ func checkExpr(x *Expr, at string, sc *scope) error {
 		return checkLink(x.Link, at, sc)
 	case x.Op == "can":
 		return fmt.Errorf("%s: ctx.can is the server's, and a signal binding is evaluated by the browser, which holds no identity: test it in an if around the binding", at)
+	case serverOps[x.Op] != 0:
+		return fmt.Errorf("%s: %s is the server's operation, and a signal binding is evaluated by the browser, which takes !, -, &&, ||, comparisons, + and len: compute the value on the server", at, x.Op)
 	case x.Op != "":
 		for i := range x.Args {
 			if err := checkExpr(&x.Args[i], fmt.Sprintf("%s.args[%d]", at, i), sc); err != nil {

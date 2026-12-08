@@ -133,7 +133,7 @@ func TestExprNodes(t *testing.T) {
 // Malformed expressions and attribute nodes are errors naming the node.
 func TestExprDecodeErrors(t *testing.T) {
 	for _, tc := range []struct{ ir, want string }{
-		{`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"*","args":[{"lit":1},{"lit":2}]},"esc":"text"}]}`, `ir.d[0] (expr).x.op: "*" isn't one of the runtime's operations`},
+		{`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"**","args":[{"lit":1},{"lit":2}]},"esc":"text"}]}`, `ir.d[0] (expr).x.op: "**" isn't one of the runtime's operations`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"op":"!","args":[]},"esc":"text"}]}`, `ir.d[0] (expr).x.args: ! takes 1 operands`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"p":["a"],"lit":1},"esc":"text"}]}`, `an expression has one of lit, p, sig, op`},
 		{`{"s":["<p>","</p>"],"d":[{"t":"expr","x":{"p":["a"]},"esc":"html"}]}`, `ir.d[0] (expr).esc: "html", not "text" or "attr"`},
