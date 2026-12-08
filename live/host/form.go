@@ -469,7 +469,7 @@ func (h *HostComponent) askClean(ctx context.Context, form, field string, values
 	if !ok {
 		return nil, fmt.Errorf("host: %s's form %s is checked by the host, and its host takes no clean call", h.def.Name, form)
 	}
-	res, err := cb.Clean(ctx, CleanRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Form: form, Field: field, Values: values, Live: live})
+	res, err := cb.Clean(ctx, CleanRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), Form: form, Field: field, Values: values, Live: live})
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +491,7 @@ func (h *HostComponent) askChoices(ctx context.Context, form, field string, valu
 	if !ok {
 		return nil, fmt.Errorf("host: %s's form %s asks the host for %s's choices, and its host takes no choices call", h.def.Name, form, field)
 	}
-	res, err := cb.Choices(ctx, ChoicesRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Form: form, Field: field, Values: values})
+	res, err := cb.Choices(ctx, ChoicesRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), Form: form, Field: field, Values: values})
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +672,7 @@ func (h *HostComponent) formEvent(ctx context.Context, form, event string, extra
 		defer h.ups.dropFiles(h.session)
 	}
 	args := append([]any{vals}, extra...)
-	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()}
+	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)
 	}

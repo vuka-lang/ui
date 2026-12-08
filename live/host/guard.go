@@ -161,7 +161,7 @@ func (a *App) GuardRoute(ctx context.Context, routePath, rawURL string) error {
 	if h.rr().urlErr != nil {
 		return h.rr().urlErr
 	}
-	st := h.state
+	st := h.st()
 	if st == nil {
 		st = map[string]any{}
 	}

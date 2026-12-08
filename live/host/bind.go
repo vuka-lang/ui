@@ -261,10 +261,10 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	if err != nil {
 		return &Error{Code: "invalid", Message: field + ": " + err.Error()}
 	}
-	if cur, ok := h.state[field]; ok && equalJSON(cur, v) || !ok && v == nil {
+	if cur, ok := h.st()[field]; ok && equalJSON(cur, v) || !ok && v == nil {
 		return nil
 	}
-	st := maps.Clone(h.state)
+	st := maps.Clone(h.st())
 	if st == nil {
 		st = map[string]any{}
 	}

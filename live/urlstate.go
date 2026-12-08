@@ -203,6 +203,9 @@ func (s *Session) finishURL(e *urlEdit) {
 // render's props comparison missed.
 func (s *Session) fillURL(in *instance, n *ui.ComponentNode) bool {
 	if ub, ok := in.comp.(URLBinder); ok {
+		if nb, ok := in.comp.(interface{ BindsURL() bool }); ok && !nb.BindsURL() {
+			return false // it reads no part of the URL: the query isn't parsed for it
+		}
 		return ub.FillURL(s.ctx, s.query())
 	}
 	if in.comp == nil || ui.IsIsland(in.typ) || !ui.HasURLFields(in.comp) {

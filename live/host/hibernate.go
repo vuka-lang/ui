@@ -62,7 +62,7 @@ func (h *HostComponent) HibernateState() ([]byte, func(), bool) {
 	if h.keepsEngineState() {
 		return nil, nil, false
 	}
-	rec := hibernated{Session: h.session, State: h.state, Seen: h.rr().seen, Topics: h.rr().topics, Live: h.rr().live}
+	rec := hibernated{Session: h.session, State: h.st(), Seen: h.rr().seen, Topics: h.rr().topics, Live: h.rr().live}
 	for name, c := range h.rr().sig {
 		if !c.has {
 			continue

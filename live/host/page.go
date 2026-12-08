@@ -417,7 +417,7 @@ func (h *HostComponent) pageValue() any {
 	}
 	st := map[string]any{}
 	for _, f := range h.def.urls {
-		if v, ok := h.state[f.field]; ok {
+		if v, ok := h.st()[f.field]; ok {
 			st[f.field] = v
 		}
 	}
@@ -443,7 +443,7 @@ func (h *HostComponent) refreshPage(ctx context.Context) error {
 	var title string
 	var crumbs []ui.Crumb
 	ask := func(name string) (any, error) {
-		res, err := cb.Call(ctx, CallRequest{Self: true, Component: h.def.Name, State: h.state, Name: name})
+		res, err := cb.Call(ctx, CallRequest{Self: true, Component: h.def.Name, State: h.st(), Name: name})
 		if err != nil {
 			return nil, fmt.Errorf("host: %s.%s: %w", h.def.Name, name, err)
 		}

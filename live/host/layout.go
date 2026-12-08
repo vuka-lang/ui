@@ -369,7 +369,7 @@ func (n liveNest) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		l := n.ls[i]
 		h := New(l.comp, n.bridge)
 		rw := h.rw()
-		rw.props, h.state, rw.content = map[string]any{}, map[string]any{}, t
+		rw.props, h.stm, rw.content = map[string]any{}, map[string]any{}, t
 		var key any = l.Name
 		if i < len(n.keys) && n.keys[i] != nil {
 			key = n.keys[i]

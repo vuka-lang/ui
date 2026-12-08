@@ -170,7 +170,7 @@ func (r *renderer) live(d *Dyn) (any, error) {
 	}
 	h := New(d.live, r.bridge)
 	rw := h.rw()
-	rw.props, h.state, rw.links, rw.slots = props, copyMap(props), links, slots
+	rw.props, h.stm, rw.links, rw.slots = props, copyMap(props), links, slots
 	if d.Children != nil {
 		c, err := r.tree(d.Children)
 		if err != nil {
@@ -223,7 +223,7 @@ func (h *HostComponent) TakeProps(from ui.Stateful) bool {
 	}
 	h.rw().onlyContent = false
 	h.rw().props = f.rr().props
-	next := maps.Clone(h.state)
+	next := maps.Clone(h.st())
 	if next == nil {
 		next = map[string]any{}
 	}
@@ -249,7 +249,7 @@ func (h *HostComponent) UpdateProps(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), URL: u, Params: map[string]string{}, Base: base(ctx), Signals: h.signalValues()})
+	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), URL: u, Params: map[string]string{}, Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}

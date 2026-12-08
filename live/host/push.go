@@ -306,10 +306,10 @@ func (h *HostComponent) EventResultByName(name string) live.EventResultFunc {
 			return nil, err
 		}
 		p := h.rr().pushed
-		h.rw().pushed = nil
 		if p == nil {
 			return nil, nil
 		}
+		h.rw().pushed = nil
 		return p.result, nil
 	}
 }

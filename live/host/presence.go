@@ -296,7 +296,7 @@ func (h *HostComponent) presenceTopics() map[string]string {
 		topic := ""
 		if f.Topic.Const != nil {
 			topic = *f.Topic.Const
-		} else if s, err := text(lookup(h.state, f.Topic.Path)); err == nil {
+		} else if s, err := text(lookup(h.st(), f.Topic.Path)); err == nil {
 			topic = s
 		}
 		if out == nil {

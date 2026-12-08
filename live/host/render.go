@@ -828,6 +828,9 @@ type node struct {
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	if n.of != nil {
+		defer n.of.compact() // what the render read goes back to the slice an idle page keeps
+	}
 	st := n.state
 	if n.of != nil && n.of.def != nil && n.of.def.HasForms() {
 		st = n.of.withForms(ctx, st) // its forms as they stand (form.go)
