@@ -71,19 +71,19 @@ func TestHostLiveLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := hostClient(t, app, "/")
-	if got := c.HTML(); !strings.Contains(got, `<b>0</b><p>one</p>`) {
+	if got := c.HTML(); !strings.Contains(got, "<b>0</b>") || !strings.Contains(got, "<p>one</p>") {
 		t.Fatalf("first render: %s", got)
 	}
 	if err := c.Click(".menu"); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.HTML(); !strings.Contains(got, `<b>1</b><p>one</p>`) {
+	if got := c.HTML(); !strings.Contains(got, "<b>1</b>") || !strings.Contains(got, "<p>one</p>") {
 		t.Fatalf("the layout's event: %s", got)
 	}
 	if err := c.Click(".go"); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.HTML(); !strings.Contains(got, `<b>1</b><p>two</p>`) {
+	if got := c.HTML(); !strings.Contains(got, "<b>1</b>") || !strings.Contains(got, "<p>two</p>") {
 		t.Fatalf("the page's event keeps the layout's state: %s", got)
 	}
 	if n := len(f.CallsOf("mount")); n != 2 {

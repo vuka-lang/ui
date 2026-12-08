@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strconv"
@@ -292,25 +293,9 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 
 // wrapLayouts renders page in ls, innermost first: each layout's tree,
 // its slot the tree inside it; got is the render's variables read so far.
-func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any, fail *error, bridge HostBridge, of *HostComponent) (*ui.Tree, error) {
+func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any, fail *error, bridge HostBridge) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
-		if ls[i].comp != nil {
-			if bridge == nil {
-				return nil, fmt.Errorf("layout %s: no host bridge to run its component", ls[i].Name)
-			}
-			h := New(ls[i].comp, bridge)
-			h.props, h.state, h.content = map[string]any{}, map[string]any{}, t
-			if of != nil {
-				h.pres, h.ups = of.pres, of.ups
-			}
-			out, err := ui.BuildTree(ctx, &ui.ComponentNode{Site: ls[i].site, Key: ls[i].Name, Props: h}, false)
-			if err != nil {
-				return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)
-			}
-			t = out
-			continue
-		}
 		r := &renderer{id: id, state: state, page: t, ctx: ctx, cvars: ls[i].vars, got: got, fail: fail, bridge: bridge}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
@@ -329,6 +314,68 @@ func (a *App) LayoutsOf(routePath string) []*Layout {
 		return nil
 	}
 	return r.layouts
+}
+
+// LiveLayoutsOf is the live layouts of the chain of the route whose path is
+// routePath, outermost first: the engine nests them around the page's tag
+// (NestLive), and Tag is of the stateless layouts alone. Nil for none.
+func (a *App) LiveLayoutsOf(routePath string) []*Layout {
+	r := a.route(routePath)
+	if r == nil {
+		return nil
+	}
+	return r.live
+}
+
+// NestLive is page inside the live layouts ls, outermost first: each an
+// instance of its component, its content the next one in, placed by its
+// name and the key keys[i] gives. A serving engine keys them by the
+// navigation each was first rendered on, and the page below by its own, so a
+// navigation to a page sharing the layouts keeps their instances (live.Route
+// Keep) and mounts the page afresh.
+func NestLive(ls []*Layout, bridge HostBridge, keys []any, page ui.Node) ui.Node {
+	if len(ls) == 0 {
+		return page
+	}
+	return liveNest{ls: ls, bridge: bridge, keys: keys, page: page}
+}
+
+type liveNest struct {
+	ls     []*Layout
+	bridge HostBridge
+	keys   []any
+	page   ui.Node
+}
+
+func (n liveNest) Render(ctx context.Context, w io.Writer) error {
+	t, err := n.RenderTree(ctx)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	t.HTML(&b, func(*strings.Builder, string) {})
+	_, err = io.WriteString(w, b.String())
+	return err
+}
+
+func (n liveNest) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	t, err := ui.BuildTree(ctx, n.page, false)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(n.ls) - 1; i >= 0; i-- {
+		l := n.ls[i]
+		h := New(l.comp, n.bridge)
+		h.props, h.state, h.content = map[string]any{}, map[string]any{}, t
+		var key any = l.Name
+		if i < len(n.keys) && n.keys[i] != nil {
+			key = n.keys[i]
+		}
+		if t, err = ui.BuildTree(ctx, &ui.ComponentNode{Site: l.site, Key: key, Props: h}, false); err != nil {
+			return nil, fmt.Errorf("layout %s: %w", l.Name, err)
+		}
+	}
+	return t, nil
 }
 
 // Tag is a new tag of the component of the route whose path is

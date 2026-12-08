@@ -858,14 +858,11 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	if n.of != nil {
 		b = n.of.bridge
 	}
-	return wrapLayouts(ctx, n.layouts, t, st, n.id, got, &fail, b, n.of)
+	return wrapLayouts(ctx, n.layouts, t, st, n.id, got, &fail, b)
 }
 
 func (n *node) RootTag() int {
 	if len(n.layouts) > 0 {
-		if n.layouts[0].IR == nil {
-			return 0 // a live layout's instance wraps the markup: no one element
-		}
 		return n.layouts[0].IR.rootTag
 	}
 	return n.t.rootTag
