@@ -58,3 +58,17 @@ func TestSlotsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A markup func is a let of a slot: called by a cslot of its name, with the
+// values it takes; a list literal is an argument of a list param.
+func TestMarkupFuncLet(t *testing.T) {
+	ir := `{"s":["<main>","","","</main>"],"d":[
+		{"t":"let","name":"card","x":{"slot":{"let":["p"],"tree":{"s":["<b>","</b>"],"d":[{"t":"v","p":["p"],"esc":"text"}]}}}},
+		{"t":"cslot","p":["card"],"args":[{"p":["title"]}]},
+		{"t":"call","component":"components.Grid","args":{"rows":{"lit":["x","y"]},"Columns":{"lit":null},"Footer":{"lit":null},"Row":{"p":["card"]}},"children":null}]}`
+	m := templatesManifest(ir, `[`+gridTemplate+`]`)
+	tr := renderPage(t, m, `{"title":"T"}`)
+	if got, want := html(tr), `<main><b>T</b><table><tr><b>x</b></tr><tr><b>y</b></tr><tr><i>none</i></tr></table></main>`; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}

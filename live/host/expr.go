@@ -248,6 +248,9 @@ func (d *Dyn) checkExprNode(at string, tk *tokenizer, sc *scope) error {
 		if d.Rebind && !sc.bound(d.Name) {
 			return fmt.Errorf("%s: %s is no name bound by a let or a loop", at, d.Name)
 		}
+		if err := checkSlotArgs(d.X, at+".x", *tk, sc); err != nil {
+			return err
+		}
 		return checkServerExpr(d.X, at+".x", sc)
 	case TAttr:
 		if d.hc.kind != stInTag {

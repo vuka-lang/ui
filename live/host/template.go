@@ -450,7 +450,7 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 			}
 			continue
 		}
-		if o.IsLit && o.Lit != nil && kind != ParamAny {
+		if o.IsLit && o.Lit != nil && kind != ParamAny && !litOfKind(o.Lit, kind) {
 			return fmt.Errorf("%s.args.%s: %s, and %s's %s is a %s param: a path or null", at, name, jsonType(o.Lit), t.Name, name, kind)
 		}
 	}
@@ -560,4 +560,16 @@ func (d *Dyn) signalParams(sc *scope) map[string]bool {
 		}
 	}
 	return out
+}
+
+// litOfKind reports whether a literal is a list or an object the param's
+// kind takes: a composite literal's JSON.
+func litOfKind(v any, kind ParamKind) bool {
+	switch v.(type) {
+	case []any:
+		return kind == ParamList
+	case map[string]any:
+		return kind == ParamObject
+	}
+	return false
 }
