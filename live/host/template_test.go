@@ -169,7 +169,7 @@ func TestTemplateManifestErrors(t *testing.T) {
 		{`{"s":["<p>","</p>"],"d":[{"t":"children"}]}`, `[]`, `children render in a template's tree, and this is a component's`},
 		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[],"children":false,"ir":{"s":["",""],"d":[{"t":"children"}]}}]`, `templates[0] (components.X).ir.d[0] (children): components.X renders its children, and declares none`},
 		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[],"children":false,"ir":{"s":["",""],"d":[{"t":"v","p":["a"],"esc":"text"}]}}]`, `path a: template components.X has no param "a"`},
-		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[{"name":"a","kind":"string"}],"children":false,"ir":{"s":[""],"d":[]}}]`, `params[0] (a): kind "string", not any, object or list`},
+		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[{"name":"a","kind":"string"}],"children":false,"ir":{"s":[""],"d":[]}}]`, `params[0] (a): kind "string", not any, object, list or signal`},
 		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[{"name":"children","kind":"any"}],"children":false,"ir":{"s":[""],"d":[]}}]`, `"children" isn't a param's name`},
 		{`{"s":[""],"d":[]}`, `[{"name":"components.X","params":[],"children":false,"ir":{"s":[""],"d":[]}},{"name":"components.X","params":[],"children":false,"ir":{"s":[""],"d":[]}}]`, `templates[1] (components.X): a second template named components.X`},
 		{`{"s":[""],"d":[]}`, `[{"name":"a..b","params":[],"children":false,"ir":{"s":[""],"d":[]}}]`, `name "a..b" isn't a component's`},
