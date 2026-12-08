@@ -66,6 +66,9 @@ type renderer struct {
 	got    map[string]any         // the variables the render read so far, by name: one map for the render's renderers
 	fail   *error                 // the render's deferred failure (a failed context call in development), shared by its renderers
 
+	fwd   ui.Fallthrough // what the call being rendered passes on (fwd.go)
+	child *fwdChild      // the child it gave its forward element
+
 	uploads map[string]uploadCtl // the upload fields' controls, by field (upload.go)
 	// the instance's streams, and the batch each stream node rendered,
 	// with the rows it read, for the rows node after it (streams.go)
@@ -199,6 +202,10 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.call(d)
 	case TKit:
 		return r.kit(d)
+	case TFwdEl:
+		return r.fwdEl(d)
+	case TSpread:
+		return r.spread(d)
 	case TChildren:
 		return r.children()
 	case TAwait:

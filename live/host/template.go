@@ -62,10 +62,13 @@ const (
 	ParamList   ParamKind = "list"
 	// ParamSignal is a signal of the caller's, handed on (signalprop.go).
 	ParamSignal ParamKind = "signal"
+	// ParamAttrs is a template's Attrs: what its call passes on, which
+	// its markup spreads on an element (fwd.go).
+	ParamAttrs ParamKind = "attrs"
 )
 
 func init() {
-	nodeFields[TCall] = struct{ required, optional []string }{[]string{"t", "component", "args"}, []string{"children", "key"}}
+	nodeFields[TCall] = struct{ required, optional []string }{[]string{"t", "component", "args"}, []string{"children", "key", "fwd", "fwdtag", "aschild"}}
 	nodeFields[TChildren] = struct{ required, optional []string }{[]string{"t"}, nil}
 }
 
@@ -97,6 +100,16 @@ func (d Dyn) marshalNode() ([]byte, error) {
 	if d.T == TKit && d.Kit != nil {
 		return d.Kit.marshal()
 	}
+	if d.T == TFwdEl {
+		return d.marshalFwdEl()
+	}
+	if d.T == TSpread {
+		return json.Marshal(struct {
+			T   string `json:"t"`
+			P   Path   `json:"p"`
+			Tag string `json:"tag"`
+		}{d.T, d.P, d.Tag})
+	}
 	if d.T == TIsland && d.Island != nil {
 		return d.Island.marshal(d.Children)
 	}
@@ -126,7 +139,10 @@ func (d Dyn) marshalNode() ([]byte, error) {
 		Args      map[string]Operand `json:"args"`
 		Children  *Tree              `json:"children"`
 		Key       *Operand           `json:"key,omitempty"`
-	}{d.T, d.Component, args, d.Children, d.CallKey})
+		Fwd       []FwdAttr          `json:"fwd,omitempty"`
+		FwdTag    string             `json:"fwdtag,omitempty"`
+		AsChild   any                `json:"aschild,omitempty"`
+	}{d.T, d.Component, args, d.Children, d.CallKey, d.Fwd, d.Tag, d.AsChild.marshal()})
 }
 
 // decodeCall reads a call's members, m, into d.
@@ -176,7 +192,7 @@ func (d *Dyn) decodeCall(m map[string]json.RawMessage, at string) error {
 		}
 		d.Children = t
 	}
-	return nil
+	return d.decodeCallFwd(m, at)
 }
 
 // checkChildren checks a children node where it stands: in text, in a
@@ -257,9 +273,9 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 				return nil, fmt.Errorf("%s: %s twice", pat, p.Name)
 			}
 			switch p.Kind {
-			case ParamAny, ParamObject, ParamList, ParamSignal:
+			case ParamAny, ParamObject, ParamList, ParamSignal, ParamAttrs:
 			default:
-				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list or signal", pat, p.Name, p.Kind)
+				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list, signal or attrs", pat, p.Name, p.Kind)
 			}
 			t.params[p.Name] = p.Kind
 		}
@@ -333,7 +349,7 @@ func walk(t *Tree, fn func(*Dyn)) {
 	for i := range t.D {
 		d := &t.D[i]
 		fn(d)
-		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Island.fallback()} {
+		for _, sub := range d.subTrees() {
 			walk(sub, fn)
 		}
 		if d.T == TKit {
@@ -385,6 +401,9 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 		if err := armBalanced(d.Children, at+".children", *tk, sc); err != nil {
 			return err
 		}
+	}
+	if err := d.checkCallFwd(at, sc); err != nil {
+		return err
 	}
 	if sc != nil && sc.uses != nil {
 		sc.uses.calls[d.Component] = true
@@ -453,8 +472,17 @@ func (r *renderer) call(d *Dyn) (any, error) {
 		}
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, links: r.links, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host, bridge: r.bridge}
-	inner := &renderer{id: r.id, state: args, links: links, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, bridge: r.bridge}
+	ft, child, err := r.callFwd(d)
+	if err != nil {
+		return nil, err
+	}
+	for name, kind := range d.tpl.params {
+		if kind == ParamAttrs {
+			args[name], ft = ft, nil
+		}
+	}
+	caller := &renderer{fwd: r.fwd, child: r.child, id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, links: r.links, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host, bridge: r.bridge}
+	inner := &renderer{fwd: ft, child: child, id: r.id, state: args, links: links, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, bridge: r.bridge}
 	return inner.tree(d.tpl.IR)
 }
 
