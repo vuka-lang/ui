@@ -148,7 +148,7 @@ func TestHostTrackKeepsFrames(t *testing.T) {
 		t.Run(fmt.Sprint("delta=", delta), func(t *testing.T) {
 			b := &tableHost{n: 40, delta: delta}
 			c, _ := trackClient(t, b)
-			if h := c.HTML(); !strings.Contains(h, `<tr><td>7</td><td>0</td><td><button data-vk-on-click="c1:Bump:7">`) {
+			if h := c.HTML(); !strings.Contains(h, `<tr data-vk-key="7"><td>7</td><td>0</td><td><button data-vk-on-click="c1:Bump:7">`) {
 				t.Fatalf("first render: %s", h)
 			}
 			// the title: the loop and the branch keep their frames (and the session,
@@ -162,7 +162,7 @@ func TestHostTrackKeepsFrames(t *testing.T) {
 			}
 			// a cell: the one item renders again, the others keep their frames
 			m = trackClick(t, c, "c1:Bump:7")
-			if !strings.Contains(c.HTML(), `<tr><td>7</td><td>1</td>`) || !strings.Contains(c.HTML(), `<tr><td>8</td><td>0</td>`) {
+			if !strings.Contains(c.HTML(), `<tr data-vk-key="7"><td>7</td><td>1</td>`) || !strings.Contains(c.HTML(), `<tr data-vk-key="8"><td>8</td><td>0</td>`) {
 				t.Fatalf("cell: %s", c.HTML())
 			}
 			if n := len(js(m)); n > 160 {

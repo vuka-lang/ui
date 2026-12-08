@@ -159,6 +159,7 @@ type Dyn struct {
 	BDeps []string `json:"-"`
 
 	guard *guardSite // the node kept across renders by its versions (track.go)
+	keyed *keyedItem // a keyed loop's item markup with its key written on its element (track.go)
 }
 
 // Path is a path into the component's state, or into a loop's item when
@@ -923,7 +924,11 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 			}
 			inner = &in
 		}
-		return armBalanced(d.Tree, at+".tree", *tk, inner)
+		if err := armBalanced(d.Tree, at+".tree", *tk, inner); err != nil {
+			return err
+		}
+		d.keyed = keyedItemOf(d)
+		return nil
 	case TSlot:
 		return checkSlot(at, d.hc, tk, sc)
 	case TCall:

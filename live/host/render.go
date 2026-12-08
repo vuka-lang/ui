@@ -260,7 +260,11 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
 	return r.loopFrames(d, items, keys, func(i int) (*ui.Tree, error) {
 		r.vars[len(r.vars)-1].item = items[i]
-		return r.tree(d.Tree)
+		t, err := r.tree(d.Tree)
+		if err == nil && keys != nil && d.keyed != nil {
+			t = d.keyed.withKey(t, lookup(items[i], d.Key))
+		}
+		return t, err
 	})
 }
 

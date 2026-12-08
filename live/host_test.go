@@ -414,9 +414,9 @@ func TestHostFeed(t *testing.T) {
 	add(2, "two")
 	add(3, "three", "z")
 	want := `<section data-vk-id="c1" class="feed"><h2>a</h2><ul>` +
-		`<li class="item"><span>one</span><i>x</i><i>y</i><button class="rm" data-vk-on-click="c1:Remove:1">x</button></li>` +
-		`<li class="item"><span>two</span><button class="rm" data-vk-on-click="c1:Remove:2">x</button></li>` +
-		`<li class="item"><span>three</span><i>z</i><button class="rm" data-vk-on-click="c1:Remove:3">x</button></li>` +
+		`<li data-vk-key="1" class="item"><span>one</span><i>x</i><i>y</i><button class="rm" data-vk-on-click="c1:Remove:1">x</button></li>` +
+		`<li data-vk-key="2" class="item"><span>two</span><button class="rm" data-vk-on-click="c1:Remove:2">x</button></li>` +
+		`<li data-vk-key="3" class="item"><span>three</span><i>z</i><button class="rm" data-vk-on-click="c1:Remove:3">x</button></li>` +
 		`</ul></section>`
 	if got := a1.HTML(); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)

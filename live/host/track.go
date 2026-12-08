@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/vuka-lang/ui/v2"
@@ -477,4 +478,48 @@ func (r *renderer) guarded(d *Dyn, render func() (any, error)) (any, error) {
 // component's own tree, at the top.
 func (r *renderer) canGuard() bool {
 	return r.host != nil && r.ctx != nil && r.depth == 0 && r.slot == nil && r.page == nil && len(r.vars) == 0
+}
+
+// keyedItem is a keyed loop's item markup as a Go page's is: the key of the
+// item written on its root element, data-vk-key, which the browser keeps each
+// row's element by as the list moves. The statics are the item's with its
+// root tag's name cut from the rest, so the key is the item's first dynamic.
+type keyedItem struct {
+	s  []string
+	fp uint64
+}
+
+// keyedItemOf is d's, nil for a loop without a key or whose item isn't one
+// element.
+func keyedItemOf(d *Dyn) *keyedItem {
+	rt := rootTag(d.Tree)
+	if d.Key == nil || rt == 0 || strings.Contains(d.Tree.S[0][:rt], "data-vk-key") {
+		return nil
+	}
+	s0 := d.Tree.S[0]
+	st := slices.Concat([]string{s0[:rt], s0[rt:]}, d.Tree.S[1:])
+	h := fnv.New64a()
+	h.Write([]byte("vuka host key\x00"))
+	for _, x := range st {
+		h.Write([]byte(strconv.Itoa(len(x))))
+		h.Write([]byte{0})
+		h.Write([]byte(x))
+	}
+	return &keyedItem{s: st, fp: h.Sum64()}
+}
+
+// withKey is item with its key written on its root element.
+func (k *keyedItem) withKey(item *ui.Tree, key any) *ui.Tree {
+	var txt string
+	switch x := normalNumber(key).(type) {
+	case string:
+		txt = x
+	case float64:
+		txt = strconv.FormatFloat(x, 'f', -1, 64)
+	default:
+		txt, _ = text(key)
+	}
+	dyn := make([]any, 0, len(item.Dyn)+1)
+	dyn = append(dyn, ` data-vk-key="`+ui.EscapeText(txt)+`"`)
+	return &ui.Tree{Key: k.fp, Statics: k.s, Dyn: append(dyn, item.Dyn...)}
 }
