@@ -110,10 +110,17 @@ func (m *Manifest) RouteVars(r Route) []string {
 	trees := []*treeUses{m.Components[i].uses}
 	for _, name := range r.Layouts {
 		j := slices.IndexFunc(m.Layouts, func(l *Layout) bool { return l != nil && l.Name == name })
-		if j < 0 || m.Layouts[j].uses == nil {
+		if j < 0 {
 			return nil
 		}
-		trees = append(trees, m.Layouts[j].uses)
+		u := m.Layouts[j].uses
+		if m.Layouts[j].comp != nil {
+			u = m.Layouts[j].comp.uses
+		}
+		if u == nil {
+			return nil
+		}
+		trees = append(trees, u)
 	}
 	tpls := map[string]*Template{}
 	for _, t := range m.Templates {

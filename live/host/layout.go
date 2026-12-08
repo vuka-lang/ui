@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vuka-lang/ui/v2"
@@ -34,6 +35,14 @@ import (
 type Layout struct {
 	Name string `json:"name"`
 	IR   *Tree  `json:"ir"`
+	// Component, when set, makes the layout live: the name of an embedded
+	// component that takes content ("children": true), whose instance wraps
+	// the page, with its own state and events. The layout has no IR then:
+	// the component's is its markup, and {children} the page.
+	Component string `json:"component,omitempty"`
+
+	comp *Component // its definition, once checked
+	site string     // the place its instance is kept by: one per layout
 
 	reads []string               // the state fields it reads, sorted (checkLayouts)
 	vars  map[string]*ContextVar // the manifest's (Manifest.Vars)
@@ -49,14 +58,22 @@ func decodeLayouts(raws []json.RawMessage) ([]*Layout, error) {
 	for i, rl := range raws {
 		at := fmt.Sprintf("layouts[%d]", i)
 		var l struct {
-			Name string          `json:"name"`
-			IR   json.RawMessage `json:"ir"`
+			Name      string          `json:"name"`
+			IR        json.RawMessage `json:"ir"`
+			Component string          `json:"component"`
 		}
 		if err := strict(rl, &l); err != nil {
 			return nil, fmt.Errorf("host: manifest: %s: %v", at, err)
 		}
 		if l.Name != "" {
 			at += " (" + l.Name + ")"
+		}
+		if l.Component != "" {
+			if len(l.IR) > 0 && !isNull(l.IR) {
+				return nil, fmt.Errorf("host: manifest: %s: a live layout (component) has no \"ir\": its component's is its markup", at)
+			}
+			out = append(out, &Layout{Name: l.Name, Component: l.Component})
+			continue
 		}
 		if len(l.IR) == 0 || isNull(l.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
@@ -93,6 +110,9 @@ func (m *Manifest) checkLayouts(tpls map[string]*Template) error {
 		}
 		byName[l.Name] = l
 		l.vars = m.vars
+		if l.Component != "" {
+			continue
+		}
 		if err := l.check(at, tpls); err != nil {
 			return fail("%v", err)
 		}
@@ -100,6 +120,29 @@ func (m *Manifest) checkLayouts(tpls map[string]*Template) error {
 	comps := map[string]*Component{}
 	for _, c := range m.Components {
 		comps[c.Name] = c
+	}
+	for i, l := range m.Layouts {
+		if l.Component == "" {
+			continue
+		}
+		at := fmt.Sprintf("layouts[%d] (%s)", i, l.Name)
+		c := comps[l.Component]
+		switch {
+		case c == nil:
+			return fail("%s: component %q isn't one the manifest declares", at, l.Component)
+		case !c.Embedded:
+			return fail("%s: component %s isn't embedded: a live layout's component is placed by the engine, never routed", at, c.Name)
+		case !c.Children:
+			return fail("%s: component %s takes no content (\"children\": true): a live layout wraps the page", at, c.Name)
+		}
+		for _, name := range c.props() {
+			return fail("%s: component %s has the prop %s: the engine places a layout, so it has no props", at, c.Name, name)
+		}
+		l.comp = c
+		liveSites.Lock()
+		liveSites.n++
+		l.site = "host-layout:" + l.Name + "#" + strconv.Itoa(liveSites.n)
+		liveSites.Unlock()
 	}
 	for i, r := range m.Routes {
 		at := fmt.Sprintf("routes[%d] (%s)", i, r.Path)
@@ -249,9 +292,25 @@ func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
 
 // wrapLayouts renders page in ls, innermost first: each layout's tree,
 // its slot the tree inside it; got is the render's variables read so far.
-func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any, fail *error, bridge HostBridge) (*ui.Tree, error) {
+func wrapLayouts(ctx context.Context, ls []*Layout, page *ui.Tree, state map[string]any, id string, got map[string]any, fail *error, bridge HostBridge, of *HostComponent) (*ui.Tree, error) {
 	t := page
 	for i := len(ls) - 1; i >= 0; i-- {
+		if ls[i].comp != nil {
+			if bridge == nil {
+				return nil, fmt.Errorf("layout %s: no host bridge to run its component", ls[i].Name)
+			}
+			h := New(ls[i].comp, bridge)
+			h.props, h.state, h.content = map[string]any{}, map[string]any{}, t
+			if of != nil {
+				h.pres, h.ups = of.pres, of.ups
+			}
+			out, err := ui.BuildTree(ctx, &ui.ComponentNode{Site: ls[i].site, Key: ls[i].Name, Props: h}, false)
+			if err != nil {
+				return nil, fmt.Errorf("layout %s: %w", ls[i].Name, err)
+			}
+			t = out
+			continue
+		}
 		r := &renderer{id: id, state: state, page: t, ctx: ctx, cvars: ls[i].vars, got: got, fail: fail, bridge: bridge}
 		out, err := r.tree(ls[i].IR)
 		if err != nil {
@@ -291,7 +350,7 @@ func (m *Manifest) layoutsOf(r Route) ([]*Layout, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("host: NewApp: route %s names layout %q, which the manifest doesn't declare", r.Path, name)
 		}
-		if m.Layouts[i].IR == nil || m.Layouts[i].IR.key == 0 {
+		if m.Layouts[i].comp == nil && (m.Layouts[i].IR == nil || m.Layouts[i].IR.key == 0) {
 			return nil, fmt.Errorf("host: NewApp: the manifest isn't checked: decode it with DecodeManifest, or call its Check")
 		}
 		out = append(out, m.Layouts[i])
