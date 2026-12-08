@@ -512,6 +512,17 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeCall(m, at)
 	case TCSlot:
 		return d.decodeCSlot(m, at)
+	case TAct:
+		var err error
+		if d.P, err = decodePath(m["p"], at+".p"); err != nil {
+			return err
+		}
+		if err := str("on", &d.On); err != nil {
+			return err
+		}
+		if !isDOMEvent(d.On) {
+			return fmt.Errorf("%s.on: %q isn't a DOM event's name", at, d.On)
+		}
 	case TAwait:
 		return d.decodeAwait(m, at)
 	case TExpr, TAttr, TStyle, TLet:
@@ -974,6 +985,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkChildren(at, tk, sc)
 	case TCSlot:
 		return d.checkCSlot(at, tk, sc)
+	case TAct:
+		return d.checkAct(at, tk, sc)
 	case TAwait:
 		return d.checkAwait(at, tk, sc)
 	case TExpr, TAttr, TStyle, TLet:

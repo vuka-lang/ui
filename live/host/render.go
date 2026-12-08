@@ -67,6 +67,7 @@ type renderer struct {
 	got    map[string]any         // the variables the render read so far, by name: one map for the render's renderers
 	fail   *error                 // the render's deferred failure (a failed context call in development), shared by its renderers
 
+	actOn string         // the DOM event an action renders for (act.go)
 	fwd   ui.Fallthrough // what the call being rendered passes on (fwd.go)
 	child *fwdChild      // the child it gave its forward element
 
@@ -211,6 +212,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.children()
 	case TCSlot:
 		return r.cslot(d)
+	case TAct:
+		return r.act(d)
 	case TAwait:
 		return r.await(d)
 	case TExpr, TAttr, TStyle, TLet:
@@ -374,6 +377,9 @@ func (r *renderer) send(d *Dyn) (any, error) {
 	on := d.On
 	if on == "" {
 		on = "click"
+	}
+	if r.actOn != "" {
+		on = r.actOn
 	}
 	target := r.id + ":" + d.Event
 	if len(d.Args) == 0 {

@@ -36,6 +36,9 @@ func init() {
 type SlotArg struct {
 	Tree *Tree
 	Let  []string
+	// Act: the tree is one event binding, which a component's act node
+	// renders as the attribute of the DOM event it names (act.go).
+	Act bool
 }
 
 func (s *SlotArg) marshal() ([]byte, error) {
@@ -43,15 +46,17 @@ func (s *SlotArg) marshal() ([]byte, error) {
 		Slot struct {
 			Tree *Tree    `json:"tree"`
 			Let  []string `json:"let,omitempty"`
+			Act  bool     `json:"act,omitempty"`
 		} `json:"slot"`
 	}{struct {
 		Tree *Tree    `json:"tree"`
 		Let  []string `json:"let,omitempty"`
-	}{s.Tree, s.Let}})
+		Act  bool     `json:"act,omitempty"`
+	}{s.Tree, s.Let, s.Act}})
 }
 
 func decodeSlotArg(raw json.RawMessage, at string) (*SlotArg, error) {
-	m, err := fields(raw, at, "tree", "let")
+	m, err := fields(raw, at, "tree", "let", "act")
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +66,11 @@ func decodeSlotArg(raw json.RawMessage, at string) (*SlotArg, error) {
 	s := &SlotArg{}
 	if s.Tree, err = decodeTree(m["tree"], at+".tree"); err != nil {
 		return nil, err
+	}
+	if a, ok := m["act"]; ok {
+		if err := json.Unmarshal(a, &s.Act); err != nil {
+			return nil, fmt.Errorf("%s.act: want a bool", at)
+		}
 	}
 	if l, ok := m["let"]; ok && !isNull(l) {
 		if err := json.Unmarshal(l, &s.Let); err != nil {
@@ -81,6 +91,7 @@ type slotVal struct {
 	tree *Tree
 	let  []string
 	r    *renderer
+	act  bool
 }
 
 // capture is a renderer of r's scope, for content rendered later.
@@ -89,7 +100,7 @@ func (r *renderer) capture() *renderer {
 }
 
 func (r *renderer) slotValue(s *SlotArg) *slotVal {
-	return &slotVal{tree: s.Tree, let: s.Let, r: r.capture()}
+	return &slotVal{tree: s.Tree, let: s.Let, r: r.capture(), act: s.Act}
 }
 
 // slotOperand is the slot an expression names: the value of a path, as it
@@ -188,6 +199,13 @@ func (d *Dyn) checkCSlot(at string, tk *tokenizer, sc *scope) error {
 // holds, from where the call is, each with the names it takes in scope.
 func checkSlotArgs(x *Expr, at string, tk tokenizer, sc *scope) error {
 	if x.Slot != nil {
+		if x.Slot.Act {
+			var in tokenizer
+			if err := in.feed("<x "); err != nil {
+				return err
+			}
+			return armBalanced(x.Slot.Tree, at+".slot.tree", in, sc)
+		}
 		inner := sc
 		if sc != nil && len(x.Slot.Let) > 0 {
 			in := *sc
