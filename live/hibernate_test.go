@@ -238,3 +238,68 @@ func TestWakeThatFailsLeaksNothing(t *testing.T) {
 		t.Fatalf("the table holds %+v after the failed wake, %+v before", after, before)
 	}
 }
+
+var endsCalled, failWake atomic.Int32
+
+// ends writes its own state, and answers for its end.
+type ends struct{ ui.Live }
+
+func (e *ends) Render() ui.Node { return ui.Text("e") }
+func (e *ends) HibernateState() ([]byte, func(), bool) {
+	return []byte{1}, func() { endsCalled.Add(1) }, true
+}
+func (e *ends) WakeState([]byte) error {
+	if failWake.Load() > 0 {
+		return errors.New("the state is gone")
+	}
+	return nil
+}
+
+// A page that ends asleep, or whose wake fails, does what its components do
+// at the end of a page, once.
+func TestHibernatorEndsRunOnceWhateverEndsThePage(t *testing.T) {
+	join := func() *live.Session {
+		s := live.NewSession(context.Background(), func(context.Context) ui.Node { return ui.Component("e", nil, &ends{}) })
+		if out := s.HandleJSON([]byte(`{"type":"join","v":2}`)); len(out) < 20 {
+			t.Fatalf("join: %s", out)
+		}
+		return s
+	}
+	endsCalled.Store(0)
+	h, err := join().Hibernate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Release()
+	if got := endsCalled.Load(); got != 1 {
+		t.Fatalf("released asleep: %d ends", got)
+	}
+	endsCalled.Store(0)
+	h, err = join().Hibernate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failWake.Store(1)
+	defer failWake.Store(0)
+	if _, err := live.Wake(h, nil, nil); err == nil {
+		t.Fatal("a wake whose component can't take its state woke")
+	}
+	h.Release()
+	if got := endsCalled.Load(); got != 1 {
+		t.Fatalf("a failed wake: %d ends, want 1", got)
+	}
+	failWake.Store(0)
+	endsCalled.Store(0)
+	h, err = join().Hibernate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := live.Wake(h, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if got := endsCalled.Load(); got != 0 {
+		t.Fatalf("a page that woke and ended: %d ends of the sleeping page", got)
+	}
+}

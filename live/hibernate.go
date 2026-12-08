@@ -441,18 +441,19 @@ func Wake(h *Hibernation, ctx context.Context, render func(ctx context.Context) 
 		}
 	}
 	h.gone.Store(true) // the holds are the session's now
-	h.shadows = nil
+	ends := h.ends
+	h.shadows, h.ends = nil, nil
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.waking = wk
 	if err := s.applyRoot(wk.recs[0]); err != nil {
-		s.abandon(wk)
+		s.abandon(wk, ends)
 		return nil, err
 	}
 	err = s.renderAll()
 	s.waking = nil
 	if err != nil {
-		s.abandon(wk)
+		s.abandon(wk, ends)
 		return nil, err
 	}
 	for _, rec := range wk.recs[1:] {
@@ -492,13 +493,18 @@ func readIDs(r *stateReader, m map[uint64]int) {
 	}
 }
 
-// abandon lets go of the shadows a failed wake took.
-func (s *Session) abandon(wk *woken) {
+// abandon lets go of the shadows a failed wake took, and tells the components
+// that had not been made again that the page is over, as the end of a page
+// asleep does (the ones that had are unmounted with the session).
+func (s *Session) abandon(wk *woken, ends []func()) {
 	s.close() // the instances attached let go of their own
 	for _, rec := range wk.recs {
 		if !rec.used {
 			s.nodes.release(rec.shadow)
 		}
+	}
+	for _, end := range ends {
+		end()
 	}
 }
 
