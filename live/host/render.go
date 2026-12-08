@@ -271,11 +271,68 @@ func escape(hc htmlCtx, s string) (string, error) {
 	return ui.EscapeText(s), nil
 }
 
+// MaxLoopCount is the most iterations a loop over a count renders: a count
+// beyond it fails the render, naming the loop.
+const MaxLoopCount = 1000000
+
+// countItems are the numbers a loop over a count ranges over: 0 up to
+// the count, as a Go range over an integer.
+func (r *renderer) countItems(d *Dyn) ([]any, error) {
+	v, err := r.operandValue(*d.Count)
+	if err != nil {
+		return nil, &RenderError{r.countLabel(d), err}
+	}
+	return r.countOf(d, v)
+}
+
+func (r *renderer) countLabel(d *Dyn) string {
+	label := "for over a count"
+	if d.At != "" {
+		label += " (" + d.At + ")"
+	}
+	return label
+}
+
+// countOf is the numbers 0 up to the whole number v.
+func (r *renderer) countOf(d *Dyn, v any) ([]any, error) {
+	label := r.countLabel(d)
+	n, ok := normalNumber(v).(float64)
+	if !ok || n != math.Trunc(n) {
+		return nil, &RenderError{label, fmt.Errorf("the count is %s, not a whole number", jsonType(v))}
+	}
+	if n > MaxLoopCount {
+		return nil, &RenderError{label, fmt.Errorf("the count is %v, beyond the %d iterations a loop renders", n, MaxLoopCount)}
+	}
+	items := make([]any, max(int(n), 0))
+	for i := range items {
+		items[i] = float64(i)
+	}
+	return items, nil
+}
+
 func (r *renderer) loop(d *Dyn) (any, error) {
-	over := r.path(d.Over)
+	var over any
 	var items []any
+	if d.Count != nil {
+		var err error
+		if items, err = r.countItems(d); err != nil {
+			return nil, err
+		}
+	} else {
+		over = r.path(d.Over)
+	}
 	switch v := over.(type) {
 	case nil:
+	case float64, int, int64:
+		// a loop whose item is unused over a number: Go's range over an
+		// integer, where the compiler couldn't tell a count from a list
+		if d.As != "_" || d.Count != nil {
+			return nil, &RenderError{"for over " + strings.Join(d.Over, "."), fmt.Errorf("%s is %s, not a list", strings.Join(d.Over, "."), jsonType(v))}
+		}
+		var err error
+		if items, err = r.countOf(d, v); err != nil {
+			return nil, err
+		}
 	case []any:
 		items = v
 	default:

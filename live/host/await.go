@@ -235,7 +235,11 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 			treeReads(d.Then, bound, read)
 			treeReads(d.Else, bound, read)
 		case TFor:
-			path(d.Over)
+			if d.Count != nil {
+				ops([]Operand{*d.Count})
+			} else {
+				path(d.Over)
+			}
 			inner := append(slices.Clip(bound), d.As)
 			if d.Index != "" {
 				inner = append(inner, d.Index)

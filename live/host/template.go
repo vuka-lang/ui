@@ -128,15 +128,16 @@ func (d Dyn) marshalNode() ([]byte, error) {
 		// "key": [] (the item keys itself) survives the round trip,
 		// which omitempty would drop
 		return json.Marshal(struct {
-			T     string `json:"t"`
-			Over  Path   `json:"over"`
-			As    string `json:"as"`
-			Index string `json:"index,omitempty"`
-			Key   Path   `json:"key"`
-			KeyAt []int  `json:"keyat,omitempty"`
-			Tree  *Tree  `json:"tree"`
-			At    string `json:"at,omitempty"`
-		}{d.T, d.Over, d.As, d.Index, d.Key, d.KeyAt, d.Tree, d.At})
+			T     string   `json:"t"`
+			Over  Path     `json:"over,omitempty"`
+			Count *Operand `json:"count,omitempty"`
+			As    string   `json:"as"`
+			Index string   `json:"index,omitempty"`
+			Key   Path     `json:"key"`
+			KeyAt []int    `json:"keyat,omitempty"`
+			Tree  *Tree    `json:"tree"`
+			At    string   `json:"at,omitempty"`
+		}{d.T, d.Over, d.Count, d.As, d.Index, d.Key, d.KeyAt, d.Tree, d.At})
 	}
 	if d.T != TCall {
 		return json.Marshal(dynJSON(d))
