@@ -31,6 +31,7 @@ type appRoute struct {
 	Route
 	pat     pattern
 	layouts []*Layout // Route.Layouts, outermost first
+	live    []*Layout // the live layouts at the head of them: the engine nests them around the page (NestLive)
 }
 
 // NewApp is the app of m, a checked manifest (DecodeManifest's), bridged
@@ -56,7 +57,16 @@ func NewApp(m *Manifest, b HostBridge) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.routes = append(a.routes, appRoute{Route: r, pat: pat, layouts: ls})
+		live := 0
+		for live < len(ls) && ls[live].comp != nil {
+			live++
+		}
+		for _, l := range ls[live:] {
+			if l.comp != nil {
+				return nil, fmt.Errorf("host: NewApp: route %s: live layout %s is inside a stateless one: a live layout wraps the stateless ones, as the engine nests it around the page", r.Path, l.Name)
+			}
+		}
+		a.routes = append(a.routes, appRoute{Route: r, pat: pat, layouts: ls[live:], live: ls[:live]})
 	}
 	return a, nil
 }
@@ -111,26 +121,26 @@ func (*NoRouteError) PublicMessage() string { return "not found" }
 // route's path parameters (ui.WithPageURL), and the page's render
 // function, a routed tag of the route's component.
 func (a *App) Page(ctx context.Context, rawURL string) (context.Context, func(context.Context) ui.Node, error) {
-	ctx, tag, _, err := a.page(ctx, rawURL)
+	ctx, tag, _, nest, err := a.page(ctx, rawURL)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ctx, func(context.Context) ui.Node { return tag }, nil
+	return ctx, func(context.Context) ui.Node { return NestLive(nest, a.Bridge, nil, tag) }, nil
 }
 
-func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.ComponentNode, map[string]string, error) {
+func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.ComponentNode, map[string]string, []*Layout, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	r, params, ok := a.matchRoute(u.Path)
 	if !ok {
-		return nil, nil, nil, &NoRouteError{Path: u.Path}
+		return nil, nil, nil, nil, &NoRouteError{Path: u.Path}
 	}
 	c := a.comps[r.Component]
 	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
 	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, r.layouts), Routed: true}
-	return ctx, tag, params, nil
+	return ctx, tag, params, r.live, nil
 }
 
 // Route is the live route of rawURL, what a session navigating to it
@@ -149,11 +159,11 @@ func (a *App) Route(ctx context.Context, rawURL string) live.Route {
 		}
 		return live.Route{Redirect: rawURL}
 	}
-	ctx, tag, params, err := a.page(ctx, rawURL)
+	ctx, tag, params, nest, err := a.page(ctx, rawURL)
 	if err != nil {
 		return live.Route{Redirect: rawURL}
 	}
-	rt := live.Route{Ctx: ctx, Render: func(context.Context) ui.Node { return tag }, URL: rawURL}
+	rt := live.Route{Ctx: ctx, Render: func(context.Context) ui.Node { return NestLive(nest, a.Bridge, nil, tag) }, URL: rawURL}
 	if _, ok := a.Bridge.(UpdateBridge); ok {
 		rt.Updates = map[ui.Stateful]any{tag.Props: URLPatch{URL: rawURL, Params: params}}
 	}
