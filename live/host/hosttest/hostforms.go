@@ -2,6 +2,7 @@ package hosttest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/vuka-lang/ui/v2/live/host"
 )
@@ -263,4 +264,66 @@ func OwnMarkupApp() *host.Manifest {
 		panic(err)
 	}
 	return m
+}
+
+// FileManifest is the manifest of the test app with a file field in a
+// form: Photo at /photo renders its form photo — a caption and an avatar
+// (text files up to 1 KiB) — with <ui.Form for={photo} onSubmit={save}/>
+// and the text the last save read.
+const FileManifest = `{
+  "v": 0,
+  "name": "photos",
+  "routes": [{"path": "/photo", "component": "Photo"}],
+  "components": [{
+    "name": "Photo",
+    "ir": {
+      "s": ["<main>", "<p class=\"saved\">", "</p></main>"],
+      "d": [
+        {"t": "kit", "component": "ui.Form", "props": {"for": {"p": ["photo"]}, "onSubmit": {"event": "save"}}},
+        {"t": "v", "p": ["saved"], "esc": "text"}
+      ]
+    },
+    "state": {
+      "saved": {"kind": "string"},
+      "photo": {"kind": "form", "form": {"type": "Photo", "fields": [
+        {"name": "caption", "kind": "string", "optional": true},
+        {"name": "avatar", "kind": "file", "accept": "text/plain", "max_size": 1024, "validate": "required"}
+      ]}}
+    },
+    "events": ["save"]
+  }]
+}`
+
+// FileApp is the decoded FileManifest.
+func FileApp() *host.Manifest {
+	m, err := host.DecodeManifest([]byte(FileManifest))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// FileBehaviors are FileManifest's component as its host runs it: save
+// reads the avatar the submit's argument names, in chunks of 4 bytes, and
+// keeps its name, its text and its size.
+func FileBehaviors() map[string]Behavior {
+	return map[string]Behavior{"Photo": {
+		Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+			st["saved"] = ""
+			return st, nil, nil
+		},
+		Uploads: map[string]func(map[string]any, []any, Files) (map[string]any, error){
+			"save": func(st map[string]any, args []any, fs Files) (map[string]any, error) {
+				vals, _ := args[0].(map[string]any)
+				file, _ := vals["avatar"].(map[string]any)
+				ref, _ := file["ref"].(string)
+				b, err := fs.ReadAll(host.UploadEntry{Ref: ref}, 4)
+				if err != nil {
+					return nil, err
+				}
+				st["saved"] = fmt.Sprintf("%s=%s (%v bytes)", file["name"], b, file["size"])
+				return st, nil
+			},
+		},
+	}}
 }

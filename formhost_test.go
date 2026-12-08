@@ -127,3 +127,39 @@ func TestHostFormDates(t *testing.T) {
 		t.Fatalf("the date controls:\n%s", html)
 	}
 }
+
+// A file field is a ui.File: its value is the file's name, size and type;
+// a host never sets one, and clears it with null.
+func TestHostFormFile(t *testing.T) {
+	ht, err := ui.NewHostFormType(ui.HostFormSpec{Type: "Photo", Fields: []ui.HostFormField{
+		{Name: "caption", Kind: "string", Optional: true},
+		{Name: "avatar", Kind: "file", Accept: "image/*", MaxSize: 1 << 20, Validate: "required"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ui.NewHostForm(ht)
+	if got := f.Values(); got["avatar"] != nil || len(f.Files()) != 0 {
+		t.Fatalf("an empty file field: %#v", got)
+	}
+	if err := f.Set(map[string]any{"avatar": map[string]any{"name": "a.png", "size": 1.0, "type": "image/png"}}); err != nil {
+		t.Fatalf("the value as the host was given it: %v", err)
+	}
+	if err := f.Set(map[string]any{"avatar": "a.png"}); err == nil {
+		t.Fatal("a file set as text")
+	}
+	if err := f.Set(map[string]any{"avatar": nil}); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	form := ui.Form{For: f.For()}
+	if err := form.Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	html := b.String()
+	for _, want := range []string{`type="file"`, `accept="image/*"`, `name="_vk_upload.avatar"`, `class="vk-file`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the form lacks %q:\n%s", want, html)
+		}
+	}
+}
