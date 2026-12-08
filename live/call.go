@@ -86,8 +86,7 @@ func (sc *scope) CallAction(_ context.Context, fn any) string {
 	sc.in.effects++
 	sc.in.private = true
 	occ := "\x00act " + sc.keys
-	sc.in.occ[occ]++
-	k := sc.keys + "a" + strconv.Itoa(sc.in.occ[occ])
+	k := sc.keys + "a" + strconv.Itoa(sc.in.occur(occ))
 	if sc.in.acts == nil {
 		sc.in.acts = map[string]any{}
 	}
