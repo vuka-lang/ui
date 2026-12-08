@@ -155,6 +155,9 @@ type Component struct {
 	// Children: an embedded component's tree renders the content its tag
 	// holds, where it has a children node, in its parent's scope.
 	Children bool `json:"children,omitempty"`
+	// HTMLMethods are the component's methods whose result is markup it
+	// trusts: an expression calling one may be given to a prop of markup.
+	HTMLMethods []string `json:"html_methods,omitempty"`
 	// Slots names the slots a caller fills (slots.go): fields of the
 	// component's markup that are no state, the values its tag gave.
 	Slots []string `json:"slots,omitempty"`
@@ -359,6 +362,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Live     *bool    `json:"live"`
 			Embedded bool     `json:"embedded"`
 			Children bool     `json:"children"`
+			HTMLM    []string `json:"html_methods"`
 			Slots    []string `json:"slots"`
 			// reads.go
 			Reads []*Read      `json:"reads"`
@@ -375,7 +379,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, Live: c.Live, RowForms: c.RowForms}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, HTMLMethods: c.HTMLM, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, Live: c.Live, RowForms: c.RowForms}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -731,7 +735,7 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			state[s] = StateField{Kind: KindAny}
 		}
 	}
-	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, children: c.Children, cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
+	sc := &scope{fields: state, events: c.events, tpls: tpls, live: c.liveSet, children: c.Children, htmlMethods: nameSet(c.HTMLMethods), cvars: c.vars, deferred: c.deferredOf, groups: map[string]bool{}, uses: c.collectUses()}
 	if sc.deferred == nil {
 		sc.deferred = map[string]string{}
 	}

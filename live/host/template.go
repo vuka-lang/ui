@@ -39,7 +39,10 @@ type Template struct {
 	Name     string  `json:"name"`
 	Params   []Param `json:"params"`
 	Children bool    `json:"children"`
-	IR       *Tree   `json:"ir"`
+	// HTMLMethods are the template's own methods whose result is markup
+	// it trusts, which a prop of markup may be given (trustedHTML).
+	HTMLMethods []string `json:"html_methods,omitempty"`
+	IR          *Tree    `json:"ir"`
 
 	params map[string]ParamKind
 	events []string  // the events its sends name, the templates it calls' too
@@ -224,6 +227,7 @@ func decodeTemplate(raw json.RawMessage, at string) (*Template, error) {
 		Name     string          `json:"name"`
 		Params   []Param         `json:"params"`
 		Children bool            `json:"children"`
+		HTMLM    []string        `json:"html_methods"`
 		IR       json.RawMessage `json:"ir"`
 	}
 	if err := strict(raw, &t); err != nil {
@@ -239,7 +243,7 @@ func decodeTemplate(raw json.RawMessage, at string) (*Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Template{Name: t.Name, Params: t.Params, Children: t.Children, IR: tr}, nil
+	return &Template{Name: t.Name, Params: t.Params, Children: t.Children, HTMLMethods: t.HTMLM, IR: tr}, nil
 }
 
 // isComponentName reports whether s names a template: names joined by
@@ -302,7 +306,7 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 				fields[n] = StateField{Kind: KindHTML}
 			}
 		}
-		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, live: m.live, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
+		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, live: m.live, tpl: t, htmlMethods: nameSet(t.HTMLMethods), cvars: m.vars, uses: t.collectUses()}); err != nil {
 			return nil, err
 		}
 		placeIslands(t.IR, t.Name)

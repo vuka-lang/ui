@@ -39,7 +39,9 @@ func TestHTMLPropRefusesWhatIsNoMarkOfTrust(t *testing.T) {
 	for _, c := range []struct{ name, args, want string }{
 		{"a plain string field", `"Body":{"p":["plain"]},"Note":{"lit":null}`, "kind html"},
 		{"a number", `"Body":{"lit":3},"Note":{"lit":null}`, "string literal"},
-		{"an expression", `"Body":{"op":"+","args":[{"p":["body"]},{"lit":"x"}]},"Note":{"lit":null}`, "not an expression"},
+		{"an expression with a plain field", `"Body":{"op":"+","args":[{"p":["body"]},{"p":["plain"]}]},"Note":{"lit":null}`, "holds something else"},
+		{"an expression that isn't a concatenation", `"Body":{"op":"len","args":[{"p":["body"]}]},"Note":{"lit":null}`, "holds something else"},
+		{"a call of a method the component doesn't say returns markup", `"Body":{"call":"Title","self":true,"args":[]},"Note":{"lit":null}`, "holds something else"},
 	} {
 		_, err := host.DecodeManifest([]byte(htmlManifest(c.args)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -52,5 +54,16 @@ func TestHTMLPropRefusesWhatIsNoMarkOfTrust(t *testing.T) {
 	m := htmlManifest(`"Body":{"lit":"<b>lit</b>"},"Note":{"lit":null}`)
 	if got := html(renderPage(t, m, `{"body":"","plain":""}`)); !strings.Contains(got, "<div><b>lit</b></div>") {
 		t.Errorf("a literal the author wrote is markup: %s", got)
+	}
+}
+
+func TestHTMLPropTakesAnExpressionOfMarkup(t *testing.T) {
+	m := htmlManifest(`"Body":{"op":"+","args":[{"op":"+","args":[{"lit":"<i>"},{"p":["body"]}]},{"lit":"</i>"}]},"Note":{"lit":null}`)
+	if got := html(renderPage(t, m, `{"body":"<b>hi</b>","plain":""}`)); !strings.Contains(got, "<div><i><b>hi</b></i></div>") {
+		t.Errorf("a concatenation of markup is markup: %s", got)
+	}
+	call := strings.Replace(htmlManifest(`"Body":{"call":"Title","self":true,"args":[]},"Note":{"lit":null}`), `"state":{"body"`, `"html_methods":["Title"],"state":{"body"`, 1)
+	if _, err := host.DecodeManifest([]byte(call)); err != nil {
+		t.Errorf("a method the component says returns markup: %v", err)
 	}
 }
