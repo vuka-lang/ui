@@ -90,6 +90,8 @@ type Session struct {
 	attached []*Shared   // the fragments the browser holds for this page
 
 	behind bool // a shared broadcast render left its instances' last render another session's (broadcast.go)
+
+	waking *woken // a session being woken (Wake): the components it has still to place, by their places
 }
 
 // regionReload is a region a handler asked to render again in its reply:
@@ -1389,6 +1391,17 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			parent.children[place] = in
 			s.byID[in.id] = in
 			in.takeProps(n, s.adopting)
+			break
+		}
+		if rec := s.woke(at, typ); rec != nil {
+			// the page was put to sleep with this component here: it has
+			// its state, and its id, and doesn't mount again
+			var err error
+			if in, err = s.restore(rec, n, at); err != nil {
+				return nil, err
+			}
+			parent.children[place] = in
+			s.byID[in.id] = in
 			break
 		}
 		s.next++
