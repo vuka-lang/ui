@@ -73,11 +73,11 @@ type Expr struct {
 // "can" (ctx.can, context.go) is the server's alone: the browser holds no
 // identity, so a signal binding's expression takes none. It takes a perm,
 // or an ability and the record it is asked of (can.go).
-var exprOps = map[string]int{"can": 1, "!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2}
+var exprOps = map[string]int{"can": 1, "!": 1, "neg": 1, "len": 1, "&&": 2, "||": 2, "==": 2, "!=": 2, "<": 2, "<=": 2, ">": 2, ">=": 2, "+": 2, "-": 2, "*": 2}
 
 // passOps are the commands a js node carries as they are: the browser
 // runtime's (ui.Commands' encoding).
-var passOps = setOf("add_class remove_class toggle_class set_attr remove_attr toggle_attr show hide toggle transition remove focus focus_first push_focus pop_focus dispatch exec copy copy_text scroll_to set_value set_text patch navigate reload debounce throttle key prevent stop once confirm if else_if else end busy call")
+var passOps = setOf("add_class remove_class toggle_class set_attr remove_attr toggle_attr show hide toggle transition remove focus focus_first push_focus pop_focus dispatch exec copy copy_text scroll_to set_value set_text patch navigate reload debounce throttle key prevent stop once optimistic confirm if else_if else end busy call")
 
 // stateOps are the commands writing a signal.
 var stateOps = setOf("state_set state_toggle state_inc")
@@ -500,6 +500,9 @@ func (sc *scope) signal(p Path, at, op string) error {
 	if !ok || f.Kind != KindSignal {
 		return fmt.Errorf("%s: %s isn't a signal the component's state declares (kind signal)", at, p[0])
 	}
+	if f.from != nil && op != "" {
+		return fmt.Errorf("%s: %s is derived (from): the browser computes it, so write the signals it reads", at, p[0])
+	}
 	if len(p) > 1 || f.Initial == nil {
 		return nil
 	}
@@ -521,32 +524,6 @@ func (sc *scope) signal(p Path, at, op string) error {
 }
 
 // Rendering.
-
-// signalKey is the key the browser knows a signal by: the instance's id,
-// the field and its count, as a Go component's state keys are.
-func (r *renderer) signalKey(name string) string {
-	id := r.id
-	if id == "" {
-		id = "host"
-	}
-	return id + ":" + name + ":1"
-}
-
-// sigInit is a signal's initial value at path p (its field first).
-func (r *renderer) sigInit(p Path) any {
-	f := r.sigs[p[0]]
-	return lookup(f.Initial, p[1:])
-}
-
-// ref is the binding reference of signal path p, as the runtime reads one
-// ({"s": key, "i": initial, "p": path}).
-func (r *renderer) ref(p Path) map[string]any {
-	m := map[string]any{"s": r.signalKey(p[0]), "i": r.sigs[p[0]].Initial}
-	if len(p) > 1 {
-		m["p"] = []string(p[1:])
-	}
-	return m
-}
 
 // exprJSON is x as the runtime's expression: a signal's reference, a
 // value of the server's as a literal, an operation as ["op", …].
@@ -571,7 +548,11 @@ func (r *renderer) exprJSON(x *Expr) (any, error) {
 		}
 		return out, nil
 	case x.Sig != nil:
-		return r.ref(x.Sig), nil
+		m, err := r.ref(x.Sig)
+		if err != nil {
+			return nil, err
+		}
+		return m, nil
 	case x.P != nil:
 		return literal(r.path(x.P))
 	}
@@ -601,7 +582,7 @@ func (r *renderer) eval(x *Expr) any {
 	case x.Link != nil:
 		return r.link(x.Link)
 	case x.Sig != nil:
-		v, _ := Canon(r.sigInit(x.Sig))
+		v, _ := Canon(r.sigValue(x.Sig))
 		return v
 	case x.P != nil:
 		v, _ := Canon(r.path(x.P))
@@ -656,6 +637,8 @@ func (r *renderer) eval(x *Expr) any {
 		return jsNum(l) + jsNum(rr)
 	case "-":
 		return jsNum(a(0)) - jsNum(a(1))
+	case "*":
+		return jsNum(a(0)) * jsNum(a(1))
 	}
 	return nil
 }
@@ -880,15 +863,15 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 	case "state_set", "state_toggle", "state_inc":
 		v, _ := o.get("sig")
 		p, _ := decodePath(v, "sig")
-		if err := add("s", r.signalKey(p[0])); err != nil {
+		ref, err := r.ref(p)
+		if err != nil {
 			return nil, err
 		}
-		if err := add("i", r.sigs[p[0]].Initial); err != nil {
-			return nil, err
-		}
-		if len(p) > 1 {
-			if err := add("p", []string(p[1:])); err != nil {
-				return nil, err
+		for _, k := range []string{"s", "i", "p", "w", "k", "sh", "sy"} {
+			if rv, ok := ref[k]; ok {
+				if err := add(k, rv); err != nil {
+					return nil, err
+				}
 			}
 		}
 		for _, a := range o.Args {

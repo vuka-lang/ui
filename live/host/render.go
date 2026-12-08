@@ -223,6 +223,12 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.bind(d)
 	case TBindAttr:
 		return r.battr(d)
+	case TShow:
+		return r.show(d)
+	case TTemporary:
+		return r.temporary(d)
+	case TLazy:
+		return r.lazy(d)
 	case TSubmit:
 		if r.id == "" {
 			return "", nil

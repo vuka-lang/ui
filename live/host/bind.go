@@ -236,6 +236,8 @@ type ChangeRequest struct {
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
 	Changed   []string       `json:"changed"`
+	// Signals are as an EventRequest's.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // bindHandler is the handler of a bound field's write, or nil for a
@@ -275,7 +277,7 @@ func (h *HostComponent) write(ctx context.Context, field string, kind Kind, text
 	if !ok {
 		return fmt.Errorf("host: %s declares on_change, and its host takes no change call", h.def.Name)
 	}
-	res, err := cb.Change(ctx, ChangeRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), Changed: []string{field}})
+	res, err := cb.Change(ctx, ChangeRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), Changed: []string{field}, Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}

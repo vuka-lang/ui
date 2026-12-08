@@ -97,6 +97,8 @@ type MountResult struct {
 	// without copying them.
 	Rev   uint64 `json:"rev,omitempty"`
 	Owned bool   `json:"-"`
+	// Signals are as a StateResult's: signals the mount sets.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // EventRequest is event's params. Args are the event's arguments as JSON
@@ -117,6 +119,10 @@ type EventRequest struct {
 	// (routes.go): what a link the host writes carries, as web.Route's
 	// does in a Go handler. "" at the root or without a request.
 	Base string `json:"base,omitempty"`
+	// Signals are the values of the component's synced signals the
+	// browser or the host has written (signalsync.go), by field; one
+	// absent holds its initial value. The "signals" cap.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // UpdateBridge is a bridge whose host takes the update call: a
@@ -151,6 +157,8 @@ type UpdateRequest struct {
 	// (routes.go): what a link the host writes carries, as web.Route's
 	// does in a Go handler. "" at the root or without a request.
 	Base string `json:"base,omitempty"`
+	// Signals are as an EventRequest's.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // InfoRequest is info's params. A presence diff on a topic the instance
@@ -169,6 +177,8 @@ type InfoRequest struct {
 	// (routes.go): what a link the host writes carries, as web.Route's
 	// does in a Go handler. "" at the root or without a request.
 	Base string `json:"base,omitempty"`
+	// Signals are as an EventRequest's.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // StateResult is the result of event, info and update. Subscribe, when
@@ -216,8 +226,12 @@ type StateResult struct {
 
 	// Flash are messages for the visitor, added as web.Flash adds them
 	// (messages.go).
-	Flash  []Flash `json:"flash,omitempty"`
-	Pushes         // the "push" cap's navigate, patch, js, events and result (push.go)
+	Flash []Flash `json:"flash,omitempty"`
+	// Signals are the signals the host wrote, by field: the browser
+	// takes each value with the reply, as a Go method's write of a
+	// ui.State is (signalsync.go). The "signals" cap.
+	Signals map[string]any `json:"signals,omitempty"`
+	Pushes                 // the "push" cap's navigate, patch, js, events and result (push.go)
 }
 
 // UnmountRequest is unmount's params.

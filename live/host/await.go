@@ -243,6 +243,12 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 			treeReads(d.Tree, inner, read)
 		case TLet:
 			bound = append(slices.Clip(bound), d.Name)
+		case TTemporary:
+			ops(d.Parts)
+			treeReads(d.Tree, bound, read)
+		case TLazy:
+			treeReads(d.Tree, bound, read)
+			treeReads(d.Else, bound, read)
 		case TCall:
 			for _, n := range sortedKeys(d.Bind) {
 				if o := d.Bind[n]; !o.IsLit {

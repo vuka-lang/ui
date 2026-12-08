@@ -202,7 +202,7 @@ func (h *HostComponent) UpdateProps(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), URL: u, Params: map[string]string{}, Base: base(ctx)})
+	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), URL: u, Params: map[string]string{}, Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}

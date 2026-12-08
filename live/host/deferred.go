@@ -62,6 +62,8 @@ type LoadRequest struct {
 	Session   string         `json:"session"`
 	State     map[string]any `json:"state"`
 	Group     string         `json:"group"`
+	// Signals are as an EventRequest's, as the load began.
+	Signals map[string]any `json:"signals,omitempty"`
 }
 
 // checkDeferred checks the component's deferred groups: names, each with
@@ -148,7 +150,7 @@ func (h *HostComponent) StartGroup(group string) func(context.Context) (func() e
 	if h.state == nil {
 		st, err = map[string]any{}, nil
 	}
-	session, name, b := h.session, h.def.Name, h.bridge
+	session, name, b, sigs := h.session, h.def.Name, h.bridge, h.signalValues()
 	return func(ctx context.Context) (func() error, error) {
 		if err != nil {
 			return nil, fmt.Errorf("host: %s's state: %w", name, err)
@@ -157,7 +159,7 @@ func (h *HostComponent) StartGroup(group string) func(context.Context) (func() e
 		if !ok {
 			return nil, &Error{Code: "unknown_method", Message: "the host takes no load: " + name + " defers " + group}
 		}
-		res, err := lb.Load(ctx, LoadRequest{Component: name, Session: session, State: st.(map[string]any), Group: group})
+		res, err := lb.Load(ctx, LoadRequest{Component: name, Session: session, State: st.(map[string]any), Group: group, Signals: sigs})
 		if err != nil {
 			return nil, err
 		}

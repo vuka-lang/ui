@@ -214,6 +214,22 @@ type StateField struct {
 	Bind *Bind `json:"bind,omitempty"`
 	// Form is a form field's declaration (KindForm, form.go).
 	Form *FormDecl `json:"form,omitempty"`
+	// A signal's (KindSignal, signalfield.go). Sync makes it one the host
+	// reads and writes: the browser's writes ride each event and the host's
+	// ride the reply, versioned. Keep stores it in the browser's
+	// localStorage under the key; Shared sends its writes to the page's
+	// other tabs; Scope "page" makes it one every component of the page
+	// shares by name. Notify calls an event of the host with each value the
+	// browser writes. From makes it a derived value: an expression of
+	// other signals the browser computes, never written.
+	Sync   bool            `json:"sync,omitempty"`
+	Keep   string          `json:"keep,omitempty"`
+	Shared bool            `json:"shared,omitempty"`
+	Scope  string          `json:"scope,omitempty"`
+	Notify *Notify         `json:"notify,omitempty"`
+	From   json.RawMessage `json:"from,omitempty"`
+
+	from *Expr // From, decoded
 }
 
 // Key is a component's broadcast key: Const, a fixed key ("" shares by URL
@@ -616,6 +632,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 				return fmt.Errorf("%s.state.%s.initial: %v", at, name, err)
 			}
 			f.Initial = v
+			if f, err = c.checkSignal(at+".state."+name, name, f); err != nil {
+				return err
+			}
 			c.State[name] = f
 			c.signals[name] = f
 			continue
@@ -635,6 +654,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		c.urls = append(c.urls, urlField{field: name, param: f.URL, kind: f.Kind})
 	}
 	sort.Slice(c.urls, func(i, j int) bool { return c.urls[i].field < c.urls[j].field })
+	if err := c.checkDerived(at); err != nil {
+		return err
+	}
 	if err := c.checkBinds(at); err != nil {
 		return err
 	}

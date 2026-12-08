@@ -46,6 +46,8 @@ type Behavior struct {
 	// Feedback gives a mount the errors and old input a redirect left for
 	// the page's forms (host.MountResult's Errors and Old).
 	Feedback func(url string) (errors map[string][]string, old map[string]any)
+	// MountSignals are the signals a mount writes.
+	MountSignals map[string]any
 }
 
 // Call is one call the engine made.
@@ -61,6 +63,7 @@ type Call struct {
 	Data      any
 	Params    map[string]string
 	Uploads   map[string][]host.UploadEntry // an event's
+	Signals   map[string]any                // the synced signals' values the call carried
 }
 
 // Fake is the in-memory host: a HostBridge running Behaviors by component
@@ -141,7 +144,7 @@ func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult
 	}
 	st := copyState(req.State)
 	if b.Mount == nil {
-		res := host.MountResult{State: st}
+		res := host.MountResult{State: st, Signals: b.MountSignals}
 		if b.Feedback != nil {
 			res.Errors, res.Old = b.Feedback(req.URL)
 		}
@@ -151,7 +154,7 @@ func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult
 	if err != nil {
 		return host.MountResult{}, &host.Error{Code: "mount_failed", Message: err.Error()}
 	}
-	res := host.MountResult{State: st, Subscribe: topics}
+	res := host.MountResult{State: st, Subscribe: topics, Signals: b.MountSignals}
 	if b.Feedback != nil {
 		res.Errors, res.Old = b.Feedback(req.URL)
 	}
@@ -159,7 +162,7 @@ func (f *Fake) Mount(_ context.Context, req host.MountRequest) (host.MountResult
 }
 
 func (f *Fake) Event(_ context.Context, req host.EventRequest) (host.StateResult, error) {
-	f.record(Call{Method: "event", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Event, Args: req.Args, Uploads: req.Uploads})
+	f.record(Call{Method: "event", Component: req.Component, Session: req.Session, State: copyState(req.State), Event: req.Event, Args: req.Args, Uploads: req.Uploads, Signals: req.Signals})
 	b, err := f.behavior(req.Component)
 	if err != nil {
 		return host.StateResult{}, err
@@ -206,7 +209,7 @@ func (f *Fake) result(b Behavior, st map[string]any) host.StateResult {
 }
 
 func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, error) {
-	f.record(Call{Method: "info", Component: req.Component, Session: req.Session, State: copyState(req.State), Topic: req.Topic, Data: req.Data})
+	f.record(Call{Method: "info", Component: req.Component, Session: req.Session, State: copyState(req.State), Topic: req.Topic, Data: req.Data, Signals: req.Signals})
 	b, err := f.behavior(req.Component)
 	if err != nil {
 		return host.StateResult{}, err
@@ -229,7 +232,7 @@ func (f *Fake) Info(_ context.Context, req host.InfoRequest) (host.StateResult, 
 }
 
 func (f *Fake) Update(_ context.Context, req host.UpdateRequest) (host.StateResult, error) {
-	f.record(Call{Method: "update", Component: req.Component, Session: req.Session, URL: req.URL, State: copyState(req.State), Params: maps.Clone(req.Params)})
+	f.record(Call{Method: "update", Component: req.Component, Session: req.Session, URL: req.URL, State: copyState(req.State), Params: maps.Clone(req.Params), Signals: req.Signals})
 	b, err := f.behavior(req.Component)
 	if err != nil {
 		return host.StateResult{}, err

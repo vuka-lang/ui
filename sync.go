@@ -84,6 +84,9 @@ type StateWrite struct {
 // to a state that isn't synced, is an error — the value is the visitor's.
 // Package live calls it.
 func ApplyStateWrite(c Stateful, key string, w StateWrite) (bool, error) {
+	if sy, ok := c.(StateSyncer); ok {
+		return sy.ApplyStateWrite(key, w)
+	}
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
 	idx, _ := fieldStates.Load(t)
@@ -125,6 +128,13 @@ func ApplyStateWrite(c Stateful, key string, w StateWrite) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// StateSyncer is a component that keeps its synced states itself rather than
+// in ui.State fields (a host component's signals): the session hands it the
+// writes an event carries.
+type StateSyncer interface {
+	ApplyStateWrite(key string, w StateWrite) (bool, error)
 }
 
 // syncDirty reports whether a synced state of c changed since its last
