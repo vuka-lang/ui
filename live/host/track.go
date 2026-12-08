@@ -113,7 +113,7 @@ func (c *Component) trackTree(t *Tree, path string) {
 		case TKit:
 			keep = true
 		}
-		if !keep || !c.guardable(d.Deps) {
+		if !keep || !c.guardable(d.Deps) || readsBeyondDeps(d) {
 			continue
 		}
 		h := fnv.New64a()
@@ -595,4 +595,44 @@ func listLen(v any) int {
 		return 0
 	}
 	return keepMinItems // not a list the engine can count: kept as before
+}
+
+// readsBeyondDeps reports whether a node holds one the compiler's deps can't
+// speak for: a slot's content reads the caller's names in the caller's scope,
+// a component's slot and an action it forwards read what its caller handed it.
+// Such a node is never kept by the versions of fields, whatever it names.
+func readsBeyondDeps(d *Dyn) bool {
+	switch d.T {
+	case TCSlot, TAct:
+		return true
+	case TCall:
+		for _, o := range d.Bind {
+			if o.X != nil && exprHasSlot(o.X) {
+				return true
+			}
+		}
+	}
+	for _, t := range []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Fallback, d.Error} {
+		if t == nil {
+			continue
+		}
+		for i := range t.D {
+			if readsBeyondDeps(&t.D[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func exprHasSlot(x *Expr) bool {
+	if x.Slot != nil {
+		return true
+	}
+	for i := range x.Args {
+		if exprHasSlot(&x.Args[i]) {
+			return true
+		}
+	}
+	return false
 }

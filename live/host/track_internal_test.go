@@ -17,3 +17,24 @@ func TestTrackSkipsLetNames(t *testing.T) {
 		t.Error("the branch reading the field m isn't kept")
 	}
 }
+
+// A node holding a slot, a forwarded action or a call handing a slot is
+// never kept by field versions: those read the caller's scope.
+func TestReadsBeyondDeps(t *testing.T) {
+	leaf := Dyn{T: TValue, P: Path{"a"}}
+	if readsBeyondDeps(&Dyn{T: TIf, Then: &Tree{D: []Dyn{leaf}}}) {
+		t.Error("a branch of values reads beyond its deps")
+	}
+	for name, d := range map[string]Dyn{
+		"cslot":      {T: TCSlot},
+		"act":        {T: TAct},
+		"in an arm":  {T: TIf, Then: &Tree{D: []Dyn{{T: TAct}}}},
+		"in a loop":  {T: TFor, Tree: &Tree{D: []Dyn{{T: TCSlot}}}},
+		"a slot arg": {T: TCall, Bind: map[string]Operand{"Row": {X: &Expr{Slot: &SlotArg{}}}}},
+		"a nested":   {T: TCall, Bind: map[string]Operand{"x": {X: &Expr{Op: "+", Args: []Expr{{Slot: &SlotArg{}}}}}}},
+	} {
+		if !readsBeyondDeps(&d) {
+			t.Errorf("%s: kept by deps", name)
+		}
+	}
+}
