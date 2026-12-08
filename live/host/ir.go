@@ -578,6 +578,18 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 				return err
 			}
 		}
+	case TIcon:
+		if err := str("name", &d.Name); err != nil {
+			return err
+		}
+		if !isIdent(strings.ReplaceAll(d.Name, "-", "_")) {
+			return fmt.Errorf("%s.name: %q isn't an icon's name", at, d.Name)
+		}
+		if _, ok := m["class"]; ok {
+			if err := str("class", &d.Class); err != nil {
+				return err
+			}
+		}
 	case TStream, TRows:
 		return d.decodeStream(m, at)
 	case TIsland:
@@ -1050,6 +1062,11 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkKit(at, tk, sc)
 	case TShow, TTemporary, TLazy, TBindClass, TScope:
 		return d.checkShow(at, tk, sc)
+	case TIcon:
+		if d.hc.kind != stText {
+			return fmt.Errorf("%s: an icon renders between tags, not %s", at, tk.where())
+		}
+		return nil
 	case TFwdEl:
 		return d.checkFwdEl(at, tk, sc)
 	case TSpread:
