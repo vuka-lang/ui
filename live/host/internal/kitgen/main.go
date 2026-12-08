@@ -82,8 +82,14 @@ var (
 // which take a Go value all the same: a form's ui.JS chains, its Bound
 // (the compiler's list of a FormFor's Go paths) and CSRF node.
 var goOnly = map[string]bool{
-	"ui.Form.OnSuccess": true, "ui.Form.OnError": true, "ui.Form.OnInvalid": true,
 	"ui.Form.Bound": true, "ui.Form.CSRF": true,
+}
+
+// chainProps are fields taking a ui.JS chain, which a host tag writes as its
+// command list: a form's outcomes.
+var chainProps = map[string]bool{
+	"ui.Form.OnSuccess": true, "ui.Form.OnError": true, "ui.Form.OnInvalid": true,
+	"ui.FormElement.OnSuccess": true, "ui.FormElement.OnError": true, "ui.FormElement.OnInvalid": true,
 }
 
 // formProps are fields taking a form, or a field of one: on a host page,
@@ -163,6 +169,9 @@ func prop(comp string, f reflect.StructField, consts map[string][][2]string) Pro
 // kind is how a host tag sets field f.
 func kind(comp string, f reflect.StructField, consts map[string][][2]string) string {
 	t := f.Type
+	if chainProps[comp+"."+f.Name] {
+		return "chain"
+	}
 	if goOnly[comp+"."+f.Name] {
 		return "go"
 	}
