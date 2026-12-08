@@ -47,6 +47,9 @@ func (c *Component) guardable(fields []string) bool {
 		return false
 	}
 	for _, f := range fields {
+		if c.lets[f] {
+			return false // a name a let binds, which may shadow a field: its value is the let's
+		}
 		sf, ok := c.State[f]
 		if !ok {
 			return false
@@ -67,8 +70,25 @@ func (c *Component) track() {
 	for _, name := range slices.Sorted(maps.Keys(c.State)) {
 		c.fieldPos[name] = len(c.fieldPos)
 	}
+	c.lets = map[string]bool{}
 	if c.IR != nil {
+		collectLets(c.IR, c.lets)
 		c.trackTree(c.IR, "")
+	}
+}
+
+// collectLets are the names the lets of t, and of every tree in it, bind.
+func collectLets(t *Tree, into map[string]bool) {
+	for i := range t.D {
+		d := &t.D[i]
+		if d.T == TLet {
+			into[d.Name] = true
+		}
+		for _, sub := range []*Tree{d.Then, d.Else, d.Tree, d.Children} {
+			if sub != nil {
+				collectLets(sub, into)
+			}
+		}
 	}
 }
 

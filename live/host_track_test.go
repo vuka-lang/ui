@@ -320,3 +320,59 @@ func TestHostTrackSleep(t *testing.T) {
 		t.Fatalf("closed: %+v, was %+v", got, before)
 	}
 }
+
+const letManifest = `{
+  "v": 0, "name": "app",
+  "routes": [{"path": "/", "component": "L"}],
+  "components": [{
+    "name": "L",
+    "ir": {
+      "s": ["<div", ">", "", "</div>"],
+      "d": [
+        {"t": "send", "event": "Up"},
+        {"t": "let", "name": "n", "x": {"op": "+", "args": [{"p": ["m"]}, {"lit": 1}]}},
+        {"t": "if", "c": ["n"], "deps": ["n"], "then": {"s": ["<b>", "</b>"], "d": [{"t": "v", "p": ["n"], "esc": "text"}]}, "else": null}
+      ]
+    },
+    "state": {"m": {"kind": "int"}, "n": {"kind": "int"}},
+    "events": ["Up"]
+  }]
+}`
+
+type letHost struct{ tableHost }
+
+func (b *letHost) Mount(context.Context, host.MountRequest) (host.MountResult, error) {
+	return host.MountResult{State: map[string]any{"m": float64(0), "n": float64(0)}}, nil
+}
+
+func (b *letHost) Event(_ context.Context, req host.EventRequest) (host.StateResult, error) {
+	return host.StateResult{State: map[string]any{"m": req.State["m"].(float64) + 1, "n": float64(0)}}, nil
+}
+
+// A node reading a name a let binds, which a state field of the same name
+// doesn't change, isn't kept by that field's version.
+func TestHostTrackLetShadowsField(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(letManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(m, &letHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want := 2; want <= 4; want++ {
+		trackClick(t, c, "c1:Up")
+		if h := c.HTML(); !strings.Contains(h, fmt.Sprintf("<b>%d</b>", want)) {
+			t.Fatalf("after %d clicks: %s", want-1, h)
+		}
+	}
+}
