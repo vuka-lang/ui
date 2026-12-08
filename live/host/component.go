@@ -191,6 +191,7 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if err != nil {
 		return err
 	}
+	delta := res.Changed != nil
 	ops, err := h.def.parseStreams(res.Streams)
 	if err != nil {
 		return err
@@ -199,7 +200,11 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if err != nil {
 		return err
 	}
-	h.setState(st, false)
+	if delta {
+		h.patchState(res.Changed, st)
+	} else {
+		h.setState(st, false)
+	}
 	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.applyStreams(ops)
@@ -306,6 +311,16 @@ func (h *HostComponent) accept(st map[string]any, changed []string, owned bool) 
 	delta := changed != nil
 	var m map[string]any
 	switch {
+	case delta && owned:
+		// the host's own map holds the changed fields alone
+		if len(st) > len(changed) {
+			for k := range st {
+				if !slices.Contains(changed, k) {
+					return nil, nil, fmt.Errorf("host: %s's result changes %q and its state has %q too: a delta's state holds the changed fields alone", h.def.Name, changed, k)
+				}
+			}
+		}
+		m = st
 	case delta:
 		m = make(map[string]any, len(changed))
 		for _, k := range changed {
@@ -354,21 +369,7 @@ func (h *HostComponent) accept(st map[string]any, changed []string, owned bool) 
 	if err := h.def.checkState(m); err != nil {
 		return nil, nil, err
 	}
-	if !delta {
-		return m, fops, nil
-	}
-	next := maps.Clone(h.state)
-	if next == nil {
-		next = make(map[string]any, len(m))
-	}
-	for _, k := range changed {
-		if v, ok := m[k]; ok {
-			next[k] = v
-		} else {
-			delete(next, k)
-		}
-	}
-	return next, fops, nil
+	return m, fops, nil // for a delta, the changed fields alone
 }
 
 func newSessionID() string {

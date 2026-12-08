@@ -1442,7 +1442,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		// binds; the patch's Update takes the new URL too. A page backed
 		// by its island always renders: what it sends its component
 		// includes more than its fields.
-		same = n.Props == in.src && sameProps(in.comp, in.shown) && !ui.IsIsland(typ)
+		same = n.Props == in.src && (in.shown == nil || sameProps(in.comp, in.shown)) && !ui.IsIsland(typ)
 		if n.Props != in.src && !s.adopting {
 			setFields(in.comp, n.Props, n.URL)
 		}
@@ -1479,8 +1479,8 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		same = false
 	}
 	in.key, in.src, in.routed = n.Key, n.Props, n.Routed
-	if in.routed {
-		in.shown = ui.CopyLive(in.comp)
+	if in.routed && len(planOf(typ).props) > 0 {
+		in.shown = ui.CopyLive(in.comp) // no copy of a component with no props to compare
 	}
 	parent.kids = append(parent.kids, in)
 	return in, s.visit(in, same)

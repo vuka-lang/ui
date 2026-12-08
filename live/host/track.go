@@ -188,6 +188,35 @@ func (h *HostComponent) setState(next map[string]any, wrote bool) {
 	h.state = next
 }
 
+// patchState lays a delta over the state in place: the fields it names have
+// the values in m, or none. The map is the instance's own, which no one holds
+// from before.
+func (h *HostComponent) patchState(fields []string, m map[string]any) {
+	if h.state == nil {
+		h.state = make(map[string]any, len(fields))
+	}
+	for _, k := range fields {
+		nv, ok := m[k]
+		ov, had := h.state[k]
+		if !ok {
+			if had {
+				delete(h.state, k)
+				h.changed(k, nil, false)
+			}
+			continue
+		}
+		if had {
+			s, same := share(ov, nv)
+			if same {
+				continue
+			}
+			nv = s
+		}
+		h.state[k] = nv
+		h.changed(k, h.state, false)
+	}
+}
+
 // changed records that field has a new value, v in next (absent: removed).
 func (h *HostComponent) changed(field string, next map[string]any, wrote bool) {
 	h.bump(field)
