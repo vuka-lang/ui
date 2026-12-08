@@ -43,3 +43,23 @@ func TestActionRefused(t *testing.T) {
 		}
 	}
 }
+
+// A prop of any holds an action too: the caller hands the same binding and
+// the component forwards it as ui.On(Prop) does, with an act node.
+const anyChipTemplate = `{"name":"components.AnyChip","params":[{"name":"Label","kind":"any"},{"name":"On","kind":"any"}],"children":false,
+	"ir":{"s":["<button","><b>","</b></button>"],"d":[
+		{"t":"act","p":["On"],"on":"click"},
+		{"t":"v","p":["Label"],"esc":"text"}]}}`
+
+func TestActionHeldByAnyProp(t *testing.T) {
+	ir := `{"s":["<main>","","</main>"],"d":[
+		{"t":"call","component":"components.AnyChip","args":{"Label":{"lit":"Go"},
+			"On":{"slot":{"act":true,"tree":{"s":["",""],"d":[{"t":"send","event":"Like","on":"click"}]}}}},"children":null},
+		{"t":"call","component":"components.AnyChip","args":{"Label":{"lit":"Plain"},"On":{"p":["title"]}},"children":null}]}`
+	m := templatesManifest(ir, `[`+anyChipTemplate+`]`)
+	got := html(renderPage(t, m, `{"title":"T"}`))
+	want := `<main><button data-vk-on-click="c1:Like"><b>Go</b></button><button><b>Plain</b></button></main>`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}

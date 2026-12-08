@@ -820,7 +820,9 @@ func (r *renderer) htmlValue(d *Dyn) (any, error) {
 // trustedHTML checks the argument o of a prop that takes markup the caller
 // trusts: a state field of kind html, or one of the caller's own props of
 // that kind (a template's param), read whole; a string literal, which the
-// template's author wrote; or null for none. An expression is no mark of trust.
+// template's author wrote; null for none; or an expression built of those
+// (concatenation) and of the caller's own methods that return trusted
+// markup, as a Go page's RawHTML expression is.
 func trustedHTML(o Operand, at string, sc *scope) error {
 	switch {
 	case o.IsLit:
@@ -828,12 +830,51 @@ func trustedHTML(o Operand, at string, sc *scope) error {
 			return nil // markup the template's author wrote, or none
 		}
 		return fmt.Errorf("%s: a prop of markup takes a string literal, a state field of kind html or null", at)
-	case o.X != nil || o.If != nil || o.El != nil:
-		return fmt.Errorf("%s: a prop of markup the caller trusts takes a state field of kind html, read whole, or a string literal, not an expression", at)
+	case o.If != nil || o.El != nil:
+		return fmt.Errorf("%s: a prop of markup the caller trusts takes a state field of kind html, read whole, a string literal, or an expression of those", at)
+	case o.X != nil:
+		if !trustedExpr(o.X, sc) {
+			return fmt.Errorf("%s: a prop of markup the caller trusts takes an expression of markup it trusts (state fields of kind html, string literals, concatenation, and methods of the component that return markup), and this one holds something else", at)
+		}
+		return nil
 	case sc == nil || sc.fields == nil:
 		return nil
 	case len(o.P) != 1 || slices.Contains(sc.loops, o.P[0]) || sc.fields[o.P[0]].Kind != KindHTML:
 		return fmt.Errorf("%s: path %s: a prop of markup the caller trusts takes a state field of kind html (or a param of that kind), the host's mark that it trusts it", at, strings.Join(o.P, "."))
 	}
 	return nil
+}
+
+// trustedExpr reports whether x is markup the caller trusts: a literal
+// string, a whole field of kind html, a concatenation of those, or a call
+// of one of the component's own methods the manifest says returns markup.
+func trustedExpr(x *Expr, sc *scope) bool {
+	switch {
+	case x.Call != nil:
+		return x.Call.Self && x.Call.On == "" && len(x.Call.Then) == 0 && sc != nil && sc.htmlMethods[x.Call.Name]
+	case x.Op == "+" && len(x.Args) > 0:
+		for i := range x.Args {
+			if !trustedExpr(&x.Args[i], sc) {
+				return false
+			}
+		}
+		return true
+	case x.Op != "" || x.Sig != nil || x.Slot != nil || x.Link != nil:
+		return false
+	case x.P != nil:
+		return sc == nil || sc.fields == nil || len(x.P) == 1 && !slices.Contains(sc.loops, x.P[0]) && sc.fields[x.P[0]].Kind == KindHTML
+	}
+	_, ok := x.Lit.(string)
+	return ok
+}
+
+func nameSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
 }
