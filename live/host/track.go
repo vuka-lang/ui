@@ -169,8 +169,8 @@ var versionSeq atomic.Uint64
 // versionOf is the version of a state field's value: a number no other
 // value of the field had.
 func (h *HostComponent) versionOf(field string) uint64 {
-	if i, ok := h.def.fieldPos[field]; ok && i < len(h.ver) {
-		return h.ver[i]
+	if i, ok := h.def.fieldPos[field]; ok && i < len(h.cells) {
+		return h.cells[i].ver
 	}
 	return 0
 }
@@ -180,10 +180,8 @@ func (h *HostComponent) bump(field string) {
 	if !ok {
 		return
 	}
-	if h.ver == nil {
-		h.ver = make([]uint64, len(h.def.fieldPos))
-	}
-	h.ver[i] = versionSeq.Add(1)
+	h.cellsOf()
+	h.cells[i].ver = versionSeq.Add(1)
 }
 
 // setState makes next the instance's state. A field whose value is equal to
