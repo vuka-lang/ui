@@ -201,7 +201,7 @@ func kind(comp string, f reflect.StructField, consts map[string][][2]string) str
 		return "go"
 	case reflect.Slice:
 		et := t.Elem()
-		if et.Kind() == reflect.Struct && et.Name() != "" && content(et) != "" {
+		if et.Kind() == reflect.Struct && et.Name() != "" && (content(et) != "" || hasEvent(et)) {
 			return "slots"
 		}
 		if et.Kind() == reflect.Struct && et.PkgPath() != "" && hasFunc(et) {
@@ -216,8 +216,26 @@ func kind(comp string, f reflect.StructField, consts map[string][][2]string) str
 			return "go"
 		}
 		return "object"
+	case reflect.Pointer:
+		switch t.Elem().Kind() {
+		case reflect.String, reflect.Bool, reflect.Int, reflect.Float64:
+			if t.Elem().PkgPath() == "" {
+				return kind(comp, reflect.StructField{Name: f.Name, Type: t.Elem(), Tag: f.Tag}, consts)
+			}
+		}
 	}
 	return "go"
+}
+
+// hasEvent reports whether struct t has an exported On… field taking an
+// event: a repeated slot's element with no markup of its own (a Tab).
+func hasEvent(t reflect.Type) bool {
+	for _, f := range reflect.VisibleFields(t) {
+		if f.IsExported() && f.Type == anyType && strings.HasPrefix(f.Name, "On") {
+			return true
+		}
+	}
+	return false
 }
 
 // content is a repeated slot's element's prop its content fills: its

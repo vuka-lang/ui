@@ -30,6 +30,7 @@ var Kit = []Entry{
 	{Name: "ui.Checkbox", Type: reflect.TypeFor[ui.Checkbox]()},
 	{Name: "ui.DataTable", Type: reflect.TypeFor[ui.DataTable[any]]()},
 	{Name: "ui.Dialog", Type: reflect.TypeFor[ui.Dialog]()},
+	{Name: "ui.Drawer", Type: reflect.TypeFor[ui.Drawer]()},
 	{Name: "ui.Field", Type: reflect.TypeFor[ui.Field]()},
 	{Name: "ui.Form", Type: reflect.TypeFor[ui.Form]()},
 	{Name: "ui.Image", Type: reflect.TypeFor[ui.Image]()},
@@ -37,6 +38,7 @@ var Kit = []Entry{
 	{Name: "ui.Link", Type: reflect.TypeFor[ui.LinkProps](), Func: func(p any) ui.Node { return ui.Link(p.(ui.LinkProps)) }},
 	{Name: "ui.Modal", Type: reflect.TypeFor[ui.Modal]()},
 	{Name: "ui.Password", Type: reflect.TypeFor[ui.Password]()},
+	{Name: "ui.Popover", Type: reflect.TypeFor[ui.Popover]()},
 	{Name: "ui.Select", Type: reflect.TypeFor[ui.Select]()},
 	{Name: "ui.Skeleton", Type: reflect.TypeFor[ui.Skeleton]()},
 	{Name: "ui.Submit", Type: reflect.TypeFor[ui.Submit]()},
@@ -51,8 +53,19 @@ var Kit = []Entry{
 // Unavailable are the kit's components a host page can't render, and why:
 // what the compiler says of a tag naming one.
 var Unavailable = map[string]string{
-	"ui.ModalOf": "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>",
-	"ui.FormFor": "a Go form binds a Go struct: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.ModalOf":    "it follows a ui.State, a Go value a host page has none of: use <ui.Modal open={…} onClose={…}>",
+	"ui.ConfirmBox": "a dialog the page opens with ui.JS.Call(ui.ConfirmBox{…}), a Go value: use <ui.Modal> and an event",
+	"ui.Notice":     "a toast the page opens with ui.JS.Call(ui.Notice{…}), a Go value: use <ui.Toast>",
+	"ui.Show":       "it follows browser state, which a host page doesn't have yet",
+	"ui.Lazy":       "it follows browser state, which a host page doesn't have yet",
+	"ui.Teleport":   "it follows browser state, which a host page doesn't have yet",
+	"ui.Temporary":  "it follows browser state, which a host page doesn't have yet",
+	"ui.ShowOnce":   "it follows browser state, which a host page doesn't have yet",
+	"ui.Choices":    "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Error":      "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Summary":    "it renders a Go form's errors: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.Fieldset":   "it renders a field of a Go form: declare a form field (kind form) and render it with <ui.Form for={…}>",
+	"ui.FormFor":    "a Go form binds a Go struct: declare a form field (kind form) and render it with <ui.Form for={…}>",
 }
 
 // EventArgs is how many values a component passes the handler of an event

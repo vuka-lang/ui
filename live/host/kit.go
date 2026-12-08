@@ -33,6 +33,7 @@ import (
 //	{"event":"close", "args":[…]} an event of the page's: the component calls it as a Go handler, and the host gets the page's event
 //	{"tree":<tree>, "let":"row"}  markup: a slot (<slot:footer>), let naming the value a func slot passes
 //	{"items":[{"props":{…}, "tree":<tree>, "let":"row"}]}  a repeated slot (<slot:column>), one element each
+//	{"icon":"plus", "class":"size-4"}  a node prop holding a built-in icon (ui.Icon(name, class))
 //
 // and "attrs", for a component that forwards attributes it has no prop
 // for (ui.Fallthrough), lists them in order: [{"name":"data-id", "value":<value-or-literal>}].
@@ -159,6 +160,8 @@ type KitValue struct {
 	Tree  *Tree
 	Let   string
 	Items []KitItem
+	// Icon is a node prop's built-in icon, IconClass its class.
+	Icon, IconClass string
 }
 
 // KitItem is a repeated slot's element: its props and its content.
@@ -247,7 +250,7 @@ func decodeKitProps(raw json.RawMessage, at string) (map[string]KitValue, error)
 }
 
 func decodeKitValue(raw json.RawMessage, at string) (KitValue, error) {
-	m, err := fields(raw, at, "p", "lit", "event", "args", "tree", "let", "items")
+	m, err := fields(raw, at, "p", "lit", "event", "args", "tree", "let", "items", "icon", "class")
 	if err != nil {
 		return KitValue{}, fmt.Errorf("%s (a prop's value is {\"p\"}, {\"lit\"}, {\"event\"}, {\"tree\"} or {\"items\"})", err)
 	}
@@ -263,6 +266,20 @@ func decodeKitValue(raw json.RawMessage, at string) (KitValue, error) {
 			return v, err
 		}
 		v.Op = &o
+	case has("icon"):
+		for k := range m {
+			if k != "icon" && k != "class" {
+				return v, fmt.Errorf("%s: an icon has icon and class, not %s", at, k)
+			}
+		}
+		if err := json.Unmarshal(m["icon"], &v.Icon); err != nil || v.Icon == "" {
+			return v, fmt.Errorf("%s.icon: %s isn't an icon's name", at, short(m["icon"]))
+		}
+		if c, ok := m["class"]; ok && !isNull(c) {
+			if err := json.Unmarshal(c, &v.IconClass); err != nil {
+				return v, fmt.Errorf("%s.class: want a string", at)
+			}
+		}
 	case has("event"):
 		for k := range m {
 			if k != "event" && k != "args" {
@@ -349,6 +366,11 @@ func (v KitValue) MarshalJSON() ([]byte, error) {
 	switch {
 	case v.Op != nil:
 		return json.Marshal(*v.Op)
+	case v.Icon != "":
+		return json.Marshal(struct {
+			Icon  string `json:"icon"`
+			Class string `json:"class,omitempty"`
+		}{v.Icon, v.IconClass})
 	case v.Event != "":
 		return json.Marshal(struct {
 			Event string    `json:"event"`
@@ -489,6 +511,9 @@ func checkKitValue(at, comp string, p *kitProp, v KitValue, tk tokenizer, sc *sc
 		}
 		return armBalanced(v.Tree, at+".tree", tk, letScope(sc, v.Let))
 	case "slots":
+		if v.Op != nil && p.Content == "" {
+			return checkKitLit(at, comp, p, v, sc)
+		}
 		if v.Items == nil {
 			return want("a repeated slot: {\"items\":[…]}")
 		}
@@ -511,6 +536,9 @@ func checkKitValue(at, comp string, p *kitProp, v KitValue, tk tokenizer, sc *sc
 		}
 		return nil
 	case "node":
+		if v.Icon != "" {
+			return nil
+		}
 		if v.Tree != nil {
 			if v.Let != "" {
 				return fmt.Errorf("%s: %s's %s takes no let: it is a Node", at, comp, p.Name)
@@ -518,8 +546,13 @@ func checkKitValue(at, comp string, p *kitProp, v KitValue, tk tokenizer, sc *sc
 			return armBalanced(v.Tree, at+".tree", tk, sc)
 		}
 	}
+	return checkKitLit(at, comp, p, v, sc)
+}
+
+// checkKitLit checks a prop set to a value-or-literal.
+func checkKitLit(at, comp string, p *kitProp, v KitValue, sc *scope) error {
 	if v.Op == nil {
-		return want("a value: {\"p\":…} or {\"lit\":…}")
+		return fmt.Errorf("%s: %s's %s is a value: {\"p\":…} or {\"lit\":…}", at, comp, p.Name)
 	}
 	if !v.Op.IsLit {
 		return sc.check(v.Op.P, at)
@@ -567,7 +600,7 @@ func kitLitFits(p *kitProp, lit any) string {
 		default:
 			return "is text or markup"
 		}
-	case "list":
+	case "list", "slots":
 		if _, ok := lit.([]any); !ok {
 			return "is a list"
 		}
@@ -763,6 +796,16 @@ func (r *renderer) setKitProps(v reflect.Value, comp string, props map[string]*k
 }
 
 func (r *renderer) setKitProp(f reflect.Value, p *kitProp, kv KitValue) error {
+	if f.Kind() == reflect.Pointer && p.Kind != "node" && p.Kind != "slots" {
+		x := reflect.New(f.Type().Elem())
+		if kv.Op != nil && r.operand(*kv.Op) != nil {
+			if err := setKitValue(x.Elem(), p.Kind, r.operand(*kv.Op)); err != nil {
+				return err
+			}
+			f.Set(x)
+		}
+		return nil
+	}
 	switch p.Kind {
 	case "event":
 		f.Set(reflect.ValueOf(r.callback(p, kv.Event, kv.Args)))
@@ -771,8 +814,19 @@ func (r *renderer) setKitProp(f reflect.Value, p *kitProp, kv KitValue) error {
 		f.Set(r.slotFunc(f.Type(), kv.Tree, kv.Let))
 		return nil
 	case "slots":
+		if kv.Op != nil {
+			return setKitValue(f, "list", r.operand(*kv.Op))
+		}
 		return r.setSlots(f, p, kv.Items)
 	case "node":
+		if kv.Icon != "" {
+			var class []string
+			if kv.IconClass != "" {
+				class = append(class, kv.IconClass)
+			}
+			f.Set(reflect.ValueOf(ui.Icon(kv.Icon, class...)))
+			return nil
+		}
 		if kv.Tree != nil {
 			f.Set(reflect.ValueOf(ui.Node(r.markup(kv.Tree, "", nil))))
 			return nil
