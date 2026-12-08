@@ -36,7 +36,7 @@ func (c *Component) checkEmbedded(at string) error {
 	for _, name := range slices.Sorted(mapKeys(c.State)) {
 		f := c.State[name]
 		switch f.Kind {
-		case KindUpload, KindPresence, KindForm:
+		case KindPresence:
 			return fmt.Errorf("%s.state.%s: an embedded component has no %s field: only a routed page does", at, name, f.Kind)
 		}
 		if f.URL != "" {
