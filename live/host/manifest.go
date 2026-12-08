@@ -173,6 +173,7 @@ type Component struct {
 	vars         map[string]*ContextVar      // the manifest's (Manifest.Vars)
 	deferredOf   map[string]string           // its deferred fields, by the group each loads in
 	deferGroups  []ui.DeferGroup             // its groups, by name
+	partGroups   map[string]string           // its parts' groups: the group a live page loads each part's method in → the method (part.go)
 	uses         *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
 	formTypes    map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
 	rowFormTypes map[string]*ui.HostFormType // its row forms, by name (form.go)
@@ -738,8 +739,13 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	for g := range c.Deferred {
 		sc.groups[g] = true
 	}
+	c.partGroups = map[string]string{}
+	sc.parts = c.partGroups
 	if err := c.IR.compile(at+".ir", sc); err != nil {
 		return err
+	}
+	for _, g := range sortedKeys(c.partGroups) {
+		c.deferGroups = append(c.deferGroups, ui.DeferGroup{Name: g})
 	}
 	placeIslands(c.IR, c.Name)
 	c.track()

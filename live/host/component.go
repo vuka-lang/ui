@@ -74,6 +74,8 @@ type hostRare struct {
 	content *ui.Tree
 	// slots: the slots its tag filled, by name, as of its parent's latest render
 	slots map[string]any
+	// partVals are the values the parts' methods returned, by group (part.go)
+	partVals map[string]any
 	// stale: TakeProps changed only the content, which the host needn't hear of
 	onlyContent bool
 
