@@ -40,6 +40,12 @@ type ContextVar struct {
 	Fields   []string `json:"fields,omitempty"`
 	Personal bool     `json:"personal,omitempty"`
 
+	// Members are the members of a field whose value the host knows the
+	// shape of, by the field's dotted path from the variable ("nav" for
+	// ctx.shared.nav): a read naming another is an error. A path absent
+	// reads any member.
+	Members map[string][]string `json:"members,omitempty"`
+
 	scalar bool // a value with no members (csrfToken): a built-in's alone
 	fields map[string]bool
 }
@@ -165,6 +171,18 @@ func (m *Manifest) checkContext() error {
 			}
 			seen[f] = true
 		}
+		for path, names := range v.Members {
+			for _, part := range strings.Split(path, ".") {
+				if !isIdent(part) {
+					return fmt.Errorf("%s (%s).members: %q isn't a path of fields", at, v.Name, path)
+				}
+			}
+			for _, n := range names {
+				if !isIdent(n) {
+					return fmt.Errorf("%s (%s).members[%s]: %q isn't a member's name", at, v.Name, path, n)
+				}
+			}
+		}
 		v.scalar = false
 		v.prepare()
 		vars[v.Name] = v
@@ -207,6 +225,12 @@ func (v *ContextVar) checkRead(p Path, at string) error {
 		return fmt.Errorf("%s: path %s: the template variable %s has no members", at, strings.Join(p, "."), v.Name)
 	case v.fields != nil && !v.fields[p[1]]:
 		return fmt.Errorf("%s: path %s: the template variable %s has no field %q (its fields: %s)%s", at, strings.Join(p, "."), v.Name, p[1], strings.Join(v.Fields, ", "), didYouMean(p[1], v.Fields))
+	}
+	for i := 2; i < len(p) && v.Members != nil; i++ {
+		names, typed := v.Members[strings.Join(p[1:i], ".")]
+		if typed && !slices.Contains(names, p[i]) {
+			return fmt.Errorf("%s: path %s: %s.%s has no member %q (its members: %s)%s", at, strings.Join(p, "."), v.Name, strings.Join(p[1:i], "."), p[i], strings.Join(names, ", "), didYouMean(p[i], names))
+		}
 	}
 	return nil
 }
