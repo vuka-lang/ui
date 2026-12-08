@@ -119,6 +119,16 @@ func EscapeAttr(tag, name, value string) (string, error) {
 
 // EscapeText is s escaped as a Go component writes text.
 func EscapeText(s string) string {
+	plain := true
+	for i := 0; i < len(s); i++ {
+		if htmlSpecial[s[i]] {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
 	var b strings.Builder
 	h := HTMLRenderer{w: &b}
 	h.writeEscaped(s)

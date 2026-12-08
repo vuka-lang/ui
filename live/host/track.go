@@ -402,7 +402,9 @@ func (r *renderer) loopFrames(d *Dyn, items []any, keys []string, render func(i 
 		}
 		l.Items[i] = t
 	}
-	if vers != nil {
+	if vers != nil && h.renders > 1 {
+		// kept from the second render on: a page nobody has used holds no
+		// copy of its frames beside the table's
 		if h.loops == nil {
 			h.loops = map[uint64]*loopCache{}
 		}
@@ -508,8 +510,8 @@ func keyedItemOf(d *Dyn) *keyedItem {
 	return &keyedItem{s: st, fp: h.Sum64()}
 }
 
-// withKey is item with its key written on its root element.
-func (k *keyedItem) withKey(item *ui.Tree, key any) *ui.Tree {
+// attr is the key's attribute.
+func (k *keyedItem) attr(key any) string {
 	var txt string
 	switch x := normalNumber(key).(type) {
 	case string:
@@ -519,7 +521,5 @@ func (k *keyedItem) withKey(item *ui.Tree, key any) *ui.Tree {
 	default:
 		txt, _ = text(key)
 	}
-	dyn := make([]any, 0, len(item.Dyn)+1)
-	dyn = append(dyn, ` data-vk-key="`+ui.EscapeText(txt)+`"`)
-	return &ui.Tree{Key: k.fp, Statics: k.s, Dyn: append(dyn, item.Dyn...)}
+	return ` data-vk-key="` + ui.EscapeText(txt) + `"`
 }

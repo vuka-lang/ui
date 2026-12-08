@@ -78,8 +78,20 @@ type loopVar struct {
 	item any
 }
 
-func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
-	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
+func (r *renderer) tree(t *Tree) (*ui.Tree, error) { return r.keyedTree(t, nil, nil) }
+
+// keyedTree is t rendered; for a loop's item (k set) its root element also
+// carries the item's key, data-vk-key, as its first dynamic.
+func (r *renderer) keyedTree(t *Tree, k *keyedItem, key any) (*ui.Tree, error) {
+	var out *ui.Tree
+	at := 0
+	if k != nil {
+		out = &ui.Tree{Key: k.fp, Statics: k.s, Dyn: make([]any, len(t.D)+1)}
+		out.Dyn[0] = k.attr(key)
+		at = 1
+	} else {
+		out = &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
+	}
 	for i := range t.D {
 		v, err := r.dyn(&t.D[i])
 		if err == nil && r.fail != nil && *r.fail != nil {
@@ -88,7 +100,7 @@ func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Dyn[i] = v
+		out.Dyn[at+i] = v
 	}
 	return out, nil
 }
@@ -260,11 +272,10 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
 	return r.loopFrames(d, items, keys, func(i int) (*ui.Tree, error) {
 		r.vars[len(r.vars)-1].item = items[i]
-		t, err := r.tree(d.Tree)
-		if err == nil && keys != nil && d.keyed != nil {
-			t = d.keyed.withKey(t, lookup(items[i], d.Key))
+		if keys != nil && d.keyed != nil {
+			return r.keyedTree(d.Tree, d.keyed, lookup(items[i], d.Key))
 		}
-		return t, err
+		return r.tree(d.Tree)
 	})
 }
 
@@ -441,23 +452,29 @@ func (r *renderer) strictOperandValue(o Operand) (any, error) {
 
 // strictLookup is lookup from the named root, erring on member reads of
 // what has no such member (strictValue above).
-func strictLookup(v any, p Path, walked string) (any, error) {
-	for _, seg := range p {
+func strictLookup(v any, p Path, root string) (any, error) {
+	for n, seg := range p {
+		walked := func() string {
+			if n == 0 {
+				return root
+			}
+			return root + "." + strings.Join(p[:n], ".")
+		}
 		switch x := normalNumber(v).(type) {
 		case nil:
 			return nil, nil
 		case map[string]any:
 			e, ok := x[seg]
 			if !ok {
-				return nil, fmt.Errorf("%s is an object with no member %q%s", walked, seg, didYouMean(seg, keys(x)))
+				return nil, fmt.Errorf("%s is an object with no member %q%s", walked(), seg, didYouMean(seg, keys(x)))
 			}
 			v = e
 		case string, float64, bool:
-			return nil, fmt.Errorf("%s is %s (%s), which has no member %q", walked, jsonType(x), preview(x), seg)
+			return nil, fmt.Errorf("%s is %s (%s), which has no member %q", walked(), jsonType(x), preview(x), seg)
 		case []any:
 			i, err := strconv.Atoi(seg)
 			if err != nil {
-				return nil, fmt.Errorf("%s is a list, which has no member %q", walked, seg)
+				return nil, fmt.Errorf("%s is a list, which has no member %q", walked(), seg)
 			}
 			if i < 0 || i >= len(x) {
 				v = nil
@@ -467,7 +484,6 @@ func strictLookup(v any, p Path, walked string) (any, error) {
 		default:
 			v = lookup(v, Path{seg})
 		}
-		walked += "." + seg
 	}
 	return v, nil
 }
@@ -634,6 +650,9 @@ func text(v any) (string, error) {
 	case bool:
 		return strconv.FormatBool(x), nil
 	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return strconv.FormatInt(int64(x), 10), nil
+		}
 		return strconv.FormatFloat(x, 'f', -1, 64), nil
 	}
 	j, err := marshal(v)

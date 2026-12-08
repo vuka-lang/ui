@@ -71,12 +71,13 @@ type HostComponent struct {
 	// what its loops rendered, the host's revision of the state and the
 	// fields the engine wrote since, and the large values it holds in the
 	// process's table (statestore.go)
-	ver   []uint64 // by position in def.fieldPos
-	seq   uint64
-	loops map[uint64]*loopCache
-	rev   uint64
-	wrote map[string]bool
-	holds *stateHolds
+	ver     []uint64 // by position in def.fieldPos
+	renders int      // its renders, to keep what they built only once the page is used
+	seq     uint64
+	loops   map[uint64]*loopCache
+	rev     uint64
+	wrote   map[string]bool
+	holds   *stateHolds
 }
 
 var (
@@ -378,6 +379,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
+	h.renders++
 	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageIfRead(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
