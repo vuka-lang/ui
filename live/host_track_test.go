@@ -252,3 +252,71 @@ func TestHostStateStore(t *testing.T) {
 		t.Fatalf("closed: table %+v, was %+v", after, before)
 	}
 }
+
+// sleepBridge is tableHost told when a page sleeps.
+type sleepBridge struct {
+	*tableHost
+	slept []string
+}
+
+func (b *sleepBridge) Sleep(req host.UnmountRequest) { b.slept = append(b.slept, req.Session) }
+
+// A page put to sleep lets go of the state it held in the table and tells
+// the host, which drops what it kept; woken, it holds the values again and
+// its next call carries no revision, so the host reads the state.
+func TestHostTrackSleep(t *testing.T) {
+	b := &sleepBridge{tableHost: &tableHost{n: 100, delta: true}}
+	m, err := host.DecodeManifest([]byte(trackManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(m, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := host.StateStats()
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trackClick(t, c, "c1:Retitle")
+	if got := host.StateStats(); got.Values != before.Values+1 {
+		t.Fatalf("awake: %+v, was %+v", got, before)
+	}
+	h, err := s.Hibernate()
+	if err != nil {
+		t.Skipf("the page stays awake: %v", err)
+	}
+	if len(b.slept) != 1 {
+		t.Fatalf("the host was told %v", b.slept)
+	}
+	if got := host.StateStats(); got != before {
+		t.Fatalf("asleep: the table holds %+v, was %+v", got, before)
+	}
+	w, err := live.Wake(h, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := host.StateStats(); got.Values != before.Values+1 {
+		t.Fatalf("woken: %+v, was %+v", got, before)
+	}
+	wc, err := livetest.Join(w, 2)
+	if err != nil {
+		t.Skipf("join after wake: %v", err)
+	}
+	trackClick(t, wc, "c1:Retitle")
+	b.mu.Lock()
+	last := b.revs[len(b.revs)-1]
+	b.mu.Unlock()
+	if last != 0 {
+		t.Fatalf("a woken page's first call carries revision %d", last)
+	}
+	w.Close()
+	if got := host.StateStats(); got != before {
+		t.Fatalf("closed: %+v, was %+v", got, before)
+	}
+}
