@@ -27,10 +27,10 @@
       "name": "join and leave",
       "steps": [
         {"join": "/room/lobby?user=ada", "as": "ada"},
-        {"join": "/room/lobby?user=bob", "as": "bob", "contains": ["<li>ada</li><li>bob</li>"]},
-        {"until": "<li>ada</li><li>bob</li>", "on": "ada"},
+        {"join": "/room/lobby?user=bob", "as": "bob", "contains": ["<li data-vk-key=\"ada\">ada</li><li data-vk-key=\"bob\">bob</li>"]},
+        {"until": "<li data-vk-key=\"ada\">ada</li><li data-vk-key=\"bob\">bob</li>", "on": "ada"},
         {"close": "bob"},
-        {"until": "<ul class=\"online\"><li>ada</li></ul>", "on": "ada"}
+        {"until": "<ul class=\"online\"><li data-vk-key=\"ada\">ada</li></ul>", "on": "ada"}
       ]
     }
   ]

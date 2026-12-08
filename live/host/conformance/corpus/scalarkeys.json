@@ -20,15 +20,15 @@
     {
       "name": "scalar items keyed by value render",
       "steps": [
-        {"get": "/", "status": 200, "contains": ["<li>Alpha</li><li>Beta</li><li>Gamma</li>"]}
+        {"get": "/", "status": 200, "contains": ["<li data-vk-key=\"Alpha\">Alpha</li><li data-vk-key=\"Beta\">Beta</li><li data-vk-key=\"Gamma\">Gamma</li>"]}
       ]
     },
     {
       "name": "scalar items keyed by value move and drop",
       "steps": [
         {"join": "/", "as": "a"},
-        {"event": "swap", "on": "a", "contains": ["<li>Gamma</li><li>Beta</li><li>Alpha</li>"]},
-        {"event": "drop", "on": "a", "contains": ["<li>Alpha</li><li>Gamma</li>"], "absent": ["Beta"]}
+        {"event": "swap", "on": "a", "contains": ["<li data-vk-key=\"Gamma\">Gamma</li><li data-vk-key=\"Beta\">Beta</li><li data-vk-key=\"Alpha\">Alpha</li>"]},
+        {"event": "drop", "on": "a", "contains": ["<li data-vk-key=\"Alpha\">Alpha</li><li data-vk-key=\"Gamma\">Gamma</li>"], "absent": ["Beta"]}
       ]
     }
   ]
