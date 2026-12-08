@@ -45,6 +45,9 @@ func (c *Component) checkEmbedded(at string) error {
 		if f.URL != "" {
 			return fmt.Errorf("%s.state.%s: an embedded component binds no URL: its parent sets its props", at, name)
 		}
+		if f.AutoID && (!f.Prop || f.Kind != KindString) {
+			return fmt.Errorf("%s.state.%s: an autoid field is a string prop of an embedded component", at, name)
+		}
 		if f.Prop {
 			switch f.Kind {
 			case KindString, KindInt, KindFloat, KindBool, KindAny, KindSignal, KindHTML:

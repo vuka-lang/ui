@@ -1,9 +1,11 @@
 package live_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/vuka-lang/ui/v2"
 	"github.com/vuka-lang/ui/v2/live/host"
 	"github.com/vuka-lang/ui/v2/live/host/hosttest"
 )
@@ -280,5 +282,76 @@ func TestHostEmbeddedAction(t *testing.T) {
 	}
 	if n := len(f.CallsOf("update")); n != 0 {
 		t.Fatalf("%d updates: an action is no prop", n)
+	}
+}
+
+const autoIDApp = `{
+  "v": 0,
+  "name": "app",
+  "routes": [{"path": "/", "component": "Board"}],
+  "components": [{
+    "name": "Board",
+    "ir": {"s": ["<main>", "", "", "</main>"], "d": [
+      {"t": "call", "component": "widgets.Dlg", "args": {}, "key": {"lit": "a"}},
+      {"t": "call", "component": "widgets.Dlg", "args": {"ID": {"lit": "confirm"}}, "key": {"lit": "b"}},
+      {"t": "call", "component": "widgets.Dlg", "args": {}, "key": {"lit": "c"}}]},
+    "state": {},
+    "events": []
+  }, {
+    "name": "widgets.Dlg",
+    "embedded": true,
+    "ir": {"s": ["<dialog id=\"", "\"><i>", "</i><button", ">+</button></dialog>"], "d": [
+      {"t": "v", "p": ["ID"], "esc": "attr"},
+      {"t": "expr", "x": {"op": "suffix", "args": [{"p": ["ID"]}, {"lit": "title"}]}, "esc": "text"},
+      {"t": "send", "event": "Inc"}]},
+    "state": {"ID": {"kind": "string", "prop": true, "autoid": true}, "n": {"kind": "int"}},
+    "events": ["Inc"]
+  }]
+}`
+
+// An AutoID prop of a live component a tag leaves out is the instance's
+// id: unique on the page, the same through the instance's events and the
+// parent's renders; the tag's own id wins.
+func TestHostEmbeddedAutoID(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(autoIDApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{
+		"Board": {Mount: func(st map[string]any, _ string) (map[string]any, []string, error) { return st, nil, nil }},
+		"widgets.Dlg": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				st["n"] = float64(0)
+				return st, nil, nil
+			},
+			Events: map[string]func(map[string]any, []any) (map[string]any, error){
+				"Inc": func(st map[string]any, _ []any) (map[string]any, error) {
+					st["n"] = float64(hosttest.Num(st["n"]) + 1)
+					return st, nil
+				},
+			},
+		},
+	})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := hostClient(t, app, "/")
+	ids := func() []string {
+		var out []string
+		for _, m := range regexp.MustCompile(`<dialog [^>]*? id="([^"]*)"`).FindAllStringSubmatch(c.HTML(), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	first := ids()
+	if len(first) != 3 || first[1] != "confirm" || first[0] == "" || first[0] == first[2] || !strings.Contains(c.HTML(), "<i>confirm-title</i>") || !strings.Contains(c.HTML(), "<i>"+first[0]+"-title</i>") {
+		t.Fatalf("ids %v in %s", first, c.HTML())
+	}
+	if _, err := c.Event(ui.Event{Target: "c2:Inc", Type: "click"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); strings.Join(got, ",") != strings.Join(first, ",") {
+		t.Fatalf("an event changed the ids: %v then %v", first, got)
 	}
 }
