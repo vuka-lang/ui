@@ -37,3 +37,34 @@ func TestHostFormOwnMarkup(t *testing.T) {
 	html = c.HTML()
 	mustHave(t, html, "an error", `Enter an email address in the correct format`, `There is a problem`, `aria-invalid="true"`)
 }
+
+// A control outside its form belongs to it by the form's id, and a choice
+// field's fieldset carries its state and its legend its label.
+func TestHostFormBoundAndFieldGroup(t *testing.T) {
+	const m = `{"v": 0, "name": "own", "routes": [{"path": "/own", "component": "Own"}], "components": [{"name": "Own",
+	  "ir": {"s": ["<main>", "<footer>", "</footer></main>"], "d": [
+	    {"t": "kit", "component": "ui.FormElement", "props": {"for": {"p": ["login"]}, "onSubmit": {"event": "save"}},
+	     "children": {"s": ["", ""], "d": [{"t": "kit", "component": "ui.FormFieldGroup", "props": {"for": {"p": ["login", "plan"]}, "class": {"lit": "group"}},
+	       "children": {"s": ["", "", ""], "d": [
+	         {"t": "kit", "component": "ui.FormLegend", "props": {"for": {"p": ["login", "plan"]}}},
+	         {"t": "kit", "component": "ui.Choices", "props": {"for": {"p": ["login", "plan"]}}}]}}]}},
+	    {"t": "kit", "component": "ui.FormBound", "props": {"for": {"p": ["login"]}, "class": {"lit": "go"}},
+	     "children": {"s": ["Save"], "d": []}}]},
+	  "state": {"login": {"kind": "form", "form": {"type": "Login", "fields": [
+	    {"name": "plan", "kind": "string", "choices": [{"value": "free", "label": "Free"}, {"value": "pro", "label": "Pro"}]}]}}},
+	  "events": ["save"]}]}`
+	hm, err := host.DecodeManifest([]byte(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(hm, hosttest.NewFake(map[string]hosttest.Behavior{"Own": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := hostClient(t, app, "/own").HTML()
+	mustHave(t, html, "bound and grouped",
+		`<button form="login" class="go">Save</button>`,
+		`<fieldset data-vk-name="plan" class="group">`,
+		`<legend>Plan</legend>`,
+		`<div class="vk-choices"`)
+}

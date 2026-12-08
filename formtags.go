@@ -98,3 +98,80 @@ func withClassOf(class string, attrs Fallthrough) string {
 	}
 	return class
 }
+
+// FormBound is a control outside its form that belongs to it, as <button
+// form={Form}> is in a Go form's markup: a modal's footer, a toolbar. Tag is
+// the element ("button", the default, or "input", "select", "textarea",
+// "fieldset", "output"); its form attribute is the form element's id, and
+// its content (a void element has none) and attributes are the page's.
+type FormBound struct {
+	// For is the form: for={signup}.
+	For      any
+	Tag      string
+	Class    string
+	Children Node
+	Attrs    Fallthrough
+}
+
+// View is the element.
+func (c FormBound) View() Node {
+	tag := cmpOr(c.Tag, "button")
+	attrs := []Attr{{Name: "form", Value: ModelID(c.For)}}
+	if cl := withClassOf(c.Class, c.Attrs); cl != "" {
+		attrs = append(attrs, Attr{Name: "class", Value: cl})
+	}
+	attrs = append(attrs, c.Attrs.Attrs()...)
+	if tag == "input" {
+		return El(tag, attrs)
+	}
+	return El(tag, attrs, c.Children)
+}
+
+// Render renders the element's View.
+func (c FormBound) Render(ctx context.Context, w io.Writer) error { return c.View().Render(ctx, w) }
+
+// FormFieldGroup is the <fieldset for={Form.Plan}> of a field with choices
+// (radios, checkboxes): the fieldset carries the field's error state and the
+// aria-describedby of its hint and error. Its content and attributes are
+// the page's.
+type FormFieldGroup struct {
+	// For is the field: for={signup.plan}.
+	For      any
+	Class    string
+	Children Node
+	Attrs    Fallthrough
+}
+
+// View is the fieldset.
+func (g FormFieldGroup) View() Node {
+	attrs := FieldsetAttrs(g.For)
+	if cl := withClassOf(g.Class, g.Attrs); cl != "" {
+		attrs = append(attrs, Attr{Name: "class", Value: cl})
+	}
+	attrs = append(attrs, g.Attrs.Attrs()...)
+	return El("fieldset", attrs, g.Children)
+}
+
+// Render renders the fieldset's View.
+func (g FormFieldGroup) Render(ctx context.Context, w io.Writer) error {
+	return g.View().Render(ctx, w)
+}
+
+// FormLegend is the empty <legend/> of a <fieldset for>: the field's label.
+type FormLegend struct {
+	// For is the field of the fieldset around it.
+	For   any
+	Class string
+}
+
+// View is the legend.
+func (l FormLegend) View() Node {
+	var attrs []Attr
+	if l.Class != "" {
+		attrs = append(attrs, Attr{Name: "class", Value: l.Class})
+	}
+	return El("legend", attrs, ModelLabel(l.For))
+}
+
+// Render renders the legend's View.
+func (l FormLegend) Render(ctx context.Context, w io.Writer) error { return l.View().Render(ctx, w) }
