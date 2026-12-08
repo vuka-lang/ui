@@ -145,6 +145,16 @@ type Dyn struct {
 	// an island's members but its content, Children (island.go)
 	Island *Island `json:"-"`
 
+	// a call's passed-on attributes and child, a fwdel's element
+	// (fwd.go)
+	Fwd     []FwdAttr `json:"-"`
+	AsChild *FwdChild `json:"-"`
+	Tag     string    `json:"-"`
+	Void    bool      `json:"-"`
+	All     bool      `json:"-"`
+	FAttrs  []FwdAttr `json:"-"`
+	Kids    *Tree     `json:"-"`
+
 	// Kit is a kit node's content (kit.go)
 	Kit *KitNode `json:"-"`
 
@@ -526,6 +536,10 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeKit(m, at)
 	case TShow, TTemporary, TLazy, TBindClass:
 		return d.decodeShow(m, at)
+	case TFwdEl:
+		return d.decodeFwdEl(m, at)
+	case TSpread:
+		return d.decodeSpread(m, at)
 	}
 	return nil
 }
@@ -966,6 +980,10 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkKit(at, tk, sc)
 	case TShow, TTemporary, TLazy, TBindClass:
 		return d.checkShow(at, tk, sc)
+	case TFwdEl:
+		return d.checkFwdEl(at, tk, sc)
+	case TSpread:
+		return d.checkSpread(at, tk, sc)
 	}
 	return nil
 }
