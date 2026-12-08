@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -45,6 +46,12 @@ const KindHTML Kind = "html"
 // Expr, exprOps and decodeExpr — the expression and its operations — are
 // signal.go's: a binding's expression and these are one form.
 
+// serverOps are the operations only the server evaluates, where it renders:
+// arithmetic, an index, and a list or an object built from its operands
+// (any number; an object's are a string key and its value in turn). A
+// signal's expression, which the browser evaluates, takes none.
+var serverOps = map[string]int{"*": 2, "/": 2, "%": 2, "index": 2, "list": -1, "object": -1}
+
 // MarshalJSON writes an expression as the IR holds it.
 func (x Expr) MarshalJSON() ([]byte, error) {
 	switch {
@@ -72,6 +79,7 @@ func (x Expr) MarshalJSON() ([]byte, error) {
 func init() {
 	nodeFields[TExpr] = struct{ required, optional []string }{[]string{"t", "x", "esc"}, nil}
 	nodeFields[TAttr] = struct{ required, optional []string }{[]string{"t", "name", "x"}, []string{"omit"}}
+	nodeFields[TLet] = struct{ required, optional []string }{[]string{"t", "name", "x"}, []string{"set"}}
 	nodeFields[TStyle] = struct{ required, optional []string }{[]string{"t", "props"}, []string{"style"}}
 	c := nodeFields[TCat]
 	c.optional = append(slices.Clone(c.optional), "classes", "merge")
@@ -89,6 +97,13 @@ func (d Dyn) marshalExprNode() ([]byte, bool, error) {
 			X   *Expr  `json:"x"`
 			Esc string `json:"esc"`
 		}{d.T, d.X, d.Esc}
+	case d.T == TLet:
+		v = struct {
+			T    string `json:"t"`
+			Name string `json:"name"`
+			X    *Expr  `json:"x"`
+			Set  bool   `json:"set,omitempty"`
+		}{d.T, d.Name, d.X, d.Rebind}
 	case d.T == TAttr:
 		v = struct {
 			T    string `json:"t"`
@@ -142,6 +157,18 @@ func (d *Dyn) decodeExprNode(m map[string]json.RawMessage, at string) error {
 		}
 		if err := json.Unmarshal(m["esc"], &d.Esc); err != nil || d.Esc != EscText && d.Esc != EscAttr {
 			return fmt.Errorf("%s.esc: %s, not \"text\" or \"attr\"", at, short(m["esc"]))
+		}
+	case TLet:
+		if err := json.Unmarshal(m["name"], &d.Name); err != nil || !isIdent(d.Name) || d.Name == "_" || d.Name == CtxName {
+			return fmt.Errorf("%s.name: %s isn't a name a statement binds", at, short(m["name"]))
+		}
+		if d.X, err = decodeExpr(m["x"], at+".x"); err != nil {
+			return err
+		}
+		if s, ok := m["set"]; ok {
+			if err := json.Unmarshal(s, &d.Rebind); err != nil {
+				return fmt.Errorf("%s.set: want a bool", at)
+			}
 		}
 	case TAttr:
 		if err := json.Unmarshal(m["name"], &d.Name); err != nil || !attrNameOK(d.Name) {
@@ -212,6 +239,14 @@ func (d *Dyn) checkExprNode(at string, tk *tokenizer, sc *scope) error {
 			return fmt.Errorf("%s: a value renders in text or in a quoted attribute value, not %s", at, tk.where())
 		}
 		return checkServerExpr(d.X, at+".x", sc)
+	case TLet:
+		if d.hc.kind != stText {
+			return fmt.Errorf("%s: a binding stands between tags, not %s", at, tk.where())
+		}
+		if d.Rebind && !sc.bound(d.Name) {
+			return fmt.Errorf("%s: %s is no name bound by a let or a loop", at, d.Name)
+		}
+		return checkServerExpr(d.X, at+".x", sc)
 	case TAttr:
 		if d.hc.kind != stInTag {
 			return fmt.Errorf("%s: an attribute renders between a start tag's attributes, not %s", at, tk.where())
@@ -234,6 +269,9 @@ func (d *Dyn) checkExprNode(at string, tk *tokenizer, sc *scope) error {
 	}
 	return nil
 }
+
+// bound reports whether name is bound by a loop or a let around.
+func (sc *scope) bound(name string) bool { return sc == nil || slices.Contains(sc.loops, name) }
 
 // checkServerExpr checks an expression the server evaluates: its paths
 // against the scope; a signal's read is the browser's, never the server's.
@@ -339,6 +377,10 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return Canon(x.Lit)
 	}
 	arg := func(i int) (any, error) { return r.value(&x.Args[i]) }
+	switch x.Op {
+	case "list", "object":
+		return r.build(x)
+	}
 	a, err := arg(0)
 	if err != nil {
 		return nil, err
@@ -392,6 +434,10 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return nil, err
 	}
 	switch x.Op {
+	case "*", "/", "%":
+		return arith(x.Op, a, b)
+	case "index":
+		return index(a, b)
 	case "==", "!=":
 		eq, err := jsonEqual(a, b)
 		if err != nil {
@@ -446,6 +492,114 @@ func (r *renderer) value(x *Expr) (any, error) {
 	return nil, fmt.Errorf("unknown operation %q", x.Op)
 }
 
+// build is a list or an object operation's value.
+func (r *renderer) build(x *Expr) (any, error) {
+	vals := make([]any, len(x.Args))
+	for i := range x.Args {
+		v, err := r.value(&x.Args[i])
+		if err != nil {
+			return nil, err
+		}
+		vals[i] = v
+	}
+	if x.Op == "list" {
+		return vals, nil
+	}
+	m := make(map[string]any, len(vals)/2)
+	for i := 0; i < len(vals); i += 2 {
+		k, ok := vals[i].(string)
+		if !ok {
+			return nil, &EvalError{"object", "has string keys, not " + jsonType(vals[i])}
+		}
+		m[k] = vals[i+1]
+	}
+	return m, nil
+}
+
+// arith is a * b, a / b or a % b of two numbers: whole numbers divide as
+// Go's ints do, truncating toward zero, and a zero divisor is an error
+// where Go panics. A float64 field holding a whole number divides as an int
+// too, the one place JSON can't tell a float from an int.
+func arith(op string, a, b any) (any, error) {
+	an, aNum := a.(float64)
+	bn, bNum := b.(float64)
+	if !aNum || !bNum {
+		return nil, &EvalError{op, "takes two numbers, not " + jsonType(a) + " and " + jsonType(b)}
+	}
+	whole := an == math.Trunc(an) && bn == math.Trunc(bn)
+	switch op {
+	case "*":
+		return an * bn, nil
+	case "/":
+		if bn == 0 {
+			return nil, &EvalError{op, "integer divide by zero"}
+		}
+		if whole {
+			return math.Trunc(an / bn), nil
+		}
+		return an / bn, nil
+	}
+	if !whole {
+		return nil, &EvalError{op, "takes two whole numbers, not " + jsonType(a) + " and " + jsonType(b) + " with a fraction"}
+	}
+	if bn == 0 {
+		return nil, &EvalError{op, "integer divide by zero"}
+	}
+	return math.Mod(an, bn), nil
+}
+
+// index is a[i]: a list's or a string's byte at a whole number in range, as
+// Go's, or an object's member by a string, null without it, as a map's
+// zero value. Out of range is an error, where Go panics.
+func index(a, i any) (any, error) {
+	switch v := a.(type) {
+	case nil:
+		if _, ok := i.(string); ok {
+			return nil, nil
+		}
+		return nil, outOfRange(i, 0)
+	case map[string]any:
+		k, ok := i.(string)
+		if !ok {
+			if s, err := text(i); err == nil && jsonType(i) == "a number" {
+				k = s
+			} else {
+				return nil, &EvalError{"index", "an object's member is read by a string, not " + jsonType(i)}
+			}
+		}
+		return v[k], nil
+	case []any:
+		n, err := position(i, len(v))
+		if err != nil {
+			return nil, err
+		}
+		return v[n], nil
+	case string:
+		n, err := position(i, len(v))
+		if err != nil {
+			return nil, err
+		}
+		return float64(v[n]), nil
+	}
+	return nil, &EvalError{"index", "reads a list, a string or an object, not " + jsonType(a)}
+}
+
+func position(i any, n int) (int, error) {
+	f, ok := i.(float64)
+	if !ok || f != math.Trunc(f) {
+		return 0, &EvalError{"index", "a list's position is a whole number, not " + jsonType(i)}
+	}
+	if f < 0 || f >= float64(n) {
+		return 0, outOfRange(i, n)
+	}
+	return int(f), nil
+}
+
+func outOfRange(i any, n int) error {
+	s, _ := text(i)
+	return &EvalError{"index", fmt.Sprintf("index out of range [%s] with length %d", s, n)}
+}
+
 func cmpNumber(a, b float64) int {
 	switch {
 	case a < b:
@@ -468,6 +622,22 @@ func (r *renderer) operandValue(o Operand) (any, error) {
 // exprNode renders an expr, attr or style node.
 func (r *renderer) exprNode(d *Dyn) (any, error) {
 	switch d.T {
+	case TLet:
+		v, err := r.value(d.X)
+		if err != nil {
+			return nil, &RenderError{"let " + d.Name, err}
+		}
+		if d.Rebind {
+			for i := len(r.vars) - 1; i >= 0; i-- {
+				if r.vars[i].name == d.Name {
+					r.vars[i].item = v
+					break
+				}
+			}
+		} else {
+			r.vars = append(r.vars, loopVar{name: d.Name, item: v})
+		}
+		return "", nil
 	case TExpr:
 		v, err := r.value(d.X)
 		if err != nil {

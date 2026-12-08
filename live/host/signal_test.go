@@ -264,7 +264,7 @@ func TestSignalManifestErrors(t *testing.T) {
 		{`{"s":["<p>","</p>"],"d":[{"t":"js","on":"click","ops":[]}]}`, sig, "between a start tag's attributes"},
 		{`{"s":["<b","></b>"],"d":[{"t":"bind","x":{"sig":["open"]}}]}`, sig, "between tags"},
 		{`{"s":["<b","></b>"],"d":[{"t":"battr","name":"onclick","x":{"sig":["open"]}}]}`, sig, "can't read a signal"},
-		{`{"s":["<p>","</p>"],"d":[{"t":"bind","x":{"op":"*","args":[]}}]}`, sig, "isn't one of the runtime's operations"},
+		{`{"s":["<p>","</p>"],"d":[{"t":"bind","x":{"op":"**","args":[]}}]}`, sig, "isn't one of the runtime's operations"},
 		{`{"s":["<p></p>"],"d":[]}`, `"open":{"kind":"signal","url":"o"}`, "binds from no URL"},
 		{`{"s":["<p></p>"],"d":[]}`, `"n":{"kind":"int","initial":1}`, "initial is a signal's"},
 	} {

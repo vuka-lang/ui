@@ -33,6 +33,7 @@ const (
 	TCat    = "cat"
 	TIf     = "if"
 	TFor    = "for"
+	TLet    = "let"
 	TSend   = "send"
 	TSubmit = "submit"
 	// a template component's call, and the place a template renders its
@@ -91,6 +92,7 @@ type Dyn struct {
 	Else  *Tree     `json:"else,omitempty"`
 	Over  Path      `json:"over,omitempty"`
 	As    string    `json:"as,omitempty"`
+	Index string    `json:"index,omitempty"` // a for's item position name
 	Key   Path      `json:"key,omitempty"`
 	Tree  *Tree     `json:"tree,omitempty"`
 	Event string    `json:"event,omitempty"`
@@ -127,6 +129,7 @@ type Dyn struct {
 	Omit    bool        `json:"-"`
 	Style   *Expr       `json:"-"`
 	Props   []StyleProp `json:"-"`
+	Rebind  bool        `json:"-"` // a let's set: x = expr, not x := expr
 	Classes bool        `json:"-"`
 	Merge   string      `json:"-"` // a cat's merge: MergeTailwind (merge.go)
 	// an upload's: the upload field it is the control of, and the classes
@@ -320,7 +323,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TValue:    {[]string{"t", "p", "esc"}, []string{"at"}},
 	TCat:      {[]string{"t", "parts"}, []string{"at"}},
 	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at"}},
+	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at", "index"}},
 	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
 	TSlot:     {[]string{"t"}, nil},
@@ -341,7 +344,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 	}
 	spec, ok := nodeFields[*head.T]
 	if !ok {
-		return fmt.Errorf("%s: unknown node type %q (v0 has v, expr, cat, if, for, send, submit, attr, style, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, kit, await, and slot in a layout)", at, *head.T)
+		return fmt.Errorf("%s: unknown node type %q (v0 has v, expr, let, cat, if, for, send, submit, attr, style, js, bind, battr, call, children, upload, stream, rows, island, bindvalue, kit, await, and slot in a layout)", at, *head.T)
 	}
 	at = at + " (" + *head.T + ")"
 	m, err := fields(raw, at, append(slices.Clone(spec.required), spec.optional...)...)
@@ -427,6 +430,14 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		if d.As == CtxName {
 			return fmt.Errorf("%s.as: ctx is the engine's template built-in (ctx.user, ctx.can(\"perm\")), so no loop's item takes its name: name the item otherwise", at)
 		}
+		if _, ok := m["index"]; ok {
+			if err := str("index", &d.Index); err != nil {
+				return err
+			}
+			if !isIdent(d.Index) || d.Index == CtxName || d.Index == d.As {
+				return fmt.Errorf("%s.index: %q isn't a name another than the item's, and ctx", at, d.Index)
+			}
+		}
 		if k, ok := m["key"]; ok && !isNull(k) {
 			if d.Key, err = decodeItemKey(k, at+".key"); err != nil {
 				return err
@@ -462,7 +473,7 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeCall(m, at)
 	case TAwait:
 		return d.decodeAwait(m, at)
-	case TExpr, TAttr, TStyle:
+	case TExpr, TAttr, TStyle, TLet:
 		return d.decodeExprNode(m, at)
 	case TJS, TBind, TBindAttr:
 		return d.decodeChain(m, at)
@@ -774,6 +785,11 @@ func (t *Tree) analyze(at string, tk *tokenizer, sc *scope) error {
 		if err := d.check(dat, tk, sc); err != nil {
 			return err
 		}
+		if d.T == TLet && !d.Rebind && sc != nil {
+			in := *sc
+			in.loops = append(slices.Clip(sc.loops), d.Name) // bound to the end of this tree
+			sc = &in
+		}
 	}
 	t.key = h.Sum64()
 	return t.checkStreams(at)
@@ -864,6 +880,9 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		if sc != nil {
 			in := *sc
 			in.loops, in.inArm = append(slices.Clip(sc.loops), d.As), true
+			if d.Index != "" {
+				in.loops = append(in.loops, d.Index)
+			}
 			inner = &in
 		}
 		return armBalanced(d.Tree, at+".tree", *tk, inner)
@@ -875,7 +894,7 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkChildren(at, tk, sc)
 	case TAwait:
 		return d.checkAwait(at, tk, sc)
-	case TExpr, TAttr, TStyle:
+	case TExpr, TAttr, TStyle, TLet:
 		return d.checkExprNode(at, tk, sc)
 	case TJS, TBind, TBindAttr:
 		return d.checkChain(at, tk, sc)

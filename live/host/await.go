@@ -236,7 +236,13 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 			treeReads(d.Else, bound, read)
 		case TFor:
 			path(d.Over)
-			treeReads(d.Tree, append(slices.Clip(bound), d.As), read)
+			inner := append(slices.Clip(bound), d.As)
+			if d.Index != "" {
+				inner = append(inner, d.Index)
+			}
+			treeReads(d.Tree, inner, read)
+		case TLet:
+			bound = append(slices.Clip(bound), d.Name)
 		case TCall:
 			for _, n := range sortedKeys(d.Bind) {
 				if o := d.Bind[n]; !o.IsLit {

@@ -79,6 +79,10 @@ type loopVar struct {
 }
 
 func (r *renderer) tree(t *Tree) (*ui.Tree, error) {
+	if len(t.D) > 0 {
+		n := len(r.vars)
+		defer func() { r.vars = r.vars[:n] }() // the names its lets bound end with it
+	}
 	out := &ui.Tree{Key: t.key, Statics: t.S, Dyn: make([]any, len(t.D))}
 	for i := range t.D {
 		v, err := r.dyn(&t.D[i])
@@ -179,7 +183,7 @@ func (r *renderer) dyn(d *Dyn) (any, error) {
 		return r.children()
 	case TAwait:
 		return r.await(d)
-	case TExpr, TAttr, TStyle:
+	case TExpr, TAttr, TStyle, TLet:
 		return r.exprNode(d)
 	case TUpload:
 		return r.upload(d), nil
@@ -241,10 +245,17 @@ func (r *renderer) loop(d *Dyn) (any, error) {
 	if d.Key != nil && len(items) > 0 {
 		l.Keys = make([]string, len(items))
 	}
+	base := len(r.vars)
 	r.vars = append(r.vars, loopVar{name: d.As})
-	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
+	if d.Index != "" {
+		r.vars = append(r.vars, loopVar{name: d.Index})
+	}
+	defer func() { r.vars = r.vars[:base] }()
 	for i, it := range items {
-		r.vars[len(r.vars)-1].item = it
+		r.vars[base].item = it
+		if d.Index != "" {
+			r.vars[base+1].item = float64(i)
+		}
 		t, err := r.tree(d.Tree)
 		if err != nil {
 			return nil, err
