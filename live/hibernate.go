@@ -128,6 +128,7 @@ func (s *Session) Hibernate() (*Hibernation, error) {
 	w.uvarint(uint64(s.next))
 	w.uvarint(uint64(s.pass))
 	w.str(s.callNonce)
+	w.uvarint(uint64(s.callSeq))
 	w.b = append(w.b, boolByte(s.compact))
 	if s.url != nil {
 		w.str(s.url.String())
@@ -398,6 +399,7 @@ func Wake(h *Hibernation, ctx context.Context, render func(ctx context.Context) 
 	s.next = int(r.uvarint())
 	s.pass = int(r.uvarint())
 	s.callNonce = r.str()
+	s.callSeq = int(r.uvarint())
 	s.compact = r.byte() == 1
 	if u := r.str(); r.byte() == 1 {
 		s.url = parseURL(u)
