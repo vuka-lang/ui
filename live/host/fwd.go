@@ -50,7 +50,7 @@ type FwdChild struct {
 }
 
 func init() {
-	nodeFields[TSpread] = struct{ required, optional []string }{[]string{"t", "p", "tag"}, nil}
+	nodeFields[TSpread] = struct{ required, optional []string }{[]string{"t", "p", "tag"}, []string{"mode"}}
 	nodeFields[TFwdEl] = struct{ required, optional []string }{[]string{"t", "tag", "attrs"}, []string{"kids", "void", "all"}}
 }
 
@@ -619,6 +619,11 @@ func (d *Dyn) decodeSpread(m map[string]json.RawMessage, at string) error {
 	if err := json.Unmarshal(m["tag"], &d.Tag); err != nil || d.Tag == "" {
 		return fmt.Errorf("%s.tag: %s isn't an element's name", at, short(m["tag"]))
 	}
+	if v, ok := m["mode"]; ok {
+		if err := json.Unmarshal(v, &d.Mode); err != nil || d.Mode != "attrs" && d.Mode != "all" {
+			return fmt.Errorf("%s.mode: %s, not \"attrs\" or \"all\"", at, short(v))
+		}
+	}
 	return nil
 }
 
@@ -632,9 +637,51 @@ func (d *Dyn) checkSpread(at string, tk *tokenizer, sc *scope) error {
 	return sc.check(d.P, at+".p")
 }
 
-// spread writes the attributes a call passed on.
+// fallthroughOp is a method of the Fallthrough a component declares, as
+// ui.Fallthrough has it: the caller's classes (ftclass), the element's own
+// class merged with them (ftmerge, over the pieces it is written in),
+// whether the caller sets an attribute (fthas), and the element's own
+// value of it unless the caller does (ftor).
+func (r *renderer) fallthroughOp(x *Expr) (any, error) {
+	if x.Args[0].P == nil {
+		return nil, fmt.Errorf("%s reads the component's Fallthrough param", x.Op)
+	}
+	ft, _ := r.path(x.Args[0].P).(ui.Fallthrough)
+	rest := make([]any, 0, len(x.Args)-1)
+	for i := 1; i < len(x.Args); i++ {
+		v, err := r.value(&x.Args[i])
+		if err != nil {
+			return nil, err
+		}
+		rest = append(rest, v)
+	}
+	switch x.Op {
+	case "ftclass":
+		return ft.Class(), nil
+	case "ftmerge":
+		own := make([]any, len(rest))
+		for i, v := range rest {
+			own[i] = attrGo(v)
+		}
+		return fmt.Sprint(ft.Merge(own...)), nil
+	case "fthas":
+		name, _ := rest[0].(string)
+		return ft.Has(name), nil
+	}
+	name, _ := rest[0].(string)
+	return ft.Or(name, attrGo(rest[1])), nil
+}
+
+// spread writes the attributes a call passed on: as they were passed, or,
+// when the spread names Attrs() or All(), as ui.Fallthrough gives them.
 func (r *renderer) spread(d *Dyn) (any, error) {
 	ft, _ := r.path(d.P).(ui.Fallthrough)
+	switch d.Mode {
+	case "attrs":
+		ft = ft.Attrs()
+	case "all":
+		ft = ft.All()
+	}
 	var b strings.Builder
 	for _, at := range ft {
 		s, err := attrText(d.Tag, at)
