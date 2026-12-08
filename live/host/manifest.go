@@ -214,6 +214,9 @@ type StateField struct {
 	// Prop marks a field of an embedded component its parent sets
 	// (embedded.go).
 	Prop bool `json:"prop,omitempty"`
+	// AutoID marks a string prop that is an id: a tag that leaves it out
+	// gets the instance's own, the same for its life (autoid.go).
+	AutoID bool `json:"autoid,omitempty"`
 	// Initial is a signal's value before the browser writes it: any JSON
 	// (null when absent).
 	Initial any `json:"initial,omitempty"`

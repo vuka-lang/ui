@@ -525,7 +525,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.st()), content: h.rr().content, slots: h.rr().slots, id: h.ID(), layouts: h.rr().layouts, streams: h.rr().streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.rr().forms, fb: h.rr().fb, page: h.pageIfRead(), of: h}
+	n := &node{t: h.def.IR, def: h.def, state: h.withAutoIDs(h.withPresence(h.st())), content: h.rr().content, slots: h.rr().slots, id: h.ID(), layouts: h.rr().layouts, streams: h.rr().streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.rr().forms, fb: h.rr().fb, page: h.pageIfRead(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
