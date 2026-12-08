@@ -617,3 +617,29 @@ func (u *Uploads) Read(req ReadUploadRequest) (ReadUploadResult, error) {
 	}
 	return ReadUploadResult{Data: data, EOF: req.Offset+n >= size}, nil
 }
+
+// Open is Read for a host in the engine's own process: the entry req.Ref
+// itself, as a reader on the file kept, in place of windows copied out of
+// it. The rules are Read's: it is given to the event in flight, reading it
+// marks it consumed when that event succeeds, and an error is the same
+// err frame — "gone" or "not_in_event".
+func (u *Uploads) Open(ref string) (io.ReadCloser, error) {
+	u.mu.Lock()
+	e := u.refs[ref]
+	if e == nil || !e.done {
+		u.mu.Unlock()
+		return nil, &Error{Code: "gone", Message: "no upload " + ref + ": consumed, its page gone, or never given"}
+	}
+	if !e.lent {
+		u.mu.Unlock()
+		return nil, &Error{Code: "not_in_event", Message: "upload " + ref + " is read in the event it was given to, while it runs"}
+	}
+	e.read = true
+	id := e.id
+	u.mu.Unlock()
+	rc, err := u.store.Open(id)
+	if err != nil {
+		return nil, &Error{Code: "gone", Message: "upload " + ref + " is no longer kept"}
+	}
+	return rc, nil
+}

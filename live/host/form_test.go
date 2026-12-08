@@ -56,3 +56,16 @@ func TestManifestFormsConfig(t *testing.T) {
 		t.Fatal("an unknown member taken")
 	}
 }
+
+// A live component keeps forms and uploads of its own, as a page does.
+func TestEmbeddedComponentTakesFormsAndUploads(t *testing.T) {
+	const m = `{"v": 0, "name": "app", "routes": [{"path": "/", "component": "Home"}], "components": [
+	  {"name": "Home", "ir": {"s": ["<main>", "</main>"], "d": [{"t": "call", "component": "Memo", "args": {}}]}},
+	  {"name": "Memo", "embedded": true, "events": ["keep"],
+	   "state": {"note": {"kind": "form", "form": {"type": "Note", "fields": [{"name": "title", "kind": "string"}]}},
+	             "file": {"kind": "upload", "accept": "image/*"}},
+	   "ir": {"s": ["<section>", "", "</section>"], "d": [{"t": "kit", "component": "ui.Form", "props": {"for": {"p": ["note"]}, "onSubmit": {"event": "keep"}}}, {"t": "upload", "field": "file"}]}}]}`
+	if _, err := host.DecodeManifest([]byte(m)); err != nil {
+		t.Fatal(err)
+	}
+}
