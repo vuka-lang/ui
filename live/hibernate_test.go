@@ -303,3 +303,31 @@ func TestHibernatorEndsRunOnceWhateverEndsThePage(t *testing.T) {
 		t.Fatalf("a page that woke and ended: %d ends of the sleeping page", got)
 	}
 }
+
+// BenchmarkHibernateWake is a page put to sleep and woken: the cost the
+// message that wakes a page adds to its reply, and the bytes of the sleeping
+// page.
+func BenchmarkHibernateWake(b *testing.B) {
+	s := joined(b, demo.Page, 2)
+	h, err := s.Hibernate()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportMetric(float64(h.Size()), "bytes/asleep")
+	if s, err = live.Wake(h, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		s = sleep(b, s)
+	}
+}
+
+// BenchmarkEventAwake is the event a woken page answers, for comparison.
+func BenchmarkEventAwake(b *testing.B) {
+	s := joined(b, demo.Page, 2)
+	b.ReportAllocs()
+	for b.Loop() {
+		event(b, s, "c1:0")
+	}
+}

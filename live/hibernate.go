@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/vuka-lang/ui/v2"
@@ -337,6 +338,13 @@ func (in *instance) sleepy() error {
 	return nil
 }
 
+// The compressor and the decompressor each hold hundreds of kilobytes of
+// tables: a page asleep borrows them, as the live sockets do theirs.
+var (
+	deflaters = sync.Pool{New: func() any { w, _ := flate.NewWriter(io.Discard, flate.BestSpeed); return w }}
+	inflaters = sync.Pool{New: func() any { return flate.NewReader(bytes.NewReader(nil)) }}
+)
+
 // pack compresses b when that is worth it.
 func pack(b []byte) ([]byte, bool) {
 	if len(b) <= compressAbove {
@@ -344,9 +352,11 @@ func pack(b []byte) ([]byte, bool) {
 	}
 	var out bytes.Buffer
 	out.Grow(len(b) / 2)
-	fw, _ := flate.NewWriter(&out, flate.BestSpeed)
+	fw := deflaters.Get().(*flate.Writer)
+	fw.Reset(&out)
 	fw.Write(b)
 	fw.Close()
+	deflaters.Put(fw)
 	if out.Len() >= len(b) {
 		return slices.Clone(b), false
 	}
@@ -357,7 +367,12 @@ func (h *Hibernation) unpack() ([]byte, error) {
 	if !h.packed {
 		return h.blob, nil
 	}
-	return io.ReadAll(flate.NewReader(bytes.NewReader(h.blob)))
+	fr := inflaters.Get().(io.ReadCloser)
+	defer inflaters.Put(fr)
+	if err := fr.(flate.Resetter).Reset(bytes.NewReader(h.blob), nil); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(fr)
 }
 
 // woken is what a session being woken still has to place: its components'
