@@ -52,3 +52,20 @@ func TestLoopOverACountErrors(t *testing.T) {
 		}
 	}
 }
+
+// A loop whose item is unused, over a path holding a number, counts: the
+// compiler can't tell an integer from a list by its path.
+func TestLoopOverANumberPath(t *testing.T) {
+	tr := decode(t, `{"s":["<main>","","</main>"],"d":[{"t":"for","over":["n"],"as":"_","index":"i","tree":{"s":["<b>","</b>"],"d":[{"t":"v","p":["i"],"esc":"text"}]}},{"t":"for","over":["n"],"as":"_","tree":{"s":["<u>x</u>"],"d":[]}}]}`)
+	out, err := host.Render(tr, state(t, `{"n":2}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := html(out), "<main><b>0</b><b>1</b><u>x</u><u>x</u></main>"; got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	bad := decode(t, `{"s":["<main>","</main>"],"d":[{"t":"for","over":["n"],"as":"it","tree":{"s":["x"],"d":[]}}]}`)
+	if _, err := host.Render(bad, state(t, `{"n":2}`), ""); err == nil || !strings.Contains(err.Error(), "not a list") {
+		t.Fatalf("a number with an item named: %v", err)
+	}
+}
