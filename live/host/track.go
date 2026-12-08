@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vuka-lang/ui/v2"
@@ -162,6 +163,9 @@ func plainBody(t *Tree) bool {
 	return true
 }
 
+// versionSeq numbers the versions of every instance's fields: none is another's.
+var versionSeq atomic.Uint64
+
 // versionOf is the version of a state field's value: a number no other
 // value of the field had.
 func (h *HostComponent) versionOf(field string) uint64 {
@@ -179,8 +183,7 @@ func (h *HostComponent) bump(field string) {
 	if h.ver == nil {
 		h.ver = make([]uint64, len(h.def.fieldPos))
 	}
-	h.seq++
-	h.ver[i] = h.seq
+	h.ver[i] = versionSeq.Add(1)
 }
 
 // setState makes next the instance's state. A field whose value is equal to

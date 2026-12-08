@@ -46,7 +46,6 @@ type HostComponent struct {
 	// change tracking (track.go): the version of each state field's value,
 	// the host's revision of the state, and the renders it has had
 	ver []uint64 // by position in def.fieldPos
-	seq uint64
 	rev uint64
 
 	// r holds what few instances have: allocated when one is first written, so
