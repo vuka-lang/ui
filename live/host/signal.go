@@ -559,6 +559,9 @@ func (r *renderer) exprJSON(x *Expr) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if e, ok := m[exprKey]; ok {
+			return e, nil
+		}
 		return m, nil
 	case x.P != nil:
 		return literal(r.path(x.P))
@@ -873,6 +876,9 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 		ref, err := r.ref(p)
 		if err != nil {
 			return nil, err
+		}
+		if _, ro := ref[exprKey]; ro {
+			return nil, fmt.Errorf("%s writes %s, which its caller passed as an expression of signals: it is read only", o.Name, p[0])
 		}
 		for _, k := range []string{"s", "i", "p", "w", "k", "sh", "sy"} {
 			if rv, ok := ref[k]; ok {

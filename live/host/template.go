@@ -471,11 +471,10 @@ func (r *renderer) call(d *Dyn) (any, error) {
 	var links map[string]*sigLink
 	for name, o := range d.Bind {
 		if d.tpl.params[name] == ParamSignal {
-			p, _ := sigArg(o)
 			if links == nil {
 				links = map[string]*sigLink{}
 			}
-			links[name] = r.linkTo(p)
+			links[name] = r.linkOf(o)
 			continue
 		}
 		args[name] = r.operand(o)

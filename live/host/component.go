@@ -192,6 +192,9 @@ func (h *HostComponent) keepsUploads() bool { return h.ups != nil && h.def.hasUp
 // taken; an event's result is kept for its handler to return.
 func (h *HostComponent) took(ctx context.Context, res StateResult, what string) error {
 	h.rev = 0 // until the result is the state
+	if what == "info" && h.def.Key != nil && len(res.Signals) > 0 {
+		return fmt.Errorf("host: %s's info writes signals, and the component has a broadcast key: its viewers share one render, so signals, each viewer's own, are never written by it", h.def.Name)
+	}
 	if len(res.Errors) > 0 {
 		return fmt.Errorf("host: %s: field errors answer a form's submit, never info or update", h.def.Name)
 	}
@@ -574,13 +577,13 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		if err != nil {
 			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
 		}
-		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx), Signals: h.signalValues()}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx), Signals: h.infoSignals()}
 	} else {
 		data, err := Canon(msg)
 		if err != nil {
 			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 		}
-		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx), Signals: h.signalValues()}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx), Signals: h.infoSignals()}
 	}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {
