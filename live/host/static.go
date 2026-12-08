@@ -12,8 +12,11 @@ import (
 // A non-live page ("live": false) is a document: the engine mounts its
 // instance for the request, renders its tree and lets it go, sending plain
 // HTML with no token, no runtime and no ids. Nothing can reach it after: so it
-// has no event, no browser state, no stream, no presence and no deferred field
-// group, and no update, info or change call, which only a joined page takes.
+// has no browser state, no stream, no presence and no deferred field group,
+// and no change call, which only a joined page takes. A method the markup never
+// sends is no event it needs a connection for (full vuka's rule: a hook or a
+// method sent as an event does); a host that emits "live": false answers for its
+// markup holding no node that sends one.
 
 // IsStatic reports whether the component is a non-live page.
 func (c *Component) IsStatic() bool { return c != nil && c.Live != nil && !*c.Live }
@@ -29,8 +32,6 @@ func (c *Component) checkStatic(at string) error {
 	switch {
 	case c.Embedded:
 		return fmt.Errorf("%s: \"live\" is a routed page's: an embedded component is live or not by its page", at)
-	case len(c.Events) > 0:
-		return no("event")
 	case len(c.Deferred) > 0:
 		return no("deferred field group")
 	case c.OnChange:

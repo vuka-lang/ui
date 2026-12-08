@@ -52,7 +52,7 @@ func TestHostStaticPage(t *testing.T) {
 
 func TestHostStaticPageRefusesWhatNeedsALivePage(t *testing.T) {
 	for name, tc := range map[string]struct{ from, to, want string }{
-		"event":  {`"events": []`, `"events": ["Go"]`, "has no event"},
+		"change": {`"events": []`, `"events": [], "on_change": true`, "has no change call"},
 		"signal": {`"title": {"kind": "string"}`, `"title": {"kind": "string"}, "open": {"kind": "signal", "initial": false}`, "signal field"},
 	} {
 		t.Run(name, func(t *testing.T) {
