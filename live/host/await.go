@@ -253,6 +253,7 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 		case TLazy:
 			treeReads(d.Tree, bound, read)
 			treeReads(d.Else, bound, read)
+			treeReads(d.Init, bound, read)
 		case TCall:
 			for _, n := range sortedKeys(d.Bind) {
 				if o := d.Bind[n]; !o.IsLit {

@@ -595,7 +595,7 @@ func composeHandlers(first, second renderedAttr) renderedAttr {
 
 // subTrees are the trees inside d, for the walks over a template.
 func (d *Dyn) subTrees() []*Tree {
-	subs := []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Island.fallback(), d.Kids, d.Fallback}
+	subs := []*Tree{d.Then, d.Else, d.Tree, d.Children, d.Island.fallback(), d.Kids, d.Fallback, d.Init}
 	subs = append(subs, d.slotTrees()...)
 	for _, as := range [][]FwdAttr{d.Fwd, d.FAttrs} {
 		for _, a := range as {

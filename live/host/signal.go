@@ -240,6 +240,16 @@ func checkOp(o Op, at string) error {
 				return err
 			}
 		}
+	case "reload":
+		if v, ok := o.get("sel"); ok && !jsonString(v) {
+			a, err := decodeArg(v, at+".sel")
+			if err != nil {
+				return err
+			}
+			if a.read != nil {
+				return fmt.Errorf("%s.sel: a region's id is no element read", at)
+			}
+		}
 	case "set_attr", "remove_attr", "toggle_attr":
 		var name string
 		v, _ := o.get("name")
@@ -468,10 +478,15 @@ func checkOps(ops []Op, at string, sc *scope) error {
 			}
 			if v, ok := o.get("v"); ok {
 				op, _ := decodeOperand(v, oat+".v")
-				if !op.IsLit {
-					if err := sc.check(op.P, oat+".v"); err != nil {
-						return err
-					}
+				if err := checkOperand(op, oat+".v", sc); err != nil {
+					return err
+				}
+			}
+		case "reload":
+			if v, ok := o.get("sel"); ok && !jsonString(v) {
+				a, _ := decodeArg(v, oat)
+				if err := checkOperand(a.op, oat+".sel", sc); err != nil {
+					return err
 				}
 			}
 		case "set_value", "set_text", "call":
@@ -925,6 +940,15 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 			if err := add(a.K, vals[0]); err != nil {
 				return nil, err
 			}
+		case o.Name == "reload" && a.K == "sel" && !jsonString(a.V):
+			x, _ := decodeArg(a.V, a.K)
+			vals, err := r.args([]arg{x})
+			if err != nil {
+				return nil, err
+			}
+			if err := add(a.K, vals[0]); err != nil {
+				return nil, err
+			}
 		case o.Name == "call" && a.K == "args":
 			args, _ := decodeChainArgs(a.V, "args")
 			vals, err := r.args(args)
@@ -1031,4 +1055,10 @@ func pushEvents(ops []Op) []string {
 		}
 	}
 	return out
+}
+
+// jsonString reports whether raw is a JSON string.
+func jsonString(raw json.RawMessage) bool {
+	var s string
+	return json.Unmarshal(raw, &s) == nil
 }
