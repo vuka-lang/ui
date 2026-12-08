@@ -158,10 +158,10 @@ func (a *App) GuardRoute(ctx context.Context, routePath, rawURL string) error {
 	h := New(c, a.Bridge)
 	pctx := ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
 	h.FillURL(pctx, u.Query())
-	if h.urlErr != nil {
-		return h.urlErr
+	if h.rr().urlErr != nil {
+		return h.rr().urlErr
 	}
-	st := h.state
+	st := h.st()
 	if st == nil {
 		st = map[string]any{}
 	}

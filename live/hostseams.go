@@ -43,6 +43,9 @@ type TopicReceiver interface {
 // the parameters the event changed and reports whether there was one; and
 // URLParams for the query parameters it keeps in the address while it
 // renders.
+//
+// A component that binds nothing from the URL may say so with BindsURL() bool
+// (false): the session then doesn't parse the query for it.
 type URLBinder interface {
 	FillURL(ctx context.Context, q url.Values) bool
 	SnapshotURL()

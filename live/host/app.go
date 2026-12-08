@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/vuka-lang/ui/v2"
 	"github.com/vuka-lang/ui/v2/live"
@@ -25,7 +28,26 @@ type App struct {
 	routes   []appRoute
 	uploads  *Uploads
 	presence *Presence
+
+	navs       sync.Map     // a URL with no query: its parsed form, shared by the pages at it
+	navsN      atomic.Int32 // how many it holds
+	sharedOnce sync.Once
+	sharedApp  *hostApp
+	nodes      sync.Map // a route: the tag its pages' first renders share
+	renders    sync.Map // a shared tag: the render function of its page
 }
+
+// pageNav is what serving a URL with no query gives: the same for every page
+// at it, so the pages share one.
+type pageNav struct {
+	u      *url.URL
+	route  *appRoute
+	params map[string]string
+	param  func(name string) string
+}
+
+// maxNavs is how many URLs an app shares the parse of.
+const maxNavs = 1024
 
 type appRoute struct {
 	Route
@@ -78,12 +100,17 @@ func (a *App) Uploads() *Uploads { return a.uploads }
 // Presence is the app's memberships: what its instances track.
 func (a *App) Presence() *Presence { return a.presence }
 
+// shared is what the app's tags share.
+func (a *App) shared() *hostApp {
+	a.sharedOnce.Do(func() { a.sharedApp = &hostApp{bridge: a.Bridge, pres: a.presence, ups: a.uploads} })
+	return a.sharedApp
+}
+
 // tag is a tag of c in the route's layouts, with the app's presence and
 // uploads.
 func (a *App) tag(c *Component, ls []*Layout) *HostComponent {
 	h := New(c, a.Bridge).InLayouts(ls...)
-	h.pres = a.presence
-	h.ups = a.uploads
+	h.hostApp = a.shared()
 	return h
 }
 
@@ -121,26 +148,84 @@ func (*NoRouteError) PublicMessage() string { return "not found" }
 // route's path parameters (ui.WithPageURL), and the page's render
 // function, a routed tag of the route's component.
 func (a *App) Page(ctx context.Context, rawURL string) (context.Context, func(context.Context) ui.Node, error) {
-	ctx, tag, _, nest, err := a.page(ctx, rawURL)
+	ctx, tag, _, nest, err := a.page(ctx, rawURL, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ctx, func(context.Context) ui.Node { return NestLive(nest, a.Bridge, nil, tag) }, nil
+	if v, ok := a.renders.Load(tag); ok {
+		return ctx, v.(func(context.Context) ui.Node), nil // the tag is a route's shared one: so is its render
+	}
+	render := func(context.Context) ui.Node { return NestLive(nest, a.Bridge, nil, tag) }
+	if v, ok := a.nodes.Load(a.routeOf(tag)); ok && v == tag {
+		v, _ := a.renders.LoadOrStore(tag, render)
+		render = v.(func(context.Context) ui.Node)
+	}
+	return ctx, render, nil
 }
 
-func (a *App) page(ctx context.Context, rawURL string) (context.Context, *ui.ComponentNode, map[string]string, []*Layout, error) {
-	u, err := url.Parse(rawURL)
+// routeOf is the route a shared tag is of, nil for another.
+func (a *App) routeOf(tag *ui.ComponentNode) *appRoute {
+	var found *appRoute
+	a.nodes.Range(func(k, v any) bool {
+		if v == tag {
+			found = k.(*appRoute)
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func (a *App) page(ctx context.Context, rawURL string, shared bool) (context.Context, *ui.ComponentNode, map[string]string, []*Layout, error) {
+	nav, err := a.nav(rawURL)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	c := a.comps[nav.route.Component]
+	ctx = ui.WithPageURL(ctx, nav.u, nav.param)
+	var tag *ui.ComponentNode
+	if shared {
+		// the first render of a page: every session at this route holds the
+		// same tag, which nothing writes (a navigation makes a new one, so
+		// that its props are not the page's)
+		if v, ok := a.nodes.Load(nav.route); ok {
+			tag = v.(*ui.ComponentNode)
+		} else {
+			tag = &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, nav.route.layouts), Routed: true}
+			v, _ := a.nodes.LoadOrStore(nav.route, tag)
+			tag = v.(*ui.ComponentNode)
+		}
+	} else {
+		tag = &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, nav.route.layouts), Routed: true}
+	}
+	return ctx, tag, nav.params, nav.route.live, nil
+}
+
+// nav is rawURL parsed and matched. A URL with no query or fragment is the
+// same for every page at it, and its parse is kept (up to maxNavs of them):
+// nothing writes it.
+func (a *App) nav(rawURL string) (*pageNav, error) {
+	shareable := !strings.ContainsAny(rawURL, "?#")
+	if shareable {
+		if v, ok := a.navs.Load(rawURL); ok {
+			return v.(*pageNav), nil
+		}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
 	r, params, ok := a.matchRoute(u.Path)
 	if !ok {
-		return nil, nil, nil, nil, &NoRouteError{Path: u.Path}
+		return nil, &NoRouteError{Path: u.Path}
 	}
-	c := a.comps[r.Component]
-	ctx = ui.WithPageURL(ctx, u, func(name string) string { return params[name] })
-	tag := &ui.ComponentNode{Site: "host:" + a.Manifest.Name + "." + c.Name, Props: a.tag(c, r.layouts), Routed: true}
-	return ctx, tag, params, r.live, nil
+	n := &pageNav{u: u, route: r, params: params, param: func(name string) string { return params[name] }}
+	if shareable && a.navsN.Load() < maxNavs {
+		if _, loaded := a.navs.LoadOrStore(rawURL, n); !loaded {
+			a.navsN.Add(1)
+		}
+	}
+	return n, nil
 }
 
 // Route is the live route of rawURL, what a session navigating to it
@@ -159,7 +244,7 @@ func (a *App) Route(ctx context.Context, rawURL string) live.Route {
 		}
 		return live.Route{Redirect: rawURL}
 	}
-	ctx, tag, params, nest, err := a.page(ctx, rawURL)
+	ctx, tag, params, nest, err := a.page(ctx, rawURL, false)
 	if err != nil {
 		return live.Route{Redirect: rawURL}
 	}

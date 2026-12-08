@@ -176,6 +176,7 @@ type Component struct {
 	uses         *treeUses                   // the variables its tree reads, the templates it calls (cache.go)
 	formTypes    map[string]*ui.HostFormType // its form fields' forms, by field (form.go)
 	rowFormTypes map[string]*ui.HostFormType // its row forms, by name (form.go)
+	plain        bool                        // its tree reads state alone: no variable, call or function (track.go)
 	lets         map[string]bool             // the names its lets bind (track.go)
 	fieldPos     map[string]int              // each state field's position, for the versions of its values (track.go)
 }

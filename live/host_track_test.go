@@ -146,7 +146,7 @@ func trackClick(t *testing.T, c *livetest.Client, target string, args ...string)
 func TestHostTrackKeepsFrames(t *testing.T) {
 	for _, delta := range []bool{false, true} {
 		t.Run(fmt.Sprint("delta=", delta), func(t *testing.T) {
-			b := &tableHost{n: 40, delta: delta}
+			b := &tableHost{n: 150, delta: delta}
 			c, _ := trackClient(t, b)
 			if h := c.HTML(); !strings.Contains(h, `<tr data-vk-key="7"><td>7</td><td>0</td><td><button data-vk-on-click="c1:Bump:7">`) {
 				t.Fatalf("first render: %s", h)

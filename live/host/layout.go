@@ -287,7 +287,9 @@ func editDistance(a, b string) int {
 // chain (App does it for its routes; NewApp's callers building tags
 // themselves use App.Tag). h is returned.
 func (h *HostComponent) InLayouts(ls ...*Layout) *HostComponent {
-	h.layouts = slices.Clone(ls)
+	if len(ls) > 0 {
+		h.rw().layouts = slices.Clone(ls)
+	}
 	return h
 }
 
@@ -366,7 +368,8 @@ func (n liveNest) RenderTree(ctx context.Context) (*ui.Tree, error) {
 	for i := len(n.ls) - 1; i >= 0; i-- {
 		l := n.ls[i]
 		h := New(l.comp, n.bridge)
-		h.props, h.state, h.content = map[string]any{}, map[string]any{}, t
+		rw := h.rw()
+		rw.props, h.stm, rw.content = map[string]any{}, map[string]any{}, t
 		var key any = l.Name
 		if i < len(n.keys) && n.keys[i] != nil {
 			key = n.keys[i]

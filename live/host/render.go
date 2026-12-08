@@ -834,6 +834,9 @@ type node struct {
 }
 
 func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
+	if n.of != nil {
+		defer n.of.compact() // what the render read goes back to the slice an idle page keeps
+	}
 	st := n.state
 	if n.of != nil && n.of.def != nil && n.of.def.HasForms() {
 		st = n.of.withForms(ctx, st) // its forms as they stand (form.go)
@@ -852,7 +855,10 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		maps.Copy(st, base)
 		maps.Copy(st, n.slots)
 	}
-	got := map[string]any{} // the render's variables, read once
+	var got map[string]any // the render's variables, read once; none for a tree that reads none
+	if n.def == nil || !n.def.plain || len(n.layouts) > 0 {
+		got = map[string]any{}
+	}
 	var fail error
 	r := &renderer{id: n.id, state: st, ctx: ctx, streams: n.streams, uploads: n.uploads, cvars: n.cvars, got: got, fail: &fail, events: n.events}
 	if n.of != nil {
@@ -865,7 +871,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		r.slot = &slot{done: n.content}
 	}
 	if n.of != nil {
-		r.of, r.def, r.host, r.links = n.of, n.of.def, n.of, n.of.links
+		r.of, r.def, r.host, r.links = n.of, n.of.def, n.of, n.of.rr().links
 	}
 	t, err := r.tree(n.t)
 	if err == nil && (len(n.forms) > 0 || n.fb != nil) {

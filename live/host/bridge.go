@@ -206,6 +206,10 @@ type StateResult struct {
 	// Rev and Owned are as a MountResult's.
 	Rev   uint64 `json:"rev,omitempty"`
 	Owned bool   `json:"-"`
+	// Done, when set, is called once the engine has read State and no longer
+	// holds it (an in-process host's, which pools the map): only for a result
+	// that goes to one instance.
+	Done func() `json:"-"`
 
 	Subscribe []string              `json:"subscribe,omitzero"`
 	Streams   map[string][]StreamOp `json:"streams,omitempty"`

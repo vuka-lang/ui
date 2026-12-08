@@ -314,19 +314,21 @@ func (c *Component) parseStreams(ops map[string][]StreamOp) (map[string][]Stream
 // newStreams starts the instance's streams, as a mount starts a Go
 // component's: a new generation each, at the manifest's limit.
 func (h *HostComponent) newStreams() {
-	h.streams = nil
+	if h.rr().streams != nil {
+		h.rw().streams = nil
+	}
 	for name, f := range h.def.State {
 		if f.Kind != KindStream {
 			continue
 		}
-		if h.streams == nil {
-			h.streams = map[string]*ui.Stream[any]{}
+		if h.rr().streams == nil {
+			h.rw().streams = map[string]*ui.Stream[any]{}
 		}
 		s := ui.NewStream[any](name)
 		if f.Limit > 0 {
 			limit(s, f.Limit, f.Trim)
 		}
-		h.streams[name] = s
+		h.rr().streams[name] = s
 	}
 }
 
@@ -344,7 +346,7 @@ func limit(s *ui.Stream[any], n int, trim string) {
 // streams.
 func (h *HostComponent) applyStreams(ops map[string][]StreamOp) {
 	for name, l := range ops {
-		s := h.streams[name]
+		s := h.rr().streams[name]
 		for _, op := range l {
 			switch op.Op {
 			case OpInsert:
@@ -368,13 +370,13 @@ func (h *HostComponent) applyStreams(ops map[string][]StreamOp) {
 // (ui.StreamOwner): the session flushes their batches once a reply
 // carrying them is written.
 func (h *HostComponent) EachStream(each func(name string, s ui.AnyStream)) {
-	names := make([]string, 0, len(h.streams))
-	for n := range h.streams {
+	names := make([]string, 0, len(h.rr().streams))
+	for n := range h.rr().streams {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		each(n, h.streams[n])
+		each(n, h.rr().streams[n])
 	}
 }
 

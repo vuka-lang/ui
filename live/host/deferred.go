@@ -146,8 +146,8 @@ func (h *HostComponent) DeferOwner() string {
 // copied now, and the load call made by run; its result gives the
 // instance the group's fields.
 func (h *HostComponent) StartGroup(group string) func(context.Context) (func() error, error) {
-	st, err := Canon(h.withForms(context.Background(), h.state))
-	if h.state == nil {
+	st, err := Canon(h.withForms(context.Background(), h.st()))
+	if h.st() == nil {
 		st, err = map[string]any{}, nil
 	}
 	session, name, b, sigs := h.session, h.def.Name, h.bridge, h.signalValues()
@@ -177,7 +177,7 @@ func (h *HostComponent) loaded(group string, st map[string]any) error {
 	if dg == nil {
 		return fmt.Errorf("host: %s defers no group %q", h.def.Name, group)
 	}
-	next := maps.Clone(h.state)
+	next := maps.Clone(h.st())
 	if next == nil {
 		next = map[string]any{}
 	}

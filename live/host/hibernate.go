@@ -43,7 +43,7 @@ type sigRec struct {
 // beyond the JSON a host returned: stream rows, presence, upload files, a
 // form's fields. Such a page stays awake.
 func (h *HostComponent) keepsEngineState() bool {
-	if h.def == nil || !h.mounted || h.urlErr != nil || h.fillErr != nil {
+	if h.def == nil || !h.mounted || h.rr().urlErr != nil || h.rr().fillErr != nil {
 		return true
 	}
 	for _, f := range h.def.State {
@@ -52,7 +52,7 @@ func (h *HostComponent) keepsEngineState() bool {
 			return true
 		}
 	}
-	return len(h.forms) > 0 || h.fb != nil || len(h.hforms) > 0 || len(h.tracks) > 0 || h.pushed != nil || h.newTopics
+	return len(h.rr().forms) > 0 || h.rr().fb != nil || len(h.rr().hforms) > 0 || len(h.rr().tracks) > 0 || h.rr().pushed != nil || h.rr().newTopics
 }
 
 // HibernateState writes the component's state, false when the engine holds
@@ -62,8 +62,8 @@ func (h *HostComponent) HibernateState() ([]byte, func(), bool) {
 	if h.keepsEngineState() {
 		return nil, nil, false
 	}
-	rec := hibernated{Session: h.session, State: h.state, Seen: h.seen, Topics: h.topics, Live: h.live}
-	for name, c := range h.sig {
+	rec := hibernated{Session: h.session, State: h.st(), Seen: h.rr().seen, Topics: h.rr().topics, Live: h.rr().live}
+	for name, c := range h.rr().sig {
 		if !c.has {
 			continue
 		}
@@ -72,10 +72,10 @@ func (h *HostComponent) HibernateState() ([]byte, func(), bool) {
 		}
 		rec.Signals[name] = sigRec{Cur: c.cur, Ver: c.ver, Srv: c.srv, LastN: c.lastN}
 	}
-	if h.path != nil {
+	if h.rr().path != nil {
 		rec.Path = []string{}
 	}
-	for f := range h.path {
+	for f := range h.rr().path {
 		rec.Path = append(rec.Path, f)
 	}
 	slices.Sort(rec.Path)
@@ -99,20 +99,23 @@ func (h *HostComponent) WakeState(state []byte) error {
 	if err := json.Unmarshal(state, &rec); err != nil {
 		return err
 	}
-	h.session, h.seen = rec.Session, rec.Seen
+	h.session, h.rw().seen = rec.Session, rec.Seen
 	h.setState(rec.State, false) // held in the table again, as a mount's is
 	h.rev = 0                    // the host's kept instance went to sleep with the page
-	h.topics, h.live = rec.Topics, rec.Live
-	h.sig = nil
+	if rec.Topics != nil || rec.Live != nil {
+		rw := h.rw()
+		rw.topics, rw.live = rec.Topics, rec.Live
+	}
+	h.rw().sig = nil
 	for name, r := range rec.Signals {
 		c := h.cell(name)
 		c.cur, c.has, c.ver, c.srv, c.lastN = r.Cur, true, r.Ver, r.Srv, r.LastN
 	}
-	h.path = nil
+	h.rw().path = nil
 	if rec.Path != nil {
-		h.path = make(map[string]bool, len(rec.Path))
+		h.rw().path = make(map[string]bool, len(rec.Path))
 		for _, f := range rec.Path {
-			h.path[f] = true
+			h.rr().path[f] = true
 		}
 	}
 	h.mounted = true

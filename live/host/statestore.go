@@ -88,13 +88,28 @@ func (e *stateLeak) Error() string {
 }
 
 // stateHolds are the entries an instance holds, by field.
-type stateHolds struct{ held map[string]*stateEntry }
+type stateHolds struct{ held []heldEntry }
+
+type heldEntry struct {
+	field string
+	e     *stateEntry
+}
+
+func (hs *stateHolds) drop(field string) {
+	for i, h := range hs.held {
+		if h.field == field {
+			release(h.e)
+			hs.held = append(hs.held[:i], hs.held[i+1:]...)
+			return
+		}
+	}
+}
 
 func releaseHolds(hs *stateHolds) {
-	for f, e := range hs.held {
-		release(e)
-		delete(hs.held, f)
+	for _, h := range hs.held {
+		release(h.e)
 	}
+	hs.held = nil
 }
 
 // hold lets go of the value the instance held for field and holds v's entry
@@ -102,10 +117,7 @@ func releaseHolds(hs *stateHolds) {
 // is too small, or the table is off.
 func (h *HostComponent) hold(field string, v any) any {
 	if h.holds != nil {
-		if e := h.holds.held[field]; e != nil {
-			release(e)
-			delete(h.holds.held, field)
-		}
+		h.holds.drop(field)
 	}
 	if !ShareState {
 		return nil
@@ -116,17 +128,19 @@ func (h *HostComponent) hold(field string, v any) any {
 	}
 	e := intern(hash, v)
 	if h.holds == nil {
-		h.holds = &stateHolds{held: map[string]*stateEntry{}}
-		runtime.AddCleanup(h, releaseHolds, h.holds)
+		hs := &stateHolds{}
+		h.holds = hs
+		runtime.AddCleanup(h, releaseHolds, hs)
 	}
-	h.holds.held[field] = e
+	hs := h.holds
+	hs.held = append(hs.held, heldEntry{field, e})
 	return e.v
 }
 
 // releaseState lets go of every value the instance holds.
 func (h *HostComponent) releaseState() {
-	if h.holds != nil {
-		releaseHolds(h.holds)
+	if hs := h.holds; hs != nil {
+		releaseHolds(hs)
 	}
 }
 

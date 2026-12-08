@@ -55,7 +55,7 @@ func TestPageTitleAndCrumbsAreTheHostsMethods(t *testing.T) {
 	if len(cs) != 2 || cs[0].(map[string]any)["Label"] != "Home" || cs[1].(map[string]any)["Href"] != "" {
 		t.Fatalf("crumbs %v", cs)
 	}
-	h.state["n"] = float64(5)
+	h.st()["n"] = float64(5)
 	if err := h.refreshPage(context.Background()); err != nil {
 		t.Fatal(err)
 	}

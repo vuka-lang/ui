@@ -71,6 +71,7 @@ func (c *Component) track() {
 		c.fieldPos[name] = len(c.fieldPos)
 	}
 	c.lets = map[string]bool{}
+	c.plain = c.uses != nil && len(c.uses.vars) == 0 && len(c.uses.calls) == 0 && c.IR != nil && plainBody(c.IR)
 	if c.IR != nil {
 		collectLets(c.IR, c.lets)
 		c.trackTree(c.IR, "")
@@ -188,7 +189,7 @@ func (h *HostComponent) bump(field string) {
 // the values in it are canonical (Canon) and held by nothing else. wrote
 // says the engine made the change itself, so the host is told.
 func (h *HostComponent) setState(next map[string]any, wrote bool) {
-	old := h.state
+	old := h.st()
 	for k, nv := range next {
 		if ov, had := old[k]; had {
 			s, same := share(ov, nv)
@@ -205,22 +206,22 @@ func (h *HostComponent) setState(next map[string]any, wrote bool) {
 			h.changed(k, nil, wrote)
 		}
 	}
-	h.state = next
+	h.stm = next
 }
 
 // patchState lays a delta over the state in place: the fields it names have
 // the values in m, or none. The map is the instance's own, which no one holds
 // from before.
 func (h *HostComponent) patchState(fields []string, m map[string]any) {
-	if h.state == nil {
-		h.state = make(map[string]any, len(fields))
+	if h.st() == nil {
+		h.stm = make(map[string]any, len(fields))
 	}
 	for _, k := range fields {
 		nv, ok := m[k]
-		ov, had := h.state[k]
+		ov, had := h.st()[k]
 		if !ok {
 			if had {
-				delete(h.state, k)
+				delete(h.st(), k)
 				h.changed(k, nil, false)
 			}
 			continue
@@ -232,8 +233,8 @@ func (h *HostComponent) patchState(fields []string, m map[string]any) {
 			}
 			nv = s
 		}
-		h.state[k] = nv
-		h.changed(k, h.state, false)
+		h.st()[k] = nv
+		h.changed(k, h.st(), false)
 	}
 }
 
@@ -241,10 +242,10 @@ func (h *HostComponent) patchState(fields []string, m map[string]any) {
 func (h *HostComponent) changed(field string, next map[string]any, wrote bool) {
 	h.bump(field)
 	if wrote {
-		if h.wrote == nil {
-			h.wrote = map[string]bool{}
+		if h.rr().wrote == nil {
+			h.rw().wrote = map[string]bool{}
 		}
-		h.wrote[field] = true
+		h.rr().wrote[field] = true
 	}
 	var v any
 	if next != nil {
@@ -257,7 +258,7 @@ func (h *HostComponent) changed(field string, next map[string]any, wrote bool) {
 
 // put gives one field a value the engine wrote itself.
 func (h *HostComponent) put(field string, v any) {
-	next := maps.Clone(h.state)
+	next := maps.Clone(h.st())
 	if next == nil {
 		next = map[string]any{}
 	}
@@ -280,8 +281,8 @@ func (h *HostComponent) sentState() (rev uint64, wrote []string) {
 	if h.def == nil || len(h.def.formTypes) > 0 || h.rev == 0 {
 		return 0, nil
 	}
-	if len(h.wrote) > 0 {
-		wrote = slices.Sorted(maps.Keys(h.wrote))
+	if len(h.rr().wrote) > 0 {
+		wrote = slices.Sorted(maps.Keys(h.rr().wrote))
 	}
 	return h.rev, wrote
 }
@@ -296,7 +297,9 @@ func (h *HostComponent) revision() Revision {
 // the fields the engine wrote are the host's now.
 func (h *HostComponent) tookRev(rev uint64) {
 	h.rev = rev
-	h.wrote = nil
+	if h.rr().wrote != nil {
+		h.rw().wrote = nil
+	}
 }
 
 // share is nw with every part equal to its place in old replaced by old's
@@ -399,8 +402,8 @@ func (r *renderer) loopFrames(d *Dyn, items []any, keys []string, render func(i 
 	g := d.guard
 	var prev *loopCache
 	var vers []uint64
-	if h != nil && g != nil && g.items != nil && len(r.vars) == 1 {
-		prev = h.loops[g.id]
+	if h != nil && g != nil && g.items != nil && len(r.vars) == 1 && len(items) >= keepMinItems {
+		prev = h.rr().loops[g.id]
 		vers = make([]uint64, len(g.items))
 		for i, f := range g.items {
 			vers[i] = h.versionOf(f)
@@ -451,13 +454,13 @@ func (r *renderer) loopFrames(d *Dyn, items []any, keys []string, render func(i 
 		}
 		l.Items[i] = t
 	}
-	if vers != nil && h.renders > 1 {
+	if vers != nil && h.used {
 		// kept from the second render on: a page nobody has used holds no
 		// copy of its frames beside the table's
-		if h.loops == nil {
-			h.loops = map[uint64]*loopCache{}
+		if h.rr().loops == nil {
+			h.rw().loops = map[uint64]*loopCache{}
 		}
-		h.loops[g.id] = &loopCache{items: items, list: l, vers: vers}
+		h.rr().loops[g.id] = &loopCache{items: items, list: l, vers: vers}
 	}
 	return l, nil
 }
@@ -517,6 +520,12 @@ func sameDyn(a, b any) bool {
 // guarded is the value of d, kept from the last render while the fields it
 // reads are as they were.
 func (r *renderer) guarded(d *Dyn, render func() (any, error)) (any, error) {
+	if !r.host.used {
+		return render() // a page nobody has used keeps nothing: its first event's render is the first kept
+	}
+	if d.T == TFor && listLen(r.path(d.Over)) < keepMinItems {
+		return render() // a short list renders again cheaper than its frames are kept
+	}
 	g := d.guard
 	deps := make([]any, len(g.fields))
 	for i, f := range g.fields {
@@ -571,4 +580,18 @@ func (k *keyedItem) attr(key any) string {
 		txt, _ = text(key)
 	}
 	return ` data-vk-key="` + ui.EscapeText(txt) + `"`
+}
+
+// keepMinItems is how long a list must be for its frames to be kept: a shorter
+// one costs more memory held than time to render again.
+const keepMinItems = 128
+
+func listLen(v any) int {
+	switch x := v.(type) {
+	case []any:
+		return len(x)
+	case nil:
+		return 0
+	}
+	return keepMinItems // not a list the engine can count: kept as before
 }

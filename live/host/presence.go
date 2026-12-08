@@ -258,28 +258,28 @@ func (c *Component) parseTracks(track []Track, untrack []string) ([]Track, error
 // tracks.
 func (h *HostComponent) applyTracks(ctx context.Context, track []Track, untrack []string) {
 	for _, topic := range untrack {
-		if _, ok := h.tracks[topic]; ok {
-			delete(h.tracks, topic)
+		if _, ok := h.rr().tracks[topic]; ok {
+			delete(h.rr().tracks, topic)
 			h.pres.set(ctx, topic, h.session, nil)
 		}
 	}
 	for _, t := range track {
-		if h.tracks == nil {
-			h.tracks = map[string]Track{}
+		if h.rr().tracks == nil {
+			h.rw().tracks = map[string]Track{}
 		}
-		h.tracks[t.Topic] = t
+		h.rr().tracks[t.Topic] = t
 		h.pres.set(ctx, t.Topic, h.session, &t)
 	}
 }
 
 // untrackAll ends the instance's memberships.
 func (h *HostComponent) untrackAll(ctx context.Context) {
-	topics := make([]string, 0, len(h.tracks))
-	for t := range h.tracks {
+	topics := make([]string, 0, len(h.rr().tracks))
+	for t := range h.rr().tracks {
 		topics = append(topics, t)
 	}
 	sort.Strings(topics)
-	h.tracks = nil
+	h.rw().tracks = nil
 	for _, t := range topics {
 		h.pres.set(ctx, t, h.session, nil)
 	}
@@ -296,7 +296,7 @@ func (h *HostComponent) presenceTopics() map[string]string {
 		topic := ""
 		if f.Topic.Const != nil {
 			topic = *f.Topic.Const
-		} else if s, err := text(lookup(h.state, f.Topic.Path)); err == nil {
+		} else if s, err := text(lookup(h.st(), f.Topic.Path)); err == nil {
 			topic = s
 		}
 		if out == nil {
@@ -332,7 +332,7 @@ func (h *HostComponent) withPresence(st map[string]any) map[string]any {
 // host's, and the presence topic of each topic it shows a list of or
 // tracks on.
 func (h *HostComponent) liveTopics() []string {
-	out := slices.Clone(h.topics)
+	out := slices.Clone(h.rr().topics)
 	seen := map[string]bool{}
 	add := func(t string) {
 		if t != "" && !seen[t] {
@@ -349,8 +349,8 @@ func (h *HostComponent) liveTopics() []string {
 	for _, n := range names {
 		add(pt[n])
 	}
-	tracked := make([]string, 0, len(h.tracks))
-	for t := range h.tracks {
+	tracked := make([]string, 0, len(h.rr().tracks))
+	for t := range h.rr().tracks {
 		tracked = append(tracked, t)
 	}
 	sort.Strings(tracked)

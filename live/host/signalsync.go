@@ -31,13 +31,13 @@ type sigCell struct {
 }
 
 func (h *HostComponent) cell(name string) *sigCell {
-	if h.sig == nil {
-		h.sig = map[string]*sigCell{}
+	if h.rr().sig == nil {
+		h.rw().sig = map[string]*sigCell{}
 	}
-	c := h.sig[name]
+	c := h.rr().sig[name]
 	if c == nil {
 		c = &sigCell{}
-		h.sig[name] = c
+		h.rr().sig[name] = c
 	}
 	return c
 }
@@ -46,7 +46,7 @@ func (h *HostComponent) cell(name string) *sigCell {
 // written, by field; nil when none is.
 func (h *HostComponent) signalValues() map[string]any {
 	var out map[string]any
-	for name, l := range h.links {
+	for name, l := range h.rr().links {
 		if l.owner == nil && l.value != nil {
 			if out == nil {
 				out = map[string]any{}
@@ -61,8 +61,8 @@ func (h *HostComponent) signalValues() map[string]any {
 			out[name] = v
 		}
 	}
-	for name, c := range h.sig {
-		if h.links[name] != nil {
+	for name, c := range h.rr().sig {
+		if h.rr().links[name] != nil {
 			continue
 		}
 		if !c.has {
@@ -126,7 +126,7 @@ func (h *HostComponent) takeSignals(writes map[string]any) (func(), error) {
 	owned := map[string]*sigLink{}
 	for _, name := range sortedNames(writes) {
 		f, ok := h.def.signals[name]
-		if l := h.links[name]; l != nil && ok {
+		if l := h.rr().links[name]; l != nil && ok {
 			if l.owner == nil || len(l.rest) != 0 {
 				return nil, fmt.Errorf("host: %s's result writes %s, a signal its parent passed that isn't a whole signal of an instance: the browser holds it alone", h.def.Name, name)
 			}
@@ -191,7 +191,7 @@ func (r *renderer) replica(name string) *sigCell {
 	if r.host == nil {
 		return nil
 	}
-	return r.host.sig[name]
+	return r.host.rr().sig[name]
 }
 
 // sigValue is the value of the signal path p as the page renders it: its
