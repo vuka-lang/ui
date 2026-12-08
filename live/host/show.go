@@ -72,7 +72,7 @@ func init() {
 	nodeFields[TTemporary] = struct{ required, optional []string }{[]string{"t", "of", "tree"}, nil}
 	nodeFields[TBindClass] = struct{ required, optional []string }{[]string{"t", "parts", "on"}, nil}
 	nodeFields[TScope] = struct{ required, optional []string }{[]string{"t", "name"}, []string{"states"}}
-	nodeFields[TLazy] = struct{ required, optional []string }{[]string{"t", "when", "tree"}, []string{"loading", "each", "seen", "bare"}}
+	nodeFields[TLazy] = struct{ required, optional []string }{[]string{"t", "when", "tree"}, []string{"loading", "each", "seen", "bare", "init"}}
 }
 
 func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
@@ -131,6 +131,11 @@ func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
 	}
 	if l, ok := m["loading"]; ok && !isNull(l) {
 		if d.Else, err = decodeTree(l, at+".loading"); err != nil {
+			return err
+		}
+	}
+	if i, ok := m["init"]; ok && !isNull(i) {
+		if d.Init, err = decodeTree(i, at+".init"); err != nil {
 			return err
 		}
 	}
@@ -204,6 +209,13 @@ func (d *Dyn) checkShow(at string, tk *tokenizer, sc *scope) error {
 		if err := armBalanced(arm.t, at+"."+arm.name, *tk, sc); err != nil {
 			return err
 		}
+	}
+	if d.Init != nil {
+		var in tokenizer
+		if err := in.feed("<x "); err != nil {
+			return err
+		}
+		return armBalanced(d.Init, at+".init", in, sc)
 	}
 	return nil
 }
@@ -350,6 +362,13 @@ func (r *renderer) lazy(d *Dyn) (any, error) {
 	t, err := ui.BuildTree(r.context(), ui.Lazy(p), false)
 	if err != nil {
 		return nil, &RenderError{"lazy", err}
+	}
+	if d.Init != nil {
+		attrs, err := r.flat(d.Init)
+		if err != nil {
+			return nil, &RenderError{"lazy", err}
+		}
+		t = ui.WithStartAttrs(t, attrs)
 	}
 	return t, nil
 }

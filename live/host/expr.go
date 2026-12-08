@@ -66,6 +66,10 @@ func (x Expr) MarshalJSON() ([]byte, error) {
 			Op   string `json:"op"`
 			Args []Expr `json:"args"`
 		}{x.Op, x.Args})
+	case x.SigVal != nil:
+		return json.Marshal(struct {
+			SigVal Path `json:"sigval"`
+		}{x.SigVal})
 	case x.Sig != nil:
 		return json.Marshal(struct {
 			Sig Path `json:"sig"`
@@ -304,6 +308,13 @@ func checkServerExpr(x *Expr, at string, sc *scope) error {
 				return err
 			}
 		}
+	case x.SigVal != nil:
+		if err := sc.signal(x.SigVal, at+".sigval", ""); err != nil {
+			return err
+		}
+		if sc != nil && sc.fields != nil && sc.tpl == nil && !sc.fields[x.SigVal[0]].Sync {
+			return fmt.Errorf("%s.sigval: %s isn't a synced signal (sync: true): the server holds no replica of it", at, x.SigVal[0])
+		}
 	case x.Sig != nil:
 		return fmt.Errorf("%s.sig: a signal is read by the browser, and this expression renders on the server", at)
 	case x.P != nil:
@@ -380,6 +391,8 @@ func (r *renderer) value(x *Expr) (any, error) {
 		return r.hostCall(x.Call)
 	case x.Link != nil:
 		return r.link(x.Link), nil
+	case x.SigVal != nil:
+		return Canon(r.sigValue(x.SigVal))
 	case x.Sig != nil:
 		return nil, fmt.Errorf("a signal (%s) is the browser's, and this expression renders on the server", strings.Join(x.Sig, "."))
 	case x.P != nil:

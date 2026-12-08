@@ -57,8 +57,11 @@ type Expr struct {
 	IsLit bool
 	P     Path
 	Sig   Path
-	Op    string
-	Args  []Expr
+	// SigVal is a server read of a synced signal: its replica's value at
+	// render, as the host would be given it (signalsync.go).
+	SigVal Path
+	Op     string
+	Args   []Expr
 	// Link is a url expression, a link to a route by name (routes.go):
 	// the server's to evaluate.
 	Link *Link
@@ -237,6 +240,16 @@ func checkOp(o Op, at string) error {
 				return err
 			}
 		}
+	case "reload":
+		if v, ok := o.get("sel"); ok && !jsonString(v) {
+			a, err := decodeArg(v, at+".sel")
+			if err != nil {
+				return err
+			}
+			if a.read != nil {
+				return fmt.Errorf("%s.sel: a region's id is no element read", at)
+			}
+		}
 	case "set_attr", "remove_attr", "toggle_attr":
 		var name string
 		v, _ := o.get("name")
@@ -286,7 +299,7 @@ func decodeArg(raw json.RawMessage, at string) (arg, error) {
 }
 
 func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
-	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on", "slot")
+	m, err := fields(raw, at, "lit", "p", "sig", "op", "args", "url", "query", "path", "call", "then", "self", "on", "slot", "sigval")
 	if err != nil {
 		return nil, fmt.Errorf("%s (an expression is {\"lit\"}, {\"p\"}, {\"sig\"}, {\"op\",\"args\"} or {\"url\"})", err)
 	}
@@ -337,6 +350,10 @@ func decodeExpr(raw json.RawMessage, at string) (*Expr, error) {
 		}
 	case len(m) != 1:
 		return nil, fmt.Errorf("%s: an expression has one of lit, p, sig, op", at)
+	case m["sigval"] != nil:
+		if x.SigVal, err = decodePath(m["sigval"], at+".sigval"); err != nil {
+			return nil, err
+		}
 	case m["sig"] != nil:
 		if x.Sig, err = decodePath(m["sig"], at+".sig"); err != nil {
 			return nil, err
@@ -411,6 +428,8 @@ func checkExpr(x *Expr, at string, sc *scope) error {
 				return err
 			}
 		}
+	case x.SigVal != nil:
+		return fmt.Errorf("%s.sigval: a server read of a signal renders on the server, and a signal binding is evaluated by the browser: read the signal itself", at)
 	case x.Sig != nil:
 		return sc.signal(x.Sig, at+".sig", "")
 	case x.P != nil:
@@ -459,10 +478,15 @@ func checkOps(ops []Op, at string, sc *scope) error {
 			}
 			if v, ok := o.get("v"); ok {
 				op, _ := decodeOperand(v, oat+".v")
-				if !op.IsLit {
-					if err := sc.check(op.P, oat+".v"); err != nil {
-						return err
-					}
+				if err := checkOperand(op, oat+".v", sc); err != nil {
+					return err
+				}
+			}
+		case "reload":
+			if v, ok := o.get("sel"); ok && !jsonString(v) {
+				a, _ := decodeArg(v, oat)
+				if err := checkOperand(a.op, oat+".sel", sc); err != nil {
+					return err
 				}
 			}
 		case "set_value", "set_text", "call":
@@ -916,6 +940,15 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 			if err := add(a.K, vals[0]); err != nil {
 				return nil, err
 			}
+		case o.Name == "reload" && a.K == "sel" && !jsonString(a.V):
+			x, _ := decodeArg(a.V, a.K)
+			vals, err := r.args([]arg{x})
+			if err != nil {
+				return nil, err
+			}
+			if err := add(a.K, vals[0]); err != nil {
+				return nil, err
+			}
 		case o.Name == "call" && a.K == "args":
 			args, _ := decodeChainArgs(a.V, "args")
 			vals, err := r.args(args)
@@ -1022,4 +1055,10 @@ func pushEvents(ops []Op) []string {
 		}
 	}
 	return out
+}
+
+// jsonString reports whether raw is a JSON string.
+func jsonString(raw json.RawMessage) bool {
+	var s string
+	return json.Unmarshal(raw, &s) == nil
 }

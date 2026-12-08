@@ -163,6 +163,7 @@ type Dyn struct {
 	All     bool      `json:"-"`
 	FAttrs  []FwdAttr `json:"-"`
 	Kids    *Tree     `json:"-"`
+	Init    *Tree     `json:"-"` // a lazy region's attributes (show.go)
 
 	// Kit is a kit node's content (kit.go)
 	Kit *KitNode `json:"-"`
