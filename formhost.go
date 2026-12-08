@@ -76,19 +76,41 @@ type HostFormField struct {
 	// when 0).
 	Accept  string
 	MaxSize int64
+	// Rows are a rows field's row fields (kind "rows"): a formset of rows
+	// of these, Min and Max bounding how many. The row fields are plain
+	// fields: no choices the host gives, no host checks.
+	Rows     []HostFormField
+	Min, Max int
+	// Group names the group of fields this one belongs to (a Go form's
+	// struct field of fields, Address.Street): a <fieldset for={form.address}>
+	// renders the group's fields under GroupLabel, the group's label. A
+	// group is a naming and a layout: its fields are the form's.
+	Group, GroupLabel string
 }
 
 // HostKinds are the kinds a host form's field takes.
-var HostKinds = []string{"string", "int", "float", "bool", "list", "date", "file"}
+var HostKinds = []string{"string", "int", "float", "bool", "list", "date", "file", "rows"}
 
 // HostFormType is a host form's declaration, checked and built: the
 // struct type its instances are (NewHostForm).
 type HostFormType struct {
-	spec  HostFormSpec
-	t     reflect.Type // struct{FormState FormState; VkHost *HostForm; Value struct{…}}
-	vt    reflect.Type // the Value struct
-	ft    *formType
-	names map[string]string // by path: the Go name of the field
+	spec     HostFormSpec // without its formsets, which rowDecls hold
+	rowDecls []hostRowsDecl
+	groups   map[string][]string // the fields of each group, by group
+	t        reflect.Type        // struct{FormState FormState; VkHost *HostForm; Value struct{…}; a HostRows for each formset}
+	vt       reflect.Type        // the Value struct
+	ft       *formType
+	names    map[string]string // by path: the Go name of the field
+}
+
+// hostRowsDecl is a formset of a host form: its name, its row type, the
+// index of its HostRows field in the form's struct.
+type hostRowsDecl struct {
+	name     string
+	label    string
+	rt       *HostFormType
+	field    int
+	min, max int
 }
 
 // the dynamic struct's fields
@@ -129,7 +151,22 @@ func NewHostFormType(spec HostFormSpec) (*HostFormType, error) {
 	if len(spec.Fields) == 0 {
 		return nil, fmt.Errorf("ui: host form %s declares no fields", spec.Type)
 	}
-	ht := &HostFormType{spec: spec, names: map[string]string{}}
+	var rowFields []HostFormField
+	plain := make([]HostFormField, 0, len(spec.Fields))
+	for _, f := range spec.Fields {
+		if f.Kind == "rows" {
+			rowFields = append(rowFields, f)
+		} else {
+			plain = append(plain, f)
+		}
+	}
+	spec.Fields = plain
+	ht := &HostFormType{spec: spec, names: map[string]string{}, groups: map[string][]string{}}
+	for _, f := range plain {
+		if f.Group != "" {
+			ht.groups[f.Group] = append(ht.groups[f.Group], f.Name)
+		}
+	}
 	byGo := map[string]string{}
 	var vfs []reflect.StructField
 	attrs := map[string][]any{}
@@ -180,11 +217,43 @@ func NewHostFormType(spec HostFormSpec) (*HostFormType, error) {
 	}
 	ht.vt = reflect.StructOf(vfs)
 	hostAttrs.Store(ht.vt, attrs)
-	ht.t = reflect.StructOf([]reflect.StructField{
+	fields := []reflect.StructField{
 		{Name: "FormState", Type: formStateType},
 		{Name: "VkHost", Type: reflect.TypeFor[*HostForm](), Tag: `form:"-"`},
 		{Name: "Value", Type: ht.vt},
-	})
+	}
+	for i, f := range rowFields {
+		at := fmt.Sprintf("ui: host form %s: fields[%s]", spec.Type, f.Name)
+		if !isHostName(f.Name) || strings.HasPrefix(f.Name, "_") {
+			return nil, fmt.Errorf("%s: %q isn't a field's name: letters, digits and _, from a letter", at, f.Name)
+		}
+		if _, dup := ht.names[f.Name]; dup {
+			return nil, fmt.Errorf("%s: a second field named %s", at, f.Name)
+		}
+		for _, o := range rowFields[:i] {
+			if o.Name == f.Name {
+				return nil, fmt.Errorf("%s: a second field named %s", at, f.Name)
+			}
+		}
+		if len(f.Rows) == 0 {
+			return nil, fmt.Errorf("%s: a rows field declares the row's fields", at)
+		}
+		if f.Min < 0 || f.Max < 0 || f.Max > 0 && f.Min > f.Max {
+			return nil, fmt.Errorf("%s: min %d and max %d: how many rows it takes", at, f.Min, f.Max)
+		}
+		for _, rf := range f.Rows {
+			if rf.Kind == "rows" || rf.Kind == "file" || rf.Dynamic || rf.Clean || len(rf.Depends) > 0 {
+				return nil, fmt.Errorf("%s: row field %s: a row's fields are plain (no formsets, files, host choices or host checks)", at, rf.Name)
+			}
+		}
+		rt, err := NewHostFormType(HostFormSpec{Type: spec.Type + hostGoName(f.Name), Fields: f.Rows})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %v", at, strings.TrimPrefix(err.Error(), "ui: "))
+		}
+		ht.rowDecls = append(ht.rowDecls, hostRowsDecl{name: f.Name, label: f.Label, rt: rt, field: len(fields), min: f.Min, max: f.Max})
+		fields = append(fields, reflect.StructField{Name: "VkRows" + hostGoName(f.Name), Type: reflect.TypeFor[HostRows](), Tag: `form:"-"`})
+	}
+	ht.t = reflect.StructOf(fields)
 	hostTypes.Store(ht.t, ht)
 	ft, err := ht.build()
 	if err != nil {
@@ -205,6 +274,14 @@ func (ht *HostFormType) build() (*formType, error) {
 	ft.typed = true
 	vf := t.Field(hostValueField)
 	ft.addFields(ht.vt, vf.Index, vf.Offset, "", "")
+	ft.rowFields(t)
+	for i := range ft.rows {
+		if i < len(ht.rowDecls) {
+			d := ht.rowDecls[i]
+			ft.rows[i].path, ft.rows[i].min, ft.rows[i].max = d.name, d.min, d.max
+			ft.rows[i].label = cmpOr(d.label, words(hostGoName(d.name)))
+		}
+	}
 	if ft.err != nil {
 		return nil, fmt.Errorf("ui: host form %s: %w", ht.spec.Type, unwrapWithin(ft.err))
 	}
@@ -477,6 +554,10 @@ type HostForm struct {
 func NewHostForm(ht *HostFormType) *HostForm {
 	f := &HostForm{ht: ht, ptr: reflect.New(ht.t)}
 	f.ptr.Elem().Field(hostRefField).Set(reflect.ValueOf(f))
+	for _, d := range ht.rowDecls {
+		rs := f.ptr.Elem().Field(d.field).Addr().Interface().(*HostRows)
+		rs.rt, rs.path, rs.min, rs.max = d.rt, d.name, d.min, d.max
+	}
 	return f
 }
 
@@ -502,7 +583,52 @@ func (f *HostForm) state() *formState { return attachForm(f.ptr) }
 // Values are the form's values by field: a string, a number, a bool, a
 // list of strings, or null (an optional field left empty).
 func (f *HostForm) Values() map[string]any {
-	return hostValues(f.ptr.Elem().Field(hostValueField), f.ht)
+	out := hostValues(f.ptr.Elem().Field(hostValueField), f.ht)
+	for _, d := range f.ht.rowDecls {
+		out[d.name] = f.rows(d).Values()
+	}
+	return out
+}
+
+func (f *HostForm) rows(d hostRowsDecl) *HostRows {
+	return f.ptr.Elem().Field(d.field).Addr().Interface().(*HostRows)
+}
+
+// Rows is the form's formset of that name; nil when it has none.
+func (f *HostForm) Rows(name string) *HostRows {
+	for _, d := range f.ht.rowDecls {
+		if d.name == name {
+			return f.rows(d)
+		}
+	}
+	return nil
+}
+
+// setRows writes the formsets values names: each key a rows field's list.
+func (f *HostForm) setRows(values map[string]any) error {
+	for _, d := range f.ht.rowDecls {
+		v, ok := values[d.name]
+		if !ok {
+			continue
+		}
+		list, ok := v.([]any)
+		if !ok && v != nil {
+			return fmt.Errorf("form %s's %s: %s, not a list of rows", f.ht.spec.Type, d.name, hostJSONType(v))
+		}
+		if err := f.rows(d).set(list); err != nil {
+			return fmt.Errorf("form %s's %s: %v", f.ht.spec.Type, d.name, err)
+		}
+	}
+	return nil
+}
+
+func (f *HostForm) isRows(name string) bool {
+	for _, d := range f.ht.rowDecls {
+		if d.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func hostValues(v reflect.Value, ht *HostFormType) map[string]any {
@@ -601,6 +727,9 @@ func (f *HostForm) Set(values map[string]any) error {
 	if err := f.fill(nv, values); err != nil {
 		return err
 	}
+	if err := f.setRows(values); err != nil {
+		return err
+	}
 	v.Set(nv)
 	return nil
 }
@@ -613,6 +742,9 @@ func (f *HostForm) fill(v reflect.Value, values map[string]any) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		goName, ok := f.ht.names[k]
+		if !ok && f.isRows(k) {
+			continue
+		}
 		if !ok {
 			return fmt.Errorf("form %s has no field %q", f.ht.spec.Type, k)
 		}
@@ -737,6 +869,14 @@ func (f *HostForm) Load(values map[string]any) error {
 	}
 	st := f.state()
 	form := f.ptr.Elem()
+	for _, d := range f.ht.rowDecls {
+		if _, ok := values[d.name]; !ok {
+			f.rows(d).rowsClear()
+		}
+	}
+	if err := f.setRows(values); err != nil {
+		return err
+	}
 	form.Field(hostValueField).Set(rec)
 	p := reflect.New(f.ht.vt)
 	p.Elem().Set(rec)
@@ -842,4 +982,34 @@ func HostFormErrors(errs map[string][]string) error {
 		return nil
 	}
 	return out
+}
+
+// A HostGroup is a group of a host form's fields, which a <fieldset
+// for={form.address}> lays out: a legend and the group's fields.
+type HostGroup struct {
+	Name, Label string
+	Fields      []FieldRef
+}
+
+// Group is the form's group of fields of that name; nil when it has none.
+func (f *HostForm) Group(name string) *HostGroup {
+	names, ok := f.ht.groups[name]
+	if !ok {
+		return nil
+	}
+	g := &HostGroup{Name: name}
+	for _, d := range f.ht.spec.Fields {
+		if d.Group == name && g.Label == "" {
+			g.Label = d.GroupLabel
+		}
+	}
+	if g.Label == "" {
+		g.Label = words(hostGoName(name))
+	}
+	for _, n := range names {
+		if ref, ok := f.FieldFor(n); ok {
+			g.Fields = append(g.Fields, ref)
+		}
+	}
+	return g
 }

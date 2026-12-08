@@ -90,6 +90,14 @@ type FormFieldDecl struct {
 	// attribute's list), and its largest size in bytes.
 	Accept  string `json:"accept,omitempty"`
 	MaxSize int64  `json:"max_size,omitempty"`
+	// Rows are a rows field's row fields (kind "rows"), Min and Max how many
+	// rows it takes.
+	Rows []FormFieldDecl `json:"rows,omitempty"`
+	// Group is the group of fields this one is in, GroupLabel its label.
+	Group      string `json:"group,omitempty"`
+	GroupLabel string `json:"group_label,omitempty"`
+	Min        int    `json:"min,omitempty"`
+	Max        int    `json:"max,omitempty"`
 }
 
 // FormChoice is one of a field's choices: its value, its label (the
@@ -116,15 +124,7 @@ func (c *Component) checkForm(at, name string, f StateField) error {
 	if f.URL != "" || f.Bind != nil || f.Initial != nil || f.Accept != "" || f.MaxSize != 0 || f.MaxEntries != 0 || f.Key != nil || f.Limit != 0 || f.Trim != "" || f.Topic != nil {
 		return fmt.Errorf("%s: a form field has its form alone: the engine keeps its values and state", at)
 	}
-	spec := ui.HostFormSpec{Type: f.Form.Type, Clean: f.Form.Clean}
-	for _, d := range f.Form.Fields {
-		hf := ui.HostFormField{Name: d.Name, Kind: d.Kind, Optional: d.Optional, Label: d.Label, Help: d.Help, Placeholder: d.Placeholder,
-			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean, Accept: d.Accept, MaxSize: d.MaxSize}
-		for _, ch := range d.Choices {
-			hf.Choices = append(hf.Choices, ch.option())
-		}
-		spec.Fields = append(spec.Fields, hf)
-	}
+	spec := ui.HostFormSpec{Type: f.Form.Type, Clean: f.Form.Clean, Fields: hostFields(f.Form.Fields)}
 	ht, err := ui.NewHostFormType(spec)
 	if err != nil {
 		return fmt.Errorf("%s.form: %v", at, strings.TrimPrefix(err.Error(), "ui: "))
@@ -189,6 +189,22 @@ type CleanRequest struct {
 // check any field's; a check that passes answers none.
 type CleanResult struct {
 	Errors map[string][]string `json:"errors,omitempty"`
+}
+
+// hostFields are a manifest's form fields as the engine's host form takes
+// them.
+func hostFields(decls []FormFieldDecl) []ui.HostFormField {
+	var out []ui.HostFormField
+	for _, d := range decls {
+		hf := ui.HostFormField{Name: d.Name, Kind: d.Kind, Optional: d.Optional, Label: d.Label, Help: d.Help, Placeholder: d.Placeholder,
+			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean,
+			Accept: d.Accept, MaxSize: d.MaxSize, Min: d.Min, Max: d.Max, Rows: hostFields(d.Rows), Group: d.Group, GroupLabel: d.GroupLabel}
+		for _, ch := range d.Choices {
+			hf.Choices = append(hf.Choices, ch.option())
+		}
+		out = append(out, hf)
+	}
+	return out
 }
 
 // HasForms reports whether the component has a form field.
@@ -523,6 +539,20 @@ func (r *renderer) formFor(p Path) (*ui.HostForm, string, error) {
 	if len(p) == 0 || len(p) > 2 {
 		return nil, "", fmt.Errorf("for={%s}: a form (for={signup}) or one of its fields (for={signup.email})", strings.Join(p, "."))
 	}
+	if len(p) == 2 {
+		// a row of a formset: the let of a <ui.FormRows>'s row slot
+		for i := len(r.vars) - 1; i >= 0; i-- {
+			if r.vars[i].name == p[0] {
+				switch row := r.vars[i].item.(type) {
+				case *ui.HostForm:
+					return row, p[1], nil
+				case ui.HostForm: // a slot's value, dereferenced
+					return &row, p[1], nil
+				}
+				break
+			}
+		}
+	}
 	f := r.host.form(p[0])
 	if f == nil {
 		return nil, "", fmt.Errorf("for={%s}: %s isn't a form field of %s", strings.Join(p, "."), p[0], r.host.def.Name)
@@ -551,6 +581,12 @@ func (r *renderer) formProp(comp string, kv KitValue) (any, error) {
 	}
 	if field == "" {
 		return nil, fmt.Errorf("for={%s}: %s takes a field of the form, for={%s.<field>}", kv.Op.P[0], comp, kv.Op.P[0])
+	}
+	if rs := f.Rows(field); rs != nil && comp == "ui.FormRows" {
+		return rs, nil
+	}
+	if g := f.Group(field); g != nil && (comp == "ui.FormFieldGroup" || comp == "ui.FormLegend") {
+		return g, nil
 	}
 	ref, ok := f.FieldFor(field)
 	if !ok {
@@ -609,6 +645,8 @@ func checkFormProp(at, comp string, v KitValue, sc *scope) error {
 		return fmt.Errorf("%s: a layout renders no form: layouts are stateless (render it in the page)", at)
 	case sc.tpl != nil:
 		return fmt.Errorf("%s: template %s renders no form: a template has params, not state (render it in the page)", at, sc.tpl.Name)
+	case slices.Contains(sc.loops, p[0]) && len(p) == 2:
+		return nil // a row's field: the let of a <ui.FormRows>'s row slot, checked as it renders
 	case slices.Contains(sc.loops, p[0]):
 		return fmt.Errorf("%s: %s is a loop's item: for names a form field of the state", at, p[0])
 	case sc.fields == nil:
@@ -619,8 +657,18 @@ func checkFormProp(at, comp string, v KitValue, sc *scope) error {
 		return fmt.Errorf("%s: %s isn't a form field of the component's state (kind form)", at, p[0])
 	}
 	if len(p) == 2 {
+		if comp == "ui.FormFieldGroup" || comp == "ui.FormLegend" {
+			for _, d := range f.Form.Fields {
+				if d.Group == p[1] {
+					return nil
+				}
+			}
+		}
 		for _, d := range f.Form.Fields {
 			if d.Name == p[1] {
+				if (d.Kind == "rows") != (comp == "ui.FormRows") {
+					return fmt.Errorf("%s: %s is %s: %s takes %s", at, strings.Join(p, "."), map[bool]string{true: "a formset", false: "a field"}[d.Kind == "rows"], comp, map[bool]string{true: "a formset, for={signup.lines}", false: "a field of a form"}[comp == "ui.FormRows"])
+				}
 				return nil
 			}
 		}

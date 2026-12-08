@@ -68,3 +68,28 @@ func TestHostFormBoundAndFieldGroup(t *testing.T) {
 		`<legend>Plan</legend>`,
 		`<div class="vk-choices"`)
 }
+
+// A group of fields (a Go form's struct field) is a fieldset with its
+// legend, its fields the form's own.
+func TestHostFormGroup(t *testing.T) {
+	const m = `{"v": 0, "name": "own", "routes": [{"path": "/own", "component": "Own"}], "components": [{"name": "Own",
+	  "ir": {"s": ["<main>", "</main>"], "d": [
+	    {"t": "kit", "component": "ui.FormElement", "props": {"for": {"p": ["login"]}, "onSubmit": {"event": "save"}},
+	     "children": {"s": ["", ""], "d": [{"t": "kit", "component": "ui.FormFieldGroup", "props": {"for": {"p": ["login", "Address"]}, "class": {"lit": "grp"}}}]}}]},
+	  "state": {"login": {"kind": "form", "form": {"type": "Login", "fields": [
+	    {"name": "Address_Street", "kind": "string", "label": "Street", "group": "Address", "group_label": "Delivery address"},
+	    {"name": "Address_City", "kind": "string", "label": "City", "group": "Address"}]}}},
+	  "events": ["save"]}]}`
+	hm, err := host.DecodeManifest([]byte(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(hm, hosttest.NewFake(map[string]hosttest.Behavior{"Own": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := hostClient(t, app, "/own")
+	mustHave(t, c.HTML(), "a group", `<fieldset class="grp"><legend class="vk-fieldset__legend">Delivery address</legend>`, `name="Address_Street"`, `>Street</label>`, `name="Address_City"`)
+	fireForm(t, c, "submit", url.Values{"Address_Street": {"Main"}})
+	mustHave(t, c.HTML(), "a group's field is required as any", `City`)
+}
