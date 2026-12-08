@@ -182,7 +182,11 @@ func (d *Dyn) checkIsland(at string, tk *tokenizer, sc *scope) error {
 		return fmt.Errorf("%s: a layout places no islands: layouts are stateless (place %s in the page)", at, is.Name)
 	}
 	for _, name := range sortedKeys(is.Props) {
-		if o := is.Props[name]; !o.IsLit {
+		if o := is.Props[name]; o.X != nil {
+			if err := checkExpr(o.X, at+".props."+name, sc); err != nil {
+				return err
+			}
+		} else if !o.IsLit {
 			if err := sc.check(o.P, at+".props."+name); err != nil {
 				return err
 			}
@@ -277,6 +281,14 @@ func (r *renderer) island(d *Dyn) (any, error) {
 	}
 	props := make(map[string]any, len(is.Props)+len(is.Events))
 	for name, o := range is.Props {
+		if o.X != nil && exprSignals(o.X) {
+			p, err := r.stateProp(o.X)
+			if err != nil {
+				return nil, &RenderError{"island " + is.Name, fmt.Errorf("prop %s: %w", name, err)}
+			}
+			props[name] = p
+			continue
+		}
 		props[name] = r.operand(o)
 	}
 	for _, p := range is.events {

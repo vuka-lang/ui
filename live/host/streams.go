@@ -86,6 +86,9 @@ const (
 // limit and trim, a presence list's topic, and nothing of either on
 // another kind.
 func (c *Component) checkField(at string, f StateField) error {
+	if f.Kind != KindSignal && (f.Sync || f.Keep != "" || f.Shared || f.Scope != "" || f.Notify != nil || len(f.From) > 0) {
+		return fmt.Errorf("%s: sync, keep, shared, scope, notify and from are a signal's (kind \"signal\")", at)
+	}
 	if f.Kind != KindStream && (f.Key != nil || f.Limit != 0 || f.Trim != "") {
 		return fmt.Errorf("%s: key, limit and trim are a stream's (kind \"stream\")", at)
 	}

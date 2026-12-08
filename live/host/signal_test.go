@@ -278,7 +278,7 @@ func TestSignalManifestErrors(t *testing.T) {
 		t.Errorf("key on a signal: %v", err)
 	}
 	_, err = host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[],"templates":[{"name":"components.T","params":[],"children":false,"ir":{"s":["<p>","</p>"],"d":[{"t":"bind","x":{"sig":["open"]}}]}}]}`))
-	if err == nil || !strings.Contains(err.Error(), "has no signals") {
+	if err == nil || !strings.Contains(err.Error(), "has no signal open") {
 		t.Errorf("signal in a template: %v", err)
 	}
 	_, err = host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[],"components":[],"layouts":[{"name":"site","ir":{"s":["<b","></b>",""],"d":[{"t":"js","on":"click","ops":[["push",{"event":"Add"}]]},{"t":"slot"}]}}]}`))

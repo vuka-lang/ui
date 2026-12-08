@@ -374,7 +374,7 @@ func (h *HostComponent) formEvent(ctx context.Context, form, event string, extra
 	f := h.form(form)
 	h.pushed = nil
 	args := append([]any{f.Values()}, extra...)
-	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx)}
+	req := EventRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: event, Args: args, Base: base(ctx), Signals: h.signalValues()}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)
 	}

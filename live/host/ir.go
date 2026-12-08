@@ -136,6 +136,12 @@ type Dyn struct {
 	// its box adds
 	Field string `json:"field,omitempty"`
 	Class string `json:"class,omitempty"`
+	// a lazy region's (show.go): shown again each time, waits to be seen,
+	// leaves showing to the element around it
+	Toggles map[string]*Expr `json:"-"` // a bclass's toggles
+	Each    bool             `json:"-"`
+	Seen    bool             `json:"-"`
+	Bare    bool             `json:"-"`
 	// an island's members but its content, Children (island.go)
 	Island *Island `json:"-"`
 
@@ -518,6 +524,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		return d.decodeBindValue(m, at)
 	case TKit:
 		return d.decodeKit(m, at)
+	case TShow, TTemporary, TLazy, TBindClass:
+		return d.decodeShow(m, at)
 	}
 	return nil
 }
@@ -583,9 +591,14 @@ func decodeOperands(raw json.RawMessage, at string) ([]Operand, error) {
 }
 
 func decodeOperand(raw json.RawMessage, at string) (Operand, error) {
-	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on")
+	m, err := fields(raw, at, "p", "lit", "op", "args", "if", "url", "query", "path", "call", "then", "self", "on", "sig")
 	if err != nil {
 		return Operand{}, fmt.Errorf("%s (a value-or-literal, {\"p\":[…]} or {\"lit\":…}, or an operation {\"op\",\"args\"})", err)
+	}
+	if _, ok := m["sig"]; ok && m["op"] == nil {
+		// a signal handed on: a component's or an island's prop (signalprop.go)
+		x, err := decodeExpr(raw, at)
+		return Operand{X: x}, err
 	}
 	if c, ok := m["if"]; ok {
 		cond, err := decodeExpr(c, at+".if")
@@ -951,6 +964,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkBindValue(at, tk, sc)
 	case TKit:
 		return d.checkKit(at, tk, sc)
+	case TShow, TTemporary, TLazy, TBindClass:
+		return d.checkShow(at, tk, sc)
 	}
 	return nil
 }

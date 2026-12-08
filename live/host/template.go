@@ -60,6 +60,8 @@ const (
 	ParamAny    ParamKind = "any"
 	ParamObject ParamKind = "object"
 	ParamList   ParamKind = "list"
+	// ParamSignal is a signal of the caller's, handed on (signalprop.go).
+	ParamSignal ParamKind = "signal"
 )
 
 func init() {
@@ -255,9 +257,9 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 				return nil, fmt.Errorf("%s: %s twice", pat, p.Name)
 			}
 			switch p.Kind {
-			case ParamAny, ParamObject, ParamList:
+			case ParamAny, ParamObject, ParamList, ParamSignal:
 			default:
-				return nil, fmt.Errorf("%s (%s): kind %q, not any, object or list", pat, p.Name, p.Kind)
+				return nil, fmt.Errorf("%s (%s): kind %q, not any, object, list or signal", pat, p.Name, p.Kind)
 			}
 			t.params[p.Name] = p.Kind
 		}
@@ -266,8 +268,11 @@ func (m *Manifest) checkTemplates() (map[string]*Template, error) {
 	for i, t := range m.Templates {
 		at := fmt.Sprintf("templates[%d] (%s)", i, t.Name)
 		fields := make(map[string]StateField, len(t.params))
-		for n := range t.params {
+		for n, k := range t.params {
 			fields[n] = StateField{Kind: KindAny}
+			if k == ParamSignal {
+				fields[n] = StateField{Kind: KindSignal}
+			}
 		}
 		if err := t.IR.compile(at+".ir", &scope{fields: fields, tpls: tpls, live: m.live, tpl: t, cvars: m.vars, uses: t.collectUses()}); err != nil {
 			return nil, err
@@ -353,9 +358,14 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	sigs := d.signalParams(sc)
 	for _, n := range names {
 		o := d.Bind[n]
 		switch {
+		case sigs[n]:
+			if err := checkSignalArg(o, at+".args."+n, sc); err != nil {
+				return err
+			}
 		case o.X != nil:
 			if err := checkServerExpr(o.X, at+".args."+n, sc); err != nil {
 				return err
@@ -395,6 +405,9 @@ func (d *Dyn) checkCall(at string, tk *tokenizer, sc *scope) error {
 		if !ok {
 			return fmt.Errorf("%s.args: %s has no param %q", at, t.Name, name)
 		}
+		if kind == ParamSignal {
+			continue
+		}
 		if o.IsLit && o.Lit != nil && kind != ParamAny {
 			return fmt.Errorf("%s.args.%s: %s, and %s's %s is a %s param: a path or null", at, name, jsonType(o.Lit), t.Name, name, kind)
 		}
@@ -428,11 +441,20 @@ func (r *renderer) call(d *Dyn) (any, error) {
 		return nil, &RenderError{"call " + d.Component, fmt.Errorf("calls nest deeper than %d: %s renders itself, or templates render each other, without end at these values", MaxCallDepth, d.Component)}
 	}
 	args := make(map[string]any, len(d.Bind))
+	var links map[string]*sigLink
 	for name, o := range d.Bind {
+		if d.tpl.params[name] == ParamSignal {
+			p, _ := sigArg(o)
+			if links == nil {
+				links = map[string]*sigLink{}
+			}
+			links[name] = r.linkTo(p)
+			continue
+		}
 		args[name] = r.operand(o)
 	}
-	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host, bridge: r.bridge}
-	inner := &renderer{id: r.id, state: args, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, bridge: r.bridge}
+	caller := &renderer{id: r.id, state: r.state, vars: slices.Clone(r.vars), depth: r.depth, slot: r.slot, page: r.page, sigs: r.sigs, links: r.links, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, of: r.of, def: r.def, host: r.host, bridge: r.bridge}
+	inner := &renderer{id: r.id, state: args, links: links, depth: r.depth + 1, slot: &slot{tree: d.Children, r: caller}, ctx: r.ctx, events: r.events, cvars: r.cvars, got: r.got, fail: r.fail, bridge: r.bridge}
 	return inner.tree(d.tpl.IR)
 }
 
@@ -459,4 +481,29 @@ func (r *renderer) children() (any, error) {
 		return nil, err
 	}
 	return &ui.TreeList{Items: []*ui.Tree{t}}, nil
+}
+
+// signalParams are the params of the component d calls that are signals: a
+// template's of kind signal, a live component's props of kind signal.
+func (d *Dyn) signalParams(sc *scope) map[string]bool {
+	if sc == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	if c := sc.live[d.Component]; c != nil {
+		for n, f := range c.State {
+			if f.Prop && f.Kind == KindSignal {
+				out[n] = true
+			}
+		}
+		return out
+	}
+	if t := sc.tpls[d.Component]; t != nil {
+		for n, k := range t.params {
+			if k == ParamSignal {
+				out[n] = true
+			}
+		}
+	}
+	return out
 }

@@ -65,6 +65,8 @@ type HostComponent struct {
 	forms  map[string]*formErrs    // by submit event: the errors its form shows (formerrors.go)
 	fb     *feedback               // the errors and old input its mount brought, until a form is submitted
 	hforms map[string]*ui.HostForm // its form fields' forms (form.go)
+	sig    map[string]*sigCell     // its synced signals' replicas (signalsync.go)
+	links  map[string]*sigLink     // the parent's signals its signal props are (signalprop.go)
 	ups    *Uploads                // its app's, for its upload fields (upload.go); nil: none kept
 
 	// change tracking (track.go): the version of each state field's value,
@@ -128,7 +130,7 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if pu := ui.PageURL(ctx); pu != nil {
 		u = pu.String()
 	}
-	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st), Base: base(ctx)})
+	res, err := h.bridge.Mount(ctx, MountRequest{Component: h.def.Name, Session: h.session, URL: u, State: h.withForms(ctx, st), Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}
@@ -144,7 +146,12 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	setSignals, err := h.takeSignals(res.Signals)
+	if err != nil {
+		return err
+	}
 	h.setState(state, false)
+	setSignals()
 	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.mounted = true
@@ -200,11 +207,16 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if err != nil {
 		return err
 	}
+	setSignals, err := h.takeSignals(res.Signals)
+	if err != nil {
+		return err
+	}
 	if delta {
 		h.patchState(res.Changed, st)
 	} else {
 		h.setState(st, false)
 	}
+	setSignals()
 	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.applyStreams(ops)
@@ -286,7 +298,7 @@ func (h *HostComponent) UpdateURL(ctx context.Context, msg any) error {
 	if params == nil {
 		params = map[string]string{}
 	}
-	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params, Base: base(ctx)})
+	res, err := ub.Update(ctx, UpdateRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, st), URL: u, Params: params, Base: base(ctx), Signals: h.signalValues()})
 	if err != nil {
 		return err
 	}
@@ -472,7 +484,7 @@ func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, e
 	if args == nil {
 		args = []any{}
 	}
-	req := EventRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args, Base: base(ctx)}
+	req := EventRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Event: name, Args: args, Base: base(ctx), Signals: h.signalValues()}
 	if h.keepsUploads() {
 		req.Uploads = h.ups.lend(h.session)
 	}
@@ -550,13 +562,13 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		if err != nil {
 			return true, fmt.Errorf("host: a presence diff on %s: %w", of, err)
 		}
-		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx)}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: of, Presence: diff, Base: base(ctx), Signals: h.signalValues()}
 	} else {
 		data, err := Canon(msg)
 		if err != nil {
 			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 		}
-		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx)}
+		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Topic: topic, Data: data, Base: base(ctx), Signals: h.signalValues()}
 	}
 	info := func(ctx context.Context) (res any, err error) {
 		defer func() {

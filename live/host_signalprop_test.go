@@ -1,0 +1,177 @@
+package live_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/vuka-lang/ui/v2"
+	"github.com/vuka-lang/ui/v2/live"
+	"github.com/vuka-lang/ui/v2/live/host"
+	"github.com/vuka-lang/ui/v2/live/host/hosttest"
+	"github.com/vuka-lang/ui/v2/live/livetest"
+)
+
+// A page hands its signal to a template component (a param of kind signal)
+// and to a live component (a prop of kind signal): the child reads and
+// writes the caller's signal under the caller's key.
+const propManifest = `{"v":0,"name":"app","routes":[{"path":"/","component":"Page"}],
+"templates":[{"name":"components.Modal","children":true,"params":[{"name":"Show","kind":"signal"}],
+  "ir":{"s":["<dialog class=\"modal\"","><button class=\"x\"",">x</button></dialog>"],"d":[
+    {"t":"battr","name":"hidden","x":{"op":"!","args":[{"sig":["Show"]}]}},
+    {"t":"js","on":"click","ops":[["state_set",{"sig":["Show"],"v":{"lit":false}}]]}]}}],
+"components":[
+ {"name":"Page","state":{"open":{"kind":"signal","initial":false,"sync":true},"n":{"kind":"int"}},"events":["Bump"],
+  "ir":{"s":["<main><button class=\"t\"",">t</button><p class=\"o\">","</p>","","</main>"],"d":[
+    {"t":"js","on":"click","ops":[["state_toggle",{"sig":["open"]}]]},
+    {"t":"bind","x":{"sig":["open"]}},
+    {"t":"call","component":"components.Modal","args":{"Show":{"sig":["open"]}},"children":null},
+    {"t":"call","component":"components.Panel","args":{"Show":{"sig":["open"]}},"children":null}]}},
+ {"name":"components.Panel","embedded":true,"state":{"Show":{"kind":"signal","prop":true,"initial":false,"sync":true},"closed":{"kind":"int"}},"events":["Close"],
+  "ir":{"s":["<aside class=\"panel\"><p class=\"s\">","</p><button class=\"close\"",">close</button><i class=\"c\">","</i></aside>"],"d":[
+    {"t":"bind","x":{"sig":["Show"]}},
+    {"t":"send","event":"Close","on":"click","args":[]},
+    {"t":"v","p":["closed"],"esc":"text"}]}}]}`
+
+func propClient(t *testing.T) (*livetest.Client, *hosttest.Fake) {
+	t.Helper()
+	m, err := host.DecodeManifest([]byte(propManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{
+		"Page": {Mount: func(st map[string]any, _ string) (map[string]any, []string, error) { st["n"] = 0; return st, nil, nil }},
+		"components.Panel": {
+			Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+				st["closed"] = 0
+				return st, nil, nil
+			},
+			Results: map[string]func(map[string]any, []any) (host.StateResult, error){
+				"Close": func(st map[string]any, _ []any) (host.StateResult, error) {
+					st["closed"] = hosttest.Num(st["closed"]) + 1
+					return host.StateResult{State: st, Signals: map[string]any{"Show": false}}, nil
+				},
+			},
+		},
+	})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, f
+}
+
+func TestHostPassesSignalsToChildren(t *testing.T) {
+	c, f := propClient(t)
+	html := c.HTML()
+	// the template's reads and writes name the page's key
+	if got := strings.Count(html, "c1:open:1"); got < 5 {
+		t.Fatalf("the children read the page's key (%d): %s", got, html)
+	}
+	if strings.Contains(html, ":Show:1") {
+		t.Fatalf("a child kept a signal of its own: %s", html)
+	}
+	if err := c.Click(".t"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.State("c1:open:1"); v != true {
+		t.Fatalf("the page's write: %v", v)
+	}
+	if err := c.Click(".x"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.State("c1:open:1"); v != false {
+		t.Fatalf("the template's write reached the page's signal: %v", v)
+	}
+	if len(f.Calls()) != 2 { // the two mounts
+		t.Fatalf("a signal passed to a child and written in the browser called the host: %+v", f.Calls())
+	}
+	// the live child reads the page's value in its events, and its write is the page's
+	f.Reset()
+	if _, err := c.Send(live.ClientMessage{Type: live.EventMsg, Event: ui.Event{Target: closeHandler(t, c), Type: "click", States: map[string]ui.StateWrite{"c1:open:1": {V: json.RawMessage(`true`), N: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	ev := f.CallsOf("event")
+	if len(ev) != 1 || ev[0].Component != "components.Panel" || ev[0].Signals["Show"] != true {
+		t.Fatalf("the child's event reads the page's signal: %+v", ev)
+	}
+	ref := refOf(t, c, "o")
+	if ref["s"] != "c1:open:1" || ref["sw"] != float64(1) || ref["i"] != false {
+		t.Fatalf("the child's write is the page's, versioned: %v", ref)
+	}
+}
+
+func closeHandler(t *testing.T, c *livetest.Client) string {
+	t.Helper()
+	m := initHandlerOf(c.HTML(), "click")
+	if m == "" {
+		t.Fatalf("no close handler: %s", c.HTML())
+	}
+	return m
+}
+
+func initHandlerOf(html, event string) string {
+	i := strings.Index(html, `class="close"`)
+	if i < 0 {
+		return ""
+	}
+	rest := html[i:]
+	j := strings.Index(rest, `data-vk-on-`+event+`="`)
+	if j < 0 {
+		return ""
+	}
+	rest = rest[j+len(`data-vk-on-`+event+`="`):]
+	return rest[:strings.Index(rest, `"`)]
+}
+
+func TestHostSignalParamErrors(t *testing.T) {
+	bad := map[string]struct{ args, want string }{
+		"a value":      {`{"Show":{"lit":true}}`, "takes the caller's signal"},
+		"a path":       {`{"Show":{"p":["n"]}}`, "takes the caller's signal"},
+		"not a sig":    {`{"Show":{"sig":["n"]}}`, "isn't a signal"},
+		"missing":      {`{}`, `missing components.Modal's param "Show"`},
+		"an operation": {`{"Show":{"op":"!","args":[{"sig":["open"]}]}}`, "takes the caller's signal"},
+	}
+	for name, tc := range bad {
+		t.Run(name, func(t *testing.T) {
+			m := strings.Replace(propManifest, `{"t":"call","component":"components.Modal","args":{"Show":{"sig":["open"]}}`, `{"t":"call","component":"components.Modal","args":`+tc.args, 1)
+			_, err := host.DecodeManifest([]byte(m))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// An island's prop may be a signal: the island reads it, follows writes made
+// elsewhere and writes back; an expression of signals is read only.
+func TestHostIslandSignalProps(t *testing.T) {
+	m, err := host.DecodeManifest([]byte(`{"v":0,"name":"app","routes":[{"path":"/","component":"Page"}],
+"components":[{"name":"Page","state":{"picked":{"kind":"signal","initial":"mon","sync":true},"n":{"kind":"signal","initial":2}},"events":[],
+ "ir":{"s":["<main>","</main>"],"d":[{"t":"island","name":"Week","client":"load","props":{"picked":{"sig":["picked"]},"double":{"op":"+","args":[{"sig":["n"]},{"sig":["n"]}]},"label":{"lit":"x"}}}]}}],
+"islands":{"dir":".vuka/islands"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(m, hosttest.NewFake(map[string]hosttest.Behavior{"Page": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := hostClient(t, app, "/")
+	html := c.HTML()
+	for _, want := range []string{`&#34;picked&#34;:{&#34;$vk&#34;:&#34;state&#34;,&#34;i&#34;:&#34;mon&#34;,&#34;s&#34;:&#34;c1:picked:1&#34;,&#34;sy&#34;:1}`, `&#34;double&#34;:{&#34;$vk&#34;:&#34;state&#34;,&#34;x&#34;:[&#34;+&#34;`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("the island's props lack %s:\n%s", want, html)
+		}
+	}
+}

@@ -47,6 +47,7 @@ type renderer struct {
 	slot  *slot                 // a template's: its call's content
 	page  *ui.Tree              // what a layout's slot renders (layout.go); nil outside a layout
 	sigs  map[string]StateField // the component's signals, by field (signal.go)
+	links map[string]*sigLink   // the signals its params and props are, the caller's (signalprop.go)
 
 	// the render's, whose template variables a path reads (context.go),
 	// whose words a confirm takes and which a kit node renders its Go
@@ -223,6 +224,14 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.bind(d)
 	case TBindAttr:
 		return r.battr(d)
+	case TShow:
+		return r.show(d)
+	case TBindClass:
+		return r.bclass(d)
+	case TTemporary:
+		return r.temporary(d)
+	case TLazy:
+		return r.lazy(d)
 	case TSubmit:
 		if r.id == "" {
 			return "", nil
@@ -825,7 +834,7 @@ func (n *node) RenderTree(ctx context.Context) (*ui.Tree, error) {
 		r.sigs = n.def.signals
 	}
 	if n.of != nil {
-		r.of, r.def, r.host = n.of, n.of.def, n.of
+		r.of, r.def, r.host, r.links = n.of, n.of.def, n.of, n.of.links
 	}
 	t, err := r.tree(n.t)
 	if err == nil && (len(n.forms) > 0 || n.fb != nil) {

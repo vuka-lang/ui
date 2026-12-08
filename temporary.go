@@ -168,3 +168,11 @@ func stamp(h *maphash.Hash, v reflect.Value, depth int) {
 		}
 	}
 }
+
+// NoteTempRegion tells the live host ctx carries that the render has a
+// Temporary region, as ui.Temporary does: for a host component's.
+func NoteTempRegion(ctx context.Context) {
+	if h, ok := liveHost(ctx).(tempHost); ok {
+		h.TempRegion()
+	}
+}
