@@ -29,6 +29,12 @@ import (
 // paths ["$page","title"] and ["$page","crumbs"] (each crumb {"Label",
 // "Href"}, as ui.Crumb has them).
 
+// A host whose language has the methods itself says so, "title_call" and
+// "crumbs_call": its Title and Crumbs methods are called, as host calls on
+// the instance's state, after its mount and after every call that changed
+// its state, so a title follows what the page does. They take the place of
+// the texts (a component declares one or the other).
+//
 // PageRoot is the first segment of a path reading the page's title and
 // crumbs: ["$page","title"], ["$page","crumbs"].
 const PageRoot = "$page"
@@ -148,6 +154,15 @@ func (c *Component) checkText(t *Text, at string) error {
 
 // checkPage checks the component's title and crumbs.
 func (c *Component) checkPage(at string) error {
+	if c.TitleCall && c.Title != nil {
+		return fmt.Errorf("%s: a title is the host's Title method (title_call) or a text (title), not both", at)
+	}
+	if c.CrumbsCall && len(c.Crumbs) > 0 {
+		return fmt.Errorf("%s: crumbs are the host's Crumbs method (crumbs_call) or a list (crumbs), not both", at)
+	}
+	if (c.TitleCall || c.CrumbsCall) && c.Embedded {
+		return fmt.Errorf("%s: an embedded component has no title or crumbs: only a routed page does", at)
+	}
 	if c.Title != nil {
 		if len(c.Title.Parts) == 0 {
 			return fmt.Errorf("%s.title: no parts", at)
@@ -338,4 +353,68 @@ func (h *HostComponent) pageValue() any {
 		}
 	}
 	return pageValue(h.def.PageTitle(st), h.def.PageCrumbs(st))
+}
+
+// callsPage reports whether the component's title or crumbs are the host's
+// methods.
+func (c *Component) callsPage() bool { return c != nil && (c.TitleCall || c.CrumbsCall) }
+
+// refreshPage asks the host for the title and crumbs the methods give, with
+// the instance's state, and keeps them where ["$page", …] reads them. A host
+// taking no call, or a method answering something else, is the page's error:
+// the manifest said the host has them.
+func (h *HostComponent) refreshPage(ctx context.Context) error {
+	if !h.def.callsPage() {
+		return nil
+	}
+	cb, ok := h.bridge.(CallBridge)
+	if !ok {
+		return fmt.Errorf("host: %s: the host takes no call, and the manifest says its Title and Crumbs are its methods", h.def.Name)
+	}
+	var title string
+	var crumbs []ui.Crumb
+	ask := func(name string) (any, error) {
+		res, err := cb.Call(ctx, CallRequest{Self: true, Component: h.def.Name, State: h.state, Name: name})
+		if err != nil {
+			return nil, fmt.Errorf("host: %s.%s: %w", h.def.Name, name, err)
+		}
+		return Canon(res.Value)
+	}
+	if h.def.TitleCall {
+		v, err := ask("Title")
+		if err != nil {
+			return err
+		}
+		s, ok := v.(string)
+		if !ok && v != nil {
+			return fmt.Errorf("host: %s.Title gave %s, a title is a string", h.def.Name, jsonType(v))
+		}
+		title = s
+	} else if h.def.Title != nil {
+		title = h.def.Title.eval(h.def.URLState(ctx, nil))
+	}
+	if h.def.CrumbsCall {
+		v, err := ask("Crumbs")
+		if err != nil {
+			return err
+		}
+		list, _ := v.([]any)
+		for i, e := range list {
+			m, ok := e.(map[string]any)
+			if !ok {
+				return fmt.Errorf("host: %s.Crumbs[%d] is %s, a crumb is {Label, Href}", h.def.Name, i, jsonType(e))
+			}
+			label, _ := m["Label"].(string)
+			if label == "" {
+				label, _ = m["label"].(string)
+			}
+			href, _ := m["Href"].(string)
+			if href == "" {
+				href, _ = m["href"].(string)
+			}
+			crumbs = append(crumbs, ui.Crumb{Label: label, Href: href})
+		}
+	}
+	h.page = pageValue(title, crumbs)
+	return nil
 }

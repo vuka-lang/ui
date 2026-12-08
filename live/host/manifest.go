@@ -132,6 +132,12 @@ type Component struct {
 	// its URL fields (page.go).
 	Title  *Text      `json:"title,omitempty"`
 	Crumbs []CrumbDef `json:"crumbs,omitempty"`
+	// TitleCall and CrumbsCall say the host's own methods Title and Crumbs
+	// give them, called with the instance's state after its mount and after
+	// every call that changed it (page.go), in place of the texts over URL
+	// fields.
+	TitleCall  bool `json:"title_call,omitempty"`
+	CrumbsCall bool `json:"crumbs_call,omitempty"`
 	// OnChange: the host takes the change call after a write of a bound
 	// field (bind.go); without it the engine applies writes alone.
 	OnChange bool `json:"on_change,omitempty"`
@@ -334,6 +340,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			Deferred map[string]*DeferredGroup `json:"deferred"`
 			Title    json.RawMessage           `json:"title"`
 			Crumbs   json.RawMessage           `json:"crumbs"`
+			// page.go
+			TitleCall  bool `json:"title_call"`
+			CrumbsCall bool `json:"crumbs_call"`
 			// bind.go
 			OnChange bool     `json:"on_change"`
 			Embedded bool     `json:"embedded"`
@@ -352,7 +361,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}

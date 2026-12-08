@@ -161,6 +161,9 @@ func (h *HostComponent) mount(ctx context.Context) error {
 	h.tookRev(res.Rev)
 	h.applyForms(fops)
 	h.mounted = true
+	if err := h.refreshPage(ctx); err != nil {
+		return err
+	}
 	h.newStreams()
 	h.applyStreams(ops)
 	h.applyTracks(ctx, tracks, res.Untrack)
@@ -225,6 +228,9 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	setSignals()
 	h.tookRev(res.Rev)
 	h.applyForms(fops)
+	if err := h.refreshPage(ctx); err != nil {
+		return err
+	}
 	h.applyStreams(ops)
 	h.applyTracks(ctx, tracks, res.Untrack)
 	if res.Subscribe != nil {
