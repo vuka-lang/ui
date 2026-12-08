@@ -330,7 +330,7 @@ func checkOperand(o Operand, at string, sc *scope) error {
 // node between tags reading a field of kind html to write it as markup.
 func (d *Dyn) checkHTMLValue(at string, sc *scope) error {
 	field := func() (StateField, bool) {
-		if sc == nil || sc.fields == nil || sc.tpl != nil || len(d.P) != 1 || slices.Contains(sc.loops, d.P[0]) {
+		if sc == nil || sc.fields == nil || len(d.P) != 1 || slices.Contains(sc.loops, d.P[0]) {
 			return StateField{}, false
 		}
 		f, ok := sc.fields[d.P[0]]
@@ -802,4 +802,25 @@ func (r *renderer) htmlValue(d *Dyn) (any, error) {
 	default:
 		return nil, &RenderError{d.label("value " + strings.Join(d.P, ".")), fmt.Errorf("markup is a string, not %s", jsonType(v))}
 	}
+}
+
+// trustedHTML checks the argument o of a prop that takes markup the caller
+// trusts: a state field of kind html, or one of the caller's own props of
+// that kind (a template's param), read whole; a string literal, which the
+// template's author wrote; or null for none. An expression is no mark of trust.
+func trustedHTML(o Operand, at string, sc *scope) error {
+	switch {
+	case o.IsLit:
+		if _, ok := o.Lit.(string); ok || o.Lit == nil {
+			return nil // markup the template's author wrote, or none
+		}
+		return fmt.Errorf("%s: a prop of markup takes a string literal, a state field of kind html or null", at)
+	case o.X != nil || o.If != nil || o.El != nil:
+		return fmt.Errorf("%s: a prop of markup the caller trusts takes a state field of kind html, read whole, or a string literal, not an expression", at)
+	case sc == nil || sc.fields == nil:
+		return nil
+	case len(o.P) != 1 || slices.Contains(sc.loops, o.P[0]) || sc.fields[o.P[0]].Kind != KindHTML:
+		return fmt.Errorf("%s: path %s: a prop of markup the caller trusts takes a state field of kind html (or a param of that kind), the host's mark that it trusts it", at, strings.Join(o.P, "."))
+	}
+	return nil
 }
