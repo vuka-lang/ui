@@ -62,6 +62,10 @@ func (c *Component) guardable(fields []string) bool {
 // track marks the nodes of c's tree the engine keeps by version: those not
 // inside a loop, since a loop renders its body once for each item.
 func (c *Component) track() {
+	c.fieldPos = make(map[string]int, len(c.State))
+	for _, name := range slices.Sorted(maps.Keys(c.State)) {
+		c.fieldPos[name] = len(c.fieldPos)
+	}
 	if c.IR != nil {
 		c.trackTree(c.IR, "")
 	}
@@ -138,14 +142,23 @@ func plainBody(t *Tree) bool {
 
 // versionOf is the version of a state field's value: a number no other
 // value of the field had.
-func (h *HostComponent) versionOf(field string) uint64 { return h.ver[field] }
+func (h *HostComponent) versionOf(field string) uint64 {
+	if i, ok := h.def.fieldPos[field]; ok && i < len(h.ver) {
+		return h.ver[i]
+	}
+	return 0
+}
 
 func (h *HostComponent) bump(field string) {
+	i, ok := h.def.fieldPos[field]
+	if !ok {
+		return
+	}
 	if h.ver == nil {
-		h.ver = map[string]uint64{}
+		h.ver = make([]uint64, len(h.def.fieldPos))
 	}
 	h.seq++
-	h.ver[field] = h.seq
+	h.ver[i] = h.seq
 }
 
 // setState makes next the instance's state. A field whose value is equal to

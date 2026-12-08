@@ -71,7 +71,7 @@ type HostComponent struct {
 	// what its loops rendered, the host's revision of the state and the
 	// fields the engine wrote since, and the large values it holds in the
 	// process's table (statestore.go)
-	ver   map[string]uint64
+	ver   []uint64 // by position in def.fieldPos
 	seq   uint64
 	loops map[uint64]*loopCache
 	rev   uint64
@@ -378,7 +378,7 @@ func newSessionID() string {
 
 // Render is the component's IR executed against its state.
 func (h *HostComponent) Render() ui.Node {
-	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageValue(), of: h}
+	n := &node{t: h.def.IR, def: h.def, state: h.withPresence(h.state), id: h.ID(), layouts: h.layouts, streams: h.streams, cvars: h.def.vars, events: h.callEvent, comp: h.def.Name, forms: h.forms, fb: h.fb, page: h.pageIfRead(), of: h}
 	if h.keepsUploads() {
 		// the upload fields' values are the engine's, shown beside the
 		// host's state
@@ -869,4 +869,14 @@ func (h *HostComponent) URLParams() []string {
 	var out []string
 	h.queryFields(func(f urlField) { out = append(out, f.param) })
 	return out
+}
+
+// pageIfRead is the page value a render reads, nil for one that reads none:
+// its tree, its layouts and the templates it calls don't name the title or
+// the crumbs.
+func (h *HostComponent) pageIfRead() any {
+	if h.def != nil && h.def.uses != nil && !h.def.uses.page && len(h.def.uses.calls) == 0 && len(h.layouts) == 0 {
+		return nil
+	}
+	return h.pageValue()
 }

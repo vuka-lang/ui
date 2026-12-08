@@ -745,6 +745,9 @@ type scope struct {
 
 func (sc *scope) check(p Path, at string) error {
 	if p[0] == PageRoot {
+		if sc != nil && sc.uses != nil {
+			sc.uses.page = true
+		}
 		return checkPagePath(p, at, sc) // the page's title and crumbs (page.go)
 	}
 	if sc.readsShared(p) {
