@@ -495,7 +495,7 @@ type keyedItem struct {
 // element.
 func keyedItemOf(d *Dyn) *keyedItem {
 	rt := rootTag(d.Tree)
-	if d.Key == nil || rt == 0 || strings.Contains(d.Tree.S[0][:rt], "data-vk-key") {
+	if d.Key == nil || rt == 0 || strings.Contains(d.Tree.S[0], "data-vk-key") {
 		return nil
 	}
 	s0 := d.Tree.S[0]
