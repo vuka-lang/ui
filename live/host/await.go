@@ -261,6 +261,8 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 			}
 		case TCSlot:
 			treeReads(d.Fallback, bound, read)
+		case TAct:
+			path(d.P)
 		case TAwait:
 			treeReads(d.Then, bound, read)
 			treeReads(d.Fallback, bound, read)

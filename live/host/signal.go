@@ -790,7 +790,11 @@ func (r *renderer) js(d *Dyn) (any, error) {
 	if err != nil {
 		return nil, &RenderError{"js " + d.On, err}
 	}
-	return ` data-vk-js-` + d.On + `="` + ui.EscapeText(string(j)) + `"`, nil
+	on := d.On
+	if r.actOn != "" {
+		on = r.actOn
+	}
+	return ` data-vk-js-` + on + `="` + ui.EscapeText(string(j)) + `"`, nil
 }
 
 // ops is a chain's JSON as the browser runtime runs it, as ui.EncodeJS
