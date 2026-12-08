@@ -157,6 +157,7 @@ type Dyn struct {
 	Fwd     []FwdAttr `json:"-"`
 	AsChild *FwdChild `json:"-"`
 	Tag     string    `json:"-"`
+	Mode    string    `json:"mode,omitempty"` // a spread's: "attrs" or "all" (fwd.go)
 	Void    bool      `json:"-"`
 	All     bool      `json:"-"`
 	FAttrs  []FwdAttr `json:"-"`
