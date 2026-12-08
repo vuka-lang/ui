@@ -431,7 +431,7 @@ func (d *Dyn) checkKit(at string, tk *tokenizer, sc *scope) error {
 		return fmt.Errorf("%s: %s isn't a component of the ui kit%s", at, k.Component, didYouMean(k.Component, keys(kit())))
 	}
 	k.comp = c
-	if _, ok := k.Props["for"]; c.Name == "ui.Form" && !ok {
+	if _, ok := k.Props["for"]; isFormTag(c.Name) && !ok {
 		return fmt.Errorf("%s: ui.Form renders a form field of the state: for={signup} (a plain form is a <form onSubmit={…}>)", at)
 	}
 	if err := checkKitProps(at+".props", c.Name, c.props, k.Props, *tk, sc); err != nil {
@@ -712,8 +712,11 @@ func (r *renderer) kit(d *Dyn) (any, error) {
 			attrs[i] = ui.Attr{Name: a.Name, Value: attrValue(r.operand(a.Value))}
 		}
 		for _, f := range reflect.VisibleFields(c.entry.Type) {
-			if f.Type == reflect.TypeFor[ui.Fallthrough]() {
+			switch {
+			case f.Type == reflect.TypeFor[ui.Fallthrough]():
 				v.FieldByIndex(f.Index).Set(reflect.ValueOf(attrs))
+			case c.Name == "ui.FormElement" && f.Name == "Attrs":
+				v.FieldByIndex(f.Index).Set(reflect.ValueOf([]ui.Attr(attrs)))
 			}
 		}
 	}
@@ -780,7 +783,7 @@ func (r *renderer) setKitProps(v reflect.Value, comp string, props map[string]*k
 			}
 			f.Set(reflect.ValueOf(x))
 			continue
-		case comp == "ui.Form" && p.Kind == "event":
+		case isFormTag(comp) && p.Kind == "event":
 			// the form's events run as its handlers, its values their
 			// first argument (form.go)
 			if fv, ok := vals["for"]; ok && fv.Op != nil && !fv.Op.IsLit && len(fv.Op.P) > 0 {

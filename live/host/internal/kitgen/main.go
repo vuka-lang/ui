@@ -112,6 +112,9 @@ func main() {
 			}
 			c.Props = append(c.Props, prop(e.Name, f, consts))
 		}
+		if e.Name == "ui.FormElement" {
+			c.Fallthrough = true // the element's own attributes, ui.Form's Attrs
+		}
 		s.Components = append(s.Components, c)
 	}
 	sort.Slice(s.Components, func(i, j int) bool { return s.Components[i].Name < s.Components[j].Name })

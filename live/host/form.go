@@ -60,6 +60,9 @@ const KindForm Kind = "form"
 type FormDecl struct {
 	Type   string          `json:"type"`
 	Fields []FormFieldDecl `json:"fields"`
+	// Clean has the host check the form as a whole (the clean call, field
+	// ""), after every field's: a Go form's Clean method.
+	Clean bool `json:"clean,omitempty"`
 }
 
 // FormFieldDecl is a form's field: what a Go form's field says by its
@@ -80,6 +83,9 @@ type FormFieldDecl struct {
 	// call) with the form's values, whenever the form needs them.
 	ChoicesCall bool     `json:"choices_call,omitempty"`
 	Depends     []string `json:"depends,omitempty"`
+	// Clean has the host check the field (the clean call) once its rules
+	// passed: a Go form's Clean<Field> method.
+	Clean bool `json:"clean,omitempty"`
 }
 
 // FormChoice is one of a field's choices: its value, its label (the
@@ -106,10 +112,10 @@ func (c *Component) checkForm(at, name string, f StateField) error {
 	if f.URL != "" || f.Bind != nil || f.Initial != nil || f.Accept != "" || f.MaxSize != 0 || f.MaxEntries != 0 || f.Key != nil || f.Limit != 0 || f.Trim != "" || f.Topic != nil {
 		return fmt.Errorf("%s: a form field has its form alone: the engine keeps its values and state", at)
 	}
-	spec := ui.HostFormSpec{Type: f.Form.Type}
+	spec := ui.HostFormSpec{Type: f.Form.Type, Clean: f.Form.Clean}
 	for _, d := range f.Form.Fields {
 		hf := ui.HostFormField{Name: d.Name, Kind: d.Kind, Optional: d.Optional, Label: d.Label, Help: d.Help, Placeholder: d.Placeholder,
-			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends}
+			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean}
 		for _, ch := range d.Choices {
 			hf.Choices = append(hf.Choices, ch.option())
 		}
@@ -129,6 +135,56 @@ func (c *Component) checkForm(at, name string, f StateField) error {
 	}
 	c.formTypes[name] = ht
 	return nil
+}
+
+// NeedsCleanCall reports whether a form of the component has a check the
+// host answers (the clean call).
+func (c *Component) NeedsCleanCall() bool {
+	for _, f := range c.State {
+		if f.Kind == KindForm && f.Form != nil {
+			if f.Form.Clean {
+				return true
+			}
+			for _, d := range f.Form.Fields {
+				if d.Clean {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// CleanBridge is a bridge whose host takes the clean call: what a
+// component with a form checked by the host needs (ready's "forms" cap, in
+// a serving engine).
+type CleanBridge interface {
+	HostBridge
+	// Clean asks the host to check a form: a Go form's Clean<Field> method
+	// (Field set) or its Clean (Field ""), given the form's values.
+	Clean(ctx context.Context, req CleanRequest) (CleanResult, error)
+}
+
+// CleanRequest is clean's params: the instance's state, the form field
+// (its name in the state), the field to check ("" for the form as a
+// whole), the form's values, and whether the visitor is still typing (a
+// check that is slow or has side effects may pass then, as a Go form's
+// does with forms.Live: its error shows on submit).
+type CleanRequest struct {
+	Component string         `json:"component"`
+	Session   string         `json:"session"`
+	State     map[string]any `json:"state"`
+	Form      string         `json:"form"`
+	Field     string         `json:"field,omitempty"`
+	Values    map[string]any `json:"values"`
+	Live      bool           `json:"live,omitempty"`
+}
+
+// CleanResult is clean's result: the errors by field, "" for the form's
+// own. A field's check may answer errors of another field, and the form's
+// check any field's; a check that passes answers none.
+type CleanResult struct {
+	Errors map[string][]string `json:"errors,omitempty"`
 }
 
 // HasForms reports whether the component has a form field.
@@ -189,11 +245,36 @@ func (h *HostComponent) form(name string) *ui.HostForm {
 	f.Choices = func(ctx context.Context, field string, values map[string]any) ([]ui.Option, error) {
 		return h.askChoices(ctx, name, field, values)
 	}
+	f.Clean = func(ctx context.Context, field string, values map[string]any, live bool) (map[string][]string, error) {
+		return h.askClean(ctx, name, field, values, live)
+	}
 	if h.hforms == nil {
 		h.hforms = map[string]*ui.HostForm{}
 	}
 	h.hforms[name] = f
 	return f
+}
+
+func (h *HostComponent) askClean(ctx context.Context, form, field string, values map[string]any, live bool) (map[string][]string, error) {
+	cb, ok := h.bridge.(CleanBridge)
+	if !ok {
+		return nil, fmt.Errorf("host: %s's form %s is checked by the host, and its host takes no clean call", h.def.Name, form)
+	}
+	res, err := cb.Clean(ctx, CleanRequest{Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.state), Form: form, Field: field, Values: values, Live: live})
+	if err != nil {
+		return nil, err
+	}
+	for k, msgs := range res.Errors {
+		if k != "" && h.def.formTypes[form].Spec().FieldNamed(k) == nil {
+			return nil, fmt.Errorf("host: %s's clean of %s: errors for %q, which is no field of the form", h.def.Name, form, k)
+		}
+		for _, m := range msgs {
+			if m == "" {
+				return nil, fmt.Errorf("host: %s's clean of %s: an empty message for %q", h.def.Name, form, k)
+			}
+		}
+	}
+	return res.Errors, nil
 }
 
 func (h *HostComponent) askChoices(ctx context.Context, form, field string, values map[string]any) ([]ui.Option, error) {
@@ -450,7 +531,7 @@ func (r *renderer) formProp(comp string, kv KitValue) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if comp == "ui.Form" {
+	if isFormTag(comp) {
 		if field != "" {
 			return nil, fmt.Errorf("for={%s}: <ui.Form> takes the form, for={%s}", strings.Join(kv.Op.P, "."), kv.Op.P[0])
 		}
@@ -478,6 +559,10 @@ func (r *renderer) formHandler(name string, kv KitValue, form string) any {
 	return func(ctx context.Context) error { return h.formEvent(ctx, form, kv.Event, vals, submit) }
 }
 
+// isFormTag reports whether a kit tag renders a form: <ui.Form>, or the
+// <form for> element, <ui.FormElement>.
+func isFormTag(comp string) bool { return comp == "ui.Form" || comp == "ui.FormElement" }
+
 // kindForm is the kit prop kind of a for={…} naming a host form or one of
 // its fields: ui.Form's, ui.Field's and the other controls' For.
 const kindForm = "form"
@@ -491,7 +576,7 @@ func checkFormProp(at, comp string, v KitValue, sc *scope) error {
 	}
 	p := v.Op.P
 	want := 2
-	if comp == "ui.Form" {
+	if isFormTag(comp) {
 		want = 1
 	}
 	if len(p) != want {

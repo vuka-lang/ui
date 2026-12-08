@@ -21,7 +21,7 @@ func TestManifestFormsRefused(t *testing.T) {
 		{form(`"for": {"p": ["signup"]}, "onSubmit": {"event": "save"}`), `"signup": {"kind": "form"}`, "declares its form"},
 		{form(`"for": {"p": ["signup"]}`), `"signup": {"kind": "string", "form": {"type": "S", "fields": [{"name": "a", "kind": "string"}]}}`, "form declares a form field's form"},
 		{form(`"for": {"p": ["signup"]}`), `"signup": {"kind": "form", "url": "q", "form": {"type": "S", "fields": [{"name": "a", "kind": "string"}]}}`, "has its form alone"},
-		{form(`"for": {"p": ["signup"]}`), `"signup": {"kind": "form", "form": {"type": "S", "fields": [{"name": "a", "kind": "date"}]}}`, `kind "date"`},
+		{form(`"for": {"p": ["signup"]}`), `"signup": {"kind": "form", "form": {"type": "S", "fields": [{"name": "a", "kind": "decimal"}]}}`, `kind "decimal"`},
 		{form(`"for": {"p": ["signup"]}`), `"signup": {"kind": "form", "form": {"type": "S", "fields": [{"name": "a", "kind": "string", "validate": "requird"}]}}`, "requird"},
 		{form(`"onSubmit": {"event": "save"}`), signup, "for={signup}"},
 		{form(`"for": {"p": ["count"]}`), signup + `, "count": {"kind": "int"}`, "isn't a form field"},

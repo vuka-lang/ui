@@ -43,6 +43,10 @@ type Behavior struct {
 	// Choices answers the choices call: a form's field's choices, given
 	// the form's values (hostforms.go).
 	Choices func(state map[string]any, form, field string, values map[string]any) ([]host.FormChoice, error)
+	// Clean answers the clean call: a form's check of a field (field ""
+	// the form's own), given the form's values and whether the visitor is
+	// still typing, as errors by field.
+	Clean func(state map[string]any, form, field string, values map[string]any, live bool) (map[string][]string, error)
 	// Feedback gives a mount the errors and old input a redirect left for
 	// the page's forms (host.MountResult's Errors and Old).
 	Feedback func(url string) (errors map[string][]string, old map[string]any)
