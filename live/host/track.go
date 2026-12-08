@@ -291,13 +291,20 @@ func (h *HostComponent) sentState() (rev uint64, wrote []string) {
 // revision is the revision a call to the host carries.
 func (h *HostComponent) revision() Revision {
 	rev, wrote := h.sentState()
-	return Revision{Rev: rev, Wrote: wrote}
+	if rev == 0 {
+		return Revision{}
+	}
+	return Revision{Rev: rev, Wrote: wrote, Kept: h.kept}
 }
+
+// TrimKept lets go of what the host kept for the instance, for a page sitting
+// idle: its next call is made from the state, as after a restart.
+func (h *HostComponent) TrimKept() { h.rev, h.kept = 0, nil }
 
 // tookRev notes the host answered a call with state: its revision, and that
 // the fields the engine wrote are the host's now.
-func (h *HostComponent) tookRev(rev uint64) {
-	h.rev = rev
+func (h *HostComponent) tookRev(rev uint64, kept any) {
+	h.rev, h.kept = rev, kept
 	if h.rr().wrote != nil {
 		h.rw().wrote = nil
 	}

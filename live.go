@@ -28,8 +28,8 @@ import (
 // the events of the elements it renders.
 type Live struct {
 	inst    LiveInstance
-	loads   *Loads       // its deferred groups' state
-	methods []MethodProp // which func props its tag set to method values
+	loads   *Loads        // its deferred groups' state
+	methods *[]MethodProp // which func props its tag set to method values (a pointer: few components have any)
 }
 
 // LiveInstance is a session's side of a component instance. Package live

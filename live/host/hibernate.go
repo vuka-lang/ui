@@ -101,7 +101,7 @@ func (h *HostComponent) WakeState(state []byte) error {
 	}
 	h.session, h.rw().seen = rec.Session, rec.Seen
 	h.setState(rec.State, false) // held in the table again, as a mount's is
-	h.rev = 0                    // the host's kept instance went to sleep with the page
+	h.rev, h.kept = 0, nil       // the host's kept instance went to sleep with the page
 	if rec.Topics != nil || rec.Live != nil {
 		rw := h.rw()
 		rw.topics, rw.live = rec.Topics, rec.Live

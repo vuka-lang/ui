@@ -45,7 +45,8 @@ type HostComponent struct {
 	used     bool // an event, a message or a write came: what its renders kept is worth keeping
 
 	// change tracking (track.go): the host's revision of the state
-	rev uint64
+	rev  uint64
+	kept any // what the host handed back to be sent with the next call (Revision.Kept)
 
 	// r holds what few instances have: allocated when one is first written, so
 	// a page that has none (a counter) costs a pointer.
@@ -266,7 +267,7 @@ func (h *HostComponent) mount0(ctx context.Context) error {
 	}
 	h.setState(state, false)
 	setSignals()
-	h.tookRev(res.Rev)
+	h.tookRev(res.Rev, res.Kept)
 	h.applyForms(fops)
 	h.mounted = true
 	if err := h.refreshPage(ctx); err != nil {
@@ -307,7 +308,7 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 	if res.Done != nil {
 		defer res.Done()
 	}
-	h.rev = 0 // until the result is the state
+	h.rev, h.kept = 0, nil // until the result is the state
 	if what == "info" && h.def.Key != nil && len(res.Signals) > 0 {
 		return fmt.Errorf("host: %s's info writes signals, and the component has a broadcast key: its viewers share one render, so signals, each viewer's own, are never written by it", h.def.Name)
 	}
@@ -345,7 +346,7 @@ func (h *HostComponent) took(ctx context.Context, res StateResult, what string) 
 		h.setState(st, false)
 	}
 	setSignals()
-	h.tookRev(res.Rev)
+	h.tookRev(res.Rev, res.Kept)
 	h.applyForms(fops)
 	if err := h.refreshPage(ctx); err != nil {
 		return err
@@ -623,7 +624,7 @@ func (h *HostComponent) runEvent(ctx context.Context, name string, args []any, e
 	}
 	res, err := h.bridge.Event(ctx, req)
 	if err != nil {
-		h.rev = 0
+		h.rev, h.kept = 0, nil
 	}
 	var fe *formErrs
 	if err == nil && ev != nil {
@@ -765,7 +766,7 @@ func (h *HostComponent) Unmount() {
 	if h.keepsUploads() {
 		h.ups.close(h.session)
 	}
-	h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session})
+	h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session, Kept: h.kept})
 }
 
 // BroadcastKey is the manifest's key: its const, or the text of the state

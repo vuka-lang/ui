@@ -24,7 +24,7 @@ func Method(field string, recv any, method string) MethodProp {
 //	ui.MethodProps(&OrderRow{Order: o, OnCancel: p.Cancel}, ui.Method("OnCancel", p, "Cancel"))
 func MethodProps[T Stateful](c T, props ...MethodProp) T {
 	if l := c.vukaLive(); l != nil {
-		l.methods = props
+		l.setMethods(props)
 	}
 	return c
 }
@@ -32,7 +32,9 @@ func MethodProps[T Stateful](c T, props ...MethodProp) T {
 // MethodPropsOf is what MethodProps recorded on c. Package live calls it.
 func MethodPropsOf(c Stateful) []MethodProp {
 	if l := c.vukaLive(); l != nil {
-		return l.methods
+		if l.methods != nil {
+			return *l.methods
+		}
 	}
 	return nil
 }
@@ -41,6 +43,15 @@ func MethodPropsOf(c Stateful) []MethodProp {
 // props. Package live calls it.
 func SetMethodProps(c Stateful, props []MethodProp) {
 	if l := c.vukaLive(); l != nil {
-		l.methods = props
+		l.setMethods(props)
 	}
+}
+
+// setMethods records props; a component without any holds no slice.
+func (l *Live) setMethods(props []MethodProp) {
+	if len(props) == 0 {
+		l.methods = nil
+		return
+	}
+	l.methods = &props
 }

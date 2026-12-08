@@ -78,6 +78,6 @@ func (n staticNode) RenderTree(ctx context.Context) (*ui.Tree, error) {
 // unmountStatic tells the host the instance is gone, as a page closing does.
 func (h *HostComponent) unmountStatic() {
 	if h.bridge != nil && h.session != "" {
-		h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session})
+		h.bridge.Unmount(context.Background(), UnmountRequest{Component: h.def.Name, Session: h.session, Kept: h.kept})
 	}
 }

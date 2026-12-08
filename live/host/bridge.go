@@ -55,6 +55,10 @@ type HostBridge interface {
 type Revision struct {
 	Rev   uint64   `json:"rev,omitempty"`
 	Wrote []string `json:"wrote,omitempty"`
+	// Kept is what the host handed back as its result's Kept: the engine
+	// keeps it on the instance's own record and sends it with the next call, so
+	// an in-process host needs no table of its own. Never on the wire.
+	Kept any `json:"-"`
 }
 
 // MountRequest is mount's params.
@@ -99,8 +103,11 @@ type MountResult struct {
 	// an in-process host's, which gives the engine values it holds no
 	// other copy of, in the canonical JSON types, for the engine to keep
 	// without copying them.
-	Rev   uint64 `json:"rev,omitempty"`
-	Owned bool   `json:"-"`
+	Rev uint64 `json:"rev,omitempty"`
+	// Kept is what the host keeps for the instance between calls (see
+	// Revision.Kept); the engine drops it when the page is idle or asleep.
+	Kept  any  `json:"-"`
+	Owned bool `json:"-"`
 	// Signals are as a StateResult's: signals the mount sets.
 	Signals map[string]any `json:"signals,omitempty"`
 }
@@ -204,8 +211,11 @@ type StateResult struct {
 	// carried a revision.
 	Changed []string `json:"changed,omitzero"`
 	// Rev and Owned are as a MountResult's.
-	Rev   uint64 `json:"rev,omitempty"`
-	Owned bool   `json:"-"`
+	Rev uint64 `json:"rev,omitempty"`
+	// Kept is what the host keeps for the instance between calls (see
+	// Revision.Kept); the engine drops it when the page is idle or asleep.
+	Kept  any  `json:"-"`
+	Owned bool `json:"-"`
 	// Done, when set, is called once the engine has read State and no longer
 	// holds it (an in-process host's, which pools the map): only for a result
 	// that goes to one instance.
@@ -246,6 +256,7 @@ type StateResult struct {
 type UnmountRequest struct {
 	Component string `json:"component"`
 	Session   string `json:"session"`
+	Kept      any    `json:"-"` // as Revision.Kept: the instance the host kept, to run its unmount on
 }
 
 // Error is a host's err frame: {"code", "message"}. Its message is what a
