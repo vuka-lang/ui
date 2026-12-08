@@ -521,7 +521,7 @@ func (s *Session) applyRoot(rec *hibRec) error {
 // sleep with one there: made as a mount makes it, from the tag's props, but
 // with the state it had, and no mount.
 func (s *Session) restore(rec *hibRec, n *ui.ComponentNode, at string) (*instance, error) {
-	in := &instance{s: s, id: rec.id, typ: rec.typ, comp: ui.CopyLive(n.Props), children: map[string]*instance{}, fresh: true, at: at}
+	in := &instance{s: s, id: rec.id, typ: rec.typ, comp: ui.CopyLive(n.Props), fresh: true, at: at}
 	_, in.scoper = in.comp.(KeyScoper)
 	ui.FillAutoIDs(in.comp, in.id)
 	ui.AttachLive(in.comp, in)

@@ -665,7 +665,7 @@ type TableUse struct {
 // WithTableUse is ctx recording in the returned TableUse each DataTable
 // kept in the URL that renders with it. Reuse reuses one across renders.
 func WithTableUse(ctx context.Context) (context.Context, *TableUse) {
-	u := &TableUse{keys: map[string]bool{}}
+	u := &TableUse{}
 	return context.WithValue(ctx, tableUseKey{}, u), u
 }
 
@@ -693,6 +693,9 @@ func (u *TableUse) Keys() map[string]bool {
 func noteTable(ctx context.Context, key string) {
 	if u, _ := ctx.Value(tableUseKey{}).(*TableUse); u != nil {
 		u.mu.Lock()
+		if u.keys == nil {
+			u.keys = map[string]bool{}
+		}
 		u.keys[key] = true
 		u.mu.Unlock()
 		u.some.Store(true)

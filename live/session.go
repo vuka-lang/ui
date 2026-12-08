@@ -957,6 +957,14 @@ func (s *Session) close() {
 	s.detachAll()
 }
 
+// child makes c the instance at place under in. A leaf component has no map.
+func (in *instance) child(place string, c *instance) {
+	if in.children == nil {
+		in.children = map[string]*instance{}
+	}
+	in.children[place] = c
+}
+
 // instance is a stateful component in the session, or the page itself (comp nil).
 type instance struct {
 	s        *Session
@@ -1388,7 +1396,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			// kept instance does, and renders whole, as a new one does
 			in = a
 			in.at = at
-			parent.children[place] = in
+			parent.child(place, in)
 			s.byID[in.id] = in
 			in.takeProps(n, s.adopting)
 			break
@@ -1400,7 +1408,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 			if in, err = s.restore(rec, n, at); err != nil {
 				return nil, err
 			}
-			parent.children[place] = in
+			parent.child(place, in)
 			s.byID[in.id] = in
 			break
 		}
@@ -1408,7 +1416,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		if err := ui.CheckStateful(n.Props); err != nil {
 			return nil, err
 		}
-		in = &instance{s: s, id: s.idp + "c" + strconv.Itoa(s.next), typ: typ, comp: ui.CopyLive(n.Props), children: map[string]*instance{}, fresh: true, at: at}
+		in = &instance{s: s, id: s.idp + "c" + strconv.Itoa(s.next), typ: typ, comp: ui.CopyLive(n.Props), fresh: true, at: at}
 		_, in.scoper = in.comp.(KeyScoper)
 		ui.FillAutoIDs(in.comp, in.id)
 		ui.AttachLive(in.comp, in)
@@ -1423,7 +1431,7 @@ func (sc *scope) place(n *ui.ComponentNode) (*instance, error) {
 		if prev != nil && prev.typ == typ {
 			ui.CarryLoads(in.comp, prev.comp)
 		}
-		parent.children[place] = in
+		parent.child(place, in)
 		s.byID[in.id] = in
 	case n.Routed:
 		// A routed page: its exported fields are its own, set from the URL
