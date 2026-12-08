@@ -216,6 +216,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.act(d)
 	case TAwait:
 		return r.await(d)
+	case TPart:
+		return r.part(d)
 	case TExpr, TAttr, TStyle, TLet:
 		return r.exprNode(d)
 	case TUpload:

@@ -263,6 +263,10 @@ func treeReads(t *Tree, bound []string, read func(string)) {
 			treeReads(d.Fallback, bound, read)
 		case TAct:
 			path(d.P)
+		case TPart:
+			treeReads(d.Fallback, bound, read)
+			treeReads(d.Then, append(slices.Clip(bound), d.As), read)
+			treeReads(d.Error, bound, read)
 		case TAwait:
 			treeReads(d.Then, bound, read)
 			treeReads(d.Fallback, bound, read)

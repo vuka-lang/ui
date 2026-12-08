@@ -46,6 +46,9 @@ const (
 	TSlot = "slot"
 	// TAwait is a section showing deferred groups (await.go).
 	TAwait = "await"
+	// TPart is a part of a document: the host method its body shows, which
+	// streams in after the page's first paint (part.go).
+	TPart = "part"
 	// a chain of JS commands, a binding of signals between tags, and an
 	// attribute binding them (signal.go)
 	TJS       = "js"
@@ -112,6 +115,7 @@ type Dyn struct {
 	// an await's (await.go): the groups or deferred fields it waits for,
 	// what it shows meanwhile and on a failure, the error's name in that,
 	// and its timings in milliseconds
+	Method   string   `json:"method,omitempty"` // a part's host method
 	Groups   []string `json:"groups,omitempty"`
 	Fields   []string `json:"fields,omitempty"`
 	Fallback *Tree    `json:"fallback,omitempty"`
@@ -525,6 +529,8 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 		}
 	case TAwait:
 		return d.decodeAwait(m, at)
+	case TPart:
+		return d.decodePart(m, at)
 	case TExpr, TAttr, TStyle, TLet:
 		return d.decodeExprNode(m, at)
 	case TJS, TBind, TBindAttr:
@@ -989,6 +995,8 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		return d.checkAct(at, tk, sc)
 	case TAwait:
 		return d.checkAwait(at, tk, sc)
+	case TPart:
+		return d.checkPart(at, tk, sc)
 	case TExpr, TAttr, TStyle, TLet:
 		return d.checkExprNode(at, tk, sc)
 	case TJS, TBind, TBindAttr:

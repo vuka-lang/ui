@@ -76,6 +76,23 @@ func Part[R, V any](recv R, m func(R, context.Context) (V, error), fallback Node
 	})
 }
 
+// HostPart is a part whose method a host runs: key names the receiver (the
+// instance rendering) and the method, so parts of one method share its call
+// in a request; run calls it, show renders its result. It defers as a
+// @ui.Defer method does: a page rendered with WithParts gets the fallback in
+// its place and the stream (or the runtime's request) fills it in; anywhere
+// else the method runs as the part renders.
+func HostPart(recv any, name string, run func(context.Context) (any, error), fallback Node, show func(any) Node) Node {
+	key := partKey{recv: struct {
+		R any
+		N string
+	}{recv, name}}
+	method := partMethod{name: name, deferred: true}
+	return ctxNode(func(ctx context.Context) Node {
+		return resolvePart(ctx, key, method, run, fallback, show)
+	})
+}
+
 // PartFallback is what a part shows while its method runs (Pending) and when
 // it fails (Error): Part's fallback, for one with an error of its own. It
 // renders as Pending.
