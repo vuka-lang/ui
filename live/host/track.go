@@ -531,7 +531,7 @@ func (r *renderer) guarded(d *Dyn, render func() (any, error)) (any, error) {
 	if !r.host.used {
 		return render() // a page nobody has used keeps nothing: its first event's render is the first kept
 	}
-	if d.T == TFor && listLen(r.path(d.Over)) < keepMinItems {
+	if d.T == TFor && d.Count == nil && listLen(r.path(d.Over)) < keepMinItems {
 		return render() // a short list renders again cheaper than its frames are kept
 	}
 	g := d.guard

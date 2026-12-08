@@ -95,6 +95,7 @@ type Dyn struct {
 	Then  *Tree     `json:"then,omitempty"`
 	Else  *Tree     `json:"else,omitempty"`
 	Over  Path      `json:"over,omitempty"`
+	Count *Operand  `json:"count,omitempty"` // a for over a whole number: its count (range over int)
 	As    string    `json:"as,omitempty"`
 	Index string    `json:"index,omitempty"` // a for's item position name
 	Key   Path      `json:"key,omitempty"`
@@ -358,7 +359,7 @@ var nodeFields = map[string]struct{ required, optional []string }{
 	TValue:    {[]string{"t", "p", "esc"}, []string{"at"}},
 	TCat:      {[]string{"t", "parts"}, []string{"at"}},
 	TIf:       {[]string{"t", "c", "then"}, []string{"else"}},
-	TFor:      {[]string{"t", "over", "as", "tree"}, []string{"key", "at", "index", "keyat"}},
+	TFor:      {[]string{"t", "as", "tree"}, []string{"over", "count", "key", "at", "index", "keyat"}},
 	TSend:     {[]string{"t", "event"}, []string{"args", "on"}},
 	TSubmit:   {[]string{"t", "event"}, []string{"on"}},
 	TSlot:     {[]string{"t"}, nil},
@@ -463,8 +464,24 @@ func decodeDyn(raw json.RawMessage, at string, d *Dyn) error {
 			}
 		}
 	case TFor:
-		if d.Over, err = decodePath(m["over"], at+".over"); err != nil {
-			return err
+		_, hasOver := m["over"]
+		_, hasCount := m["count"]
+		switch {
+		case hasOver == hasCount:
+			return fmt.Errorf("%s: a loop is over a list or a count, one of them", at)
+		case hasCount:
+			o, err := decodeOperand(m["count"], at+".count")
+			if err != nil {
+				return err
+			}
+			if o.If != nil {
+				return fmt.Errorf("%s.count: a loop's count is a path, a literal or an expression", at)
+			}
+			d.Count = &o
+		default:
+			if d.Over, err = decodePath(m["over"], at+".over"); err != nil {
+				return err
+			}
 		}
 		if err := str("as", &d.As); err != nil {
 			return err
@@ -981,7 +998,11 @@ func (d *Dyn) check(at string, tk *tokenizer, sc *scope) error {
 		if !inTag && d.hc.kind != stText {
 			return fmt.Errorf("%s: a loop renders in text or between a start tag's attributes, not %s", at, tk.where())
 		}
-		if err := sc.check(d.Over, at+".over"); err != nil {
+		if d.Count != nil {
+			if err := checkOperand(*d.Count, at+".count", sc); err != nil {
+				return err
+			}
+		} else if err := sc.check(d.Over, at+".over"); err != nil {
 			return err
 		}
 		inner := sc
