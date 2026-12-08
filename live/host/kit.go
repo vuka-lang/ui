@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/vuka-lang/ui/v2"
+	"github.com/vuka-lang/ui/v2/internal/bridge"
 	"github.com/vuka-lang/ui/v2/live/host/internal/kitreg"
 )
 
@@ -160,6 +161,9 @@ type KitValue struct {
 	Tree  *Tree
 	Let   string
 	Items []KitItem
+	// Ops is a chain prop's command list (kind "chain"): what a ui.JS chain
+	// is, as a js node holds it.
+	Ops []Op
 	// Icon is a node prop's built-in icon, IconClass its class.
 	Icon, IconClass string
 }
@@ -250,7 +254,7 @@ func decodeKitProps(raw json.RawMessage, at string) (map[string]KitValue, error)
 }
 
 func decodeKitValue(raw json.RawMessage, at string) (KitValue, error) {
-	m, err := fields(raw, at, "p", "lit", "event", "args", "tree", "let", "items", "icon", "class")
+	m, err := fields(raw, at, "p", "lit", "event", "args", "tree", "let", "items", "icon", "class", "ops")
 	if err != nil {
 		return KitValue{}, fmt.Errorf("%s (a prop's value is {\"p\"}, {\"lit\"}, {\"event\"}, {\"tree\"} or {\"items\"})", err)
 	}
@@ -307,6 +311,16 @@ func decodeKitValue(raw json.RawMessage, at string) (KitValue, error) {
 			if err := json.Unmarshal(l, &v.Let); err != nil || !isIdent(v.Let) {
 				return v, fmt.Errorf("%s.let: %s isn't a name", at, short(l))
 			}
+		}
+	case has("ops"):
+		if len(m) != 1 {
+			return v, fmt.Errorf("%s: a chain has ops alone", at)
+		}
+		if v.Ops, err = decodeOps(m["ops"], at+".ops"); err != nil {
+			return v, err
+		}
+		if v.Ops == nil {
+			v.Ops = []Op{}
 		}
 	case has("items"):
 		if len(m) != 1 {
@@ -376,6 +390,28 @@ func (v KitValue) MarshalJSON() ([]byte, error) {
 			Event string    `json:"event"`
 			Args  []Operand `json:"args,omitempty"`
 		}{v.Event, v.Args})
+	case v.Ops != nil:
+		var b bytes.Buffer
+		b.WriteString(`{"ops":[`)
+		for i, o := range v.Ops {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			name, _ := json.Marshal(o.Name)
+			b.WriteString("[" + string(name) + ",{")
+			for j, a := range o.Args {
+				if j > 0 {
+					b.WriteByte(',')
+				}
+				k, _ := json.Marshal(a.K)
+				b.Write(k)
+				b.WriteByte(':')
+				b.Write(a.V)
+			}
+			b.WriteString("}]")
+		}
+		b.WriteString("]}")
+		return b.Bytes(), nil
 	case v.Tree != nil:
 		return json.Marshal(struct {
 			Tree *Tree  `json:"tree"`
@@ -494,6 +530,11 @@ func checkKitValue(at, comp string, p *kitProp, v KitValue, tk tokenizer, sc *sc
 		return checkFormProp(at, comp, v, sc) // form.go
 	case "go":
 		return fmt.Errorf("%s: %s's %s takes a Go value (%s), which a host page has none of", at, comp, p.Name, p.Type)
+	case "chain":
+		if v.Ops == nil {
+			return want("a chain: {\"ops\":[…]}")
+		}
+		return checkOps(v.Ops, at+".ops", sc)
 	case "event":
 		if v.Event == "" {
 			return want("an event: {\"event\":…}")
@@ -821,6 +862,15 @@ func (r *renderer) setKitProp(f reflect.Value, p *kitProp, kv KitValue) error {
 		return nil
 	}
 	switch p.Kind {
+	case "chain":
+		j, err := r.ops(kv.Ops)
+		if err != nil {
+			return &RenderError{"chain " + p.Name, err}
+		}
+		if c := bridge.RawJS(j); c != nil {
+			f.Set(reflect.ValueOf(c))
+		}
+		return nil
 	case "event":
 		f.Set(reflect.ValueOf(r.callback(p, kv.Event, kv.Args)))
 		return nil
