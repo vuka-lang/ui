@@ -135,11 +135,10 @@ func (r *renderer) live(d *Dyn) (any, error) {
 			continue
 		}
 		if f := d.live.State[name]; f.Kind == KindSignal {
-			p, _ := sigArg(o)
 			if links == nil {
 				links = map[string]*sigLink{}
 			}
-			links[name] = r.linkTo(p)
+			links[name] = r.linkOf(o)
 			continue
 		}
 		v, err := Canon(r.operand(o))

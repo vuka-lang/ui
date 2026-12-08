@@ -3,6 +3,7 @@ package live_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -140,7 +141,7 @@ func TestHostSignalParamErrors(t *testing.T) {
 		"a path":       {`{"Show":{"p":["n"]}}`, "takes the caller's signal"},
 		"not a sig":    {`{"Show":{"sig":["n"]}}`, "isn't a signal"},
 		"missing":      {`{}`, `missing components.Modal's param "Show"`},
-		"an operation": {`{"Show":{"op":"!","args":[{"sig":["open"]}]}}`, "takes the caller's signal"},
+		"an operation": {`{"Show":{"op":"!","args":[{"p":["n"]}]}}`, "takes the caller's signal"},
 	}
 	for name, tc := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -173,5 +174,140 @@ func TestHostIslandSignalProps(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("the island's props lack %s:\n%s", want, html)
 		}
+	}
+}
+
+// A signal param may take an expression of the caller's signals: the child
+// reads it, and a write of it is an error.
+func TestHostSignalParamTakesAnExpression(t *testing.T) {
+	m := strings.Replace(propManifest, `"components.Modal","args":{"Show":{"sig":["open"]}}`, `"components.Modal","args":{"Show":{"op":"!","args":[{"sig":["open"]}]}}`, 1)
+	if _, err := host.DecodeManifest([]byte(m)); err != nil {
+		t.Fatal(err)
+	}
+	// the template writes Show, which is read only here: the render says so
+	mm, _ := host.DecodeManifest([]byte(m))
+	app, err := host.NewApp(mm, hosttest.NewFake(map[string]hosttest.Behavior{"Page": {}, "components.Panel": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err == nil {
+		defer s.Close()
+		_, err = livetest.Join(s, 2)
+	}
+	if err == nil || !strings.Contains(err.Error(), "read only") {
+		t.Fatalf("a write of an expression passed: %v", err)
+	}
+}
+
+const keyedSigManifest = `{"v":0,"name":"app","routes":[{"path":"/","component":"K"}],
+"components":[{"name":"K","state":{"open":{"kind":"signal","initial":false,"sync":true},"n":{"kind":"int"}},"events":[],"key":{"const":""},
+  "ir":{"s":["<main><button",">t</button><p class=\"n\">","</p></main>"],"d":[
+    {"t":"js","on":"click","ops":[["state_toggle",{"sig":["open"]}]]},{"t":"v","p":["n"],"esc":"text"}]}}]}`
+
+func keyedSigClient(t *testing.T, write bool) (*livetest.Client, *hosttest.Fake) {
+	t.Helper()
+	m, err := host.DecodeManifest([]byte(keyedSigManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := hosttest.NewFake(map[string]hosttest.Behavior{"K": {
+		Mount: func(st map[string]any, _ string) (map[string]any, []string, error) { return st, []string{"x"}, nil },
+		InfoResult: func(st map[string]any, _ string, _ any) (host.StateResult, error) {
+			st["n"] = hosttest.Num(st["n"]) + 1
+			res := host.StateResult{State: st}
+			if write {
+				res.Signals = map[string]any{"open": true}
+			}
+			return res, nil
+		},
+	}})
+	app, err := host.NewApp(m, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, f
+}
+
+// A component with a broadcast key shares one render across its viewers,
+// as it shares its state: an info call carries no signals, each viewer's
+// own, and one that answers with a write is refused.
+func TestHostKeyedInfoCarriesNoSignals(t *testing.T) {
+	c, f := keyedSigClient(t, false)
+	if err := c.Info("x", "go"); err != nil {
+		t.Fatal(err)
+	}
+	var seen bool
+	for _, call := range f.Calls() {
+		if call.Method == "info" {
+			seen = true
+			if len(call.Signals) != 0 {
+				t.Fatalf("a keyed info carried signals: %v", call.Signals)
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("no info call")
+	}
+}
+
+func TestHostKeyedInfoRefusesSignalWrites(t *testing.T) {
+	c, _ := keyedSigClient(t, true)
+	p, err := c.S.Info("x", "go")
+	if err == nil {
+		err = errors.New(p.Error)
+	}
+	if !strings.Contains(err.Error(), "broadcast key") {
+		t.Fatalf("a keyed info wrote a signal: %v", err)
+	}
+}
+
+// A template with a script is found by its name on its root, with its
+// signals by name: the browser's ctx.state(name).
+func TestHostScopeNode(t *testing.T) {
+	m := strings.Replace(propManifest,
+		`"ir":{"s":["<dialog class=\"modal\"","><button class=\"x\"",">x</button></dialog>"],"d":[`,
+		`"ir":{"s":["<dialog class=\"modal\"","","><button class=\"x\"",">x</button></dialog>"],"d":[{"t":"scope","name":"components.Modal","states":["Show"]},`, 1)
+	mm, err := host.DecodeManifest([]byte(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(mm, hosttest.NewFake(map[string]hosttest.Behavior{"Page": {}, "components.Panel": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := c.HTML()
+	i := strings.Index(html, `<dialog class="modal" data-vk-s="components.Modal" data-vk-st="`)
+	if i < 0 {
+		t.Fatalf("no scope on the root: %s", html)
+	}
+	rest := html[i:]
+	rest = rest[:strings.Index(rest, ">")]
+	for _, want := range []string{"&#34;show&#34;:{", "&#34;sy&#34;:1", "&#34;s&#34;:&#34;c1:open:1&#34;"} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("no %s in %s", want, rest)
+		}
+	}
+	bad := strings.Replace(m, `"states":["Show"]`, `"states":["Nope"]`, 1)
+	if _, err := host.DecodeManifest([]byte(bad)); err == nil || !strings.Contains(err.Error(), "Nope") {
+		t.Fatalf("a scope naming no signal: %v", err)
 	}
 }

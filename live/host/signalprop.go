@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Passing signals (docs/ui/state.md "Passing State to a Child"): a call's
@@ -44,6 +45,32 @@ func (r *renderer) linkTo(path Path) *sigLink {
 
 func concat(a, b Path) Path { return append(slices.Clone(a), b...) }
 
+// exprKey marks a link's reference that is an expression of the caller's
+// signals, read only: its value is the expression itself.
+const exprKey = "$expr"
+
+// linkOf is the link an argument o is: the caller's signal, or an
+// expression of its signals, which the child reads and never writes.
+func (r *renderer) linkOf(o Operand) *sigLink {
+	if p, ok := sigArg(o); ok {
+		return r.linkTo(p)
+	}
+	x := o.X
+	return &sigLink{
+		ref: func(rest Path) (map[string]any, error) {
+			if len(rest) > 0 {
+				return nil, fmt.Errorf("a path into an expression of signals: %s", strings.Join(rest, "."))
+			}
+			j, err := r.exprJSON(x)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{exprKey: j}, nil
+		},
+		value: func(rest Path) any { return lookup(r.eval(x), rest) },
+	}
+}
+
 // sigArg is an argument or a prop that is a signal read: the path, and
 // whether it is a whole signal, not an expression over some.
 func sigArg(o Operand) (Path, bool) {
@@ -68,11 +95,13 @@ func (l *sigLink) written() (any, bool) {
 // checkSignalArg checks the argument o a call gives a signal param or a
 // prop: the caller's signal, read where the caller stands.
 func checkSignalArg(o Operand, at string, sc *scope) error {
-	p, ok := sigArg(o)
-	if !ok {
-		return fmt.Errorf("%s: a signal param takes the caller's signal, {\"sig\": [\"open\"]}: the browser keeps it, so it is passed on, never a value", at)
+	if p, ok := sigArg(o); ok {
+		return sc.signal(p, at, "")
 	}
-	return sc.signal(p, at, "")
+	if o.X == nil || !exprSignals(o.X) {
+		return fmt.Errorf("%s: a signal param takes the caller's signal, {\"sig\": [\"open\"]}, or an expression of signals: the browser keeps them, so they are passed on, never a value", at)
+	}
+	return checkExpr(o.X, at, sc)
 }
 
 // stateProp is a signal, or an expression of signals, as an island's prop:
@@ -84,6 +113,9 @@ func (r *renderer) stateProp(x *Expr) (any, error) {
 		m, err := r.ref(x.Sig)
 		if err != nil {
 			return nil, err
+		}
+		if e, ok := m[exprKey]; ok {
+			return map[string]any{"$vk": "state", "x": e}, nil
 		}
 		if _, derived := m["x"]; derived {
 			return map[string]any{"$vk": "state", "x": m}, nil

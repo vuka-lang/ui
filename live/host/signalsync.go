@@ -47,6 +47,13 @@ func (h *HostComponent) cell(name string) *sigCell {
 func (h *HostComponent) signalValues() map[string]any {
 	var out map[string]any
 	for name, l := range h.links {
+		if l.owner == nil && l.value != nil {
+			if out == nil {
+				out = map[string]any{}
+			}
+			out[name] = l.value(nil) // an expression of the parent's signals: its value now
+			continue
+		}
 		if v, ok := l.written(); ok {
 			if out == nil {
 				out = map[string]any{}
@@ -316,4 +323,14 @@ func (r *renderer) notifyChain(n *Notify) ([]byte, error) {
 // references then carry their fields' names for the toolbar's States panel.
 func developing() bool {
 	return os.Getenv("VUKA_ENV") == "development" || os.Getenv("VUKA_DEV") == "1" || os.Getenv("VUKA_DEV_DIR") != ""
+}
+
+// infoSignals are the signals an info call carries: none for a component
+// with a broadcast key, whose viewers share the call and the render, as
+// they share the state.
+func (h *HostComponent) infoSignals() map[string]any {
+	if h.def != nil && h.def.Key != nil {
+		return nil
+	}
+	return h.signalValues()
 }

@@ -21,6 +21,7 @@ import (
 //	show      {"t":"show", "x":<expr>, "as":"attr"|"el"}
 //	temporary {"t":"temporary", "of":<value-or-literal>, "tree":<tree>}
 //	lazy      {"t":"lazy", "when":<expr>, "tree":<tree>, "loading":<tree-or-null>, "each":true, "seen":true, "bare":true}
+//	scope     {"t":"scope", "name":"ui.Dialog", "states":["Show"]}
 //	bclass    {"t":"bclass", "parts":[<value-or-literal>…], "on":{"selected":<expr>}}
 //
 // A bclass node is an element's class attribute with class:name toggles
@@ -57,6 +58,7 @@ const (
 	TTemporary = "temporary"
 	TLazy      = "lazy"
 	TBindClass = "bclass"
+	TScope     = "scope"
 )
 
 // The forms of a show node (Dyn.As).
@@ -69,12 +71,23 @@ func init() {
 	nodeFields[TShow] = struct{ required, optional []string }{[]string{"t", "x"}, []string{"as"}}
 	nodeFields[TTemporary] = struct{ required, optional []string }{[]string{"t", "of", "tree"}, nil}
 	nodeFields[TBindClass] = struct{ required, optional []string }{[]string{"t", "parts", "on"}, nil}
+	nodeFields[TScope] = struct{ required, optional []string }{[]string{"t", "name"}, []string{"states"}}
 	nodeFields[TLazy] = struct{ required, optional []string }{[]string{"t", "when", "tree"}, []string{"loading", "each", "seen", "bare"}}
 }
 
 func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
 	var err error
 	switch d.T {
+	case TScope:
+		if err := json.Unmarshal(m["name"], &d.As); err != nil || strings.TrimSpace(d.As) == "" || strings.ContainsAny(d.As, " \t\n\"'<>") {
+			return fmt.Errorf("%s.name: want a component's name", at)
+		}
+		if raw, ok := m["states"]; ok {
+			if err := json.Unmarshal(raw, &d.Names); err != nil {
+				return fmt.Errorf("%s.states: want a list of signal names", at)
+			}
+		}
+		return nil
 	case TBindClass:
 		if d.Parts, err = decodeOperands(m["parts"], at+".parts"); err != nil {
 			return err
@@ -133,6 +146,16 @@ func (d *Dyn) decodeShow(m map[string]json.RawMessage, at string) error {
 
 func (d *Dyn) checkShow(at string, tk *tokenizer, sc *scope) error {
 	switch d.T {
+	case TScope:
+		if d.hc.kind != stInTag {
+			return fmt.Errorf("%s: a scope renders between a start tag's attributes, not %s", at, tk.where())
+		}
+		for _, n := range d.Names {
+			if err := sc.signal(Path{n}, at+".states", ""); err != nil {
+				return err
+			}
+		}
+		return nil
 	case TBindClass:
 		if d.hc.kind != stInTag {
 			return fmt.Errorf("%s: a class binding renders between a start tag's attributes, not %s", at, tk.where())
@@ -329,4 +352,36 @@ func (r *renderer) lazy(d *Dyn) (any, error) {
 		return nil, &RenderError{"lazy", err}
 	}
 	return t, nil
+}
+
+// scope renders what the component's script finds its root by: the
+// component's name (data-vk-s) and its signals by name (data-vk-st),
+// which ctx.state(name) reaches.
+func (r *renderer) scope(d *Dyn) (any, error) {
+	out := make(map[string]any, len(d.Names))
+	for _, n := range d.Names {
+		v, err := r.stateProp(&Expr{Sig: Path{n}})
+		if err != nil {
+			return nil, &RenderError{"state " + n, err}
+		}
+		out[scriptStateName(n)] = v
+	}
+	s := ` data-vk-s="` + ui.EscapeText(d.As) + `"`
+	if len(out) == 0 {
+		return s, nil
+	}
+	b, err := marshal(out)
+	if err != nil {
+		return nil, &RenderError{"states", err}
+	}
+	return s + ` data-vk-st="` + ui.EscapeText(string(b)) + `"`, nil
+}
+
+// scriptStateName is a signal's name as a script asks for it: the field's
+// with its first letter lower-cased.
+func scriptStateName(n string) string {
+	if n == "" {
+		return n
+	}
+	return strings.ToLower(n[:1]) + n[1:]
 }
