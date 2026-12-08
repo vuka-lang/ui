@@ -28,6 +28,7 @@ func init() {
 	vuka.RegisterMethods[FormLabel](FormLabel.Render, FormLabel.View)
 	vuka.RegisterMethods[FormLegend](FormLegend.Render, FormLegend.View)
 	vuka.RegisterMethods[FormRows](FormRows.Render, FormRows.View)
+	vuka.RegisterMethods[RowForm](RowForm.Render, RowForm.View)
 	vuka.RegisterMethods[Image](Image.Render, Image.View)
 	vuka.RegisterMethods[Input](Input.Render, Input.View)
 	vuka.RegisterMethods[Modal](Modal.Render, Modal.View)

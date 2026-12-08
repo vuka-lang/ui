@@ -295,6 +295,9 @@ func (h *HostComponent) apply(p *pushed) {
 // returning the result its host's reply carries (live.ResultEvents): a
 // push's Success gets it.
 func (h *HostComponent) EventResultByName(name string) live.EventResultFunc {
+	if strings.HasPrefix(name, rowFormEventPrefix) {
+		return h.rowFormResult(name)
+	}
 	if h.def == nil || !h.def.events[name] {
 		return nil
 	}

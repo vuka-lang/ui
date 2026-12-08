@@ -422,7 +422,10 @@ func (r *renderer) streamRows(d *Dyn) (any, error) {
 	defer func() { r.vars = r.vars[:len(r.vars)-1] }()
 	for _, in := range b.Inserts() {
 		r.vars[len(r.vars)-1].item = rows[in.Index]
+		prev := r.ctx
+		r.ctx = ui.WithStreamRow(r.context(), in.Key)
 		t, err := r.tree(d.Tree)
+		r.ctx = prev
 		if err != nil {
 			return nil, err
 		}

@@ -40,6 +40,18 @@ func (sc *scope) StreamPush(_ context.Context, fn any) (string, error) {
 	return in.id + ":" + name, nil
 }
 
+// StreamPushNamed names a Push in a stream row by an event of the
+// instance's component answering by name, a host's (ResultEvents).
+func (sc *scope) StreamPushNamed(_ context.Context, name string) (string, error) {
+	in := sc.in
+	if _, ok := in.comp.(ResultEvents); !ok {
+		return "", diag.New("E0358", "a Push in a stream row names %s, which %s doesn't answer by name", name, typeName(in.typ))
+	}
+	in.effects++
+	in.private = true
+	return in.id + ":" + name, nil
+}
+
 // ownerMethod is the name of the method of the instance's component fn is
 // a method value of.
 func ownerMethod(in *instance, fn any) (string, bool) {

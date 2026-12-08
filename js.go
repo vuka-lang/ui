@@ -90,6 +90,7 @@ type push struct {
 	closed  *Commands // a Call's: once the instance it opened closes
 	timeout time.Duration
 	keep    bool
+	row     string    // in a stream row: the event of the owner this push calls by name (RowName)
 	call    *callStep // a Call step's component: an open, not a push
 }
 
@@ -627,6 +628,10 @@ func Detail(v any) DispatchOption { return DispatchOption{"detail", v} }
 func NoBubble() DispatchOption { return DispatchOption{"bubbles", false} }
 
 // PushOption changes a Push: Value, Read, Cache, Timeout, KeepOnError.
+// RowName makes a Push in a stream row call the owner's event name, which a
+// host answers by name, in place of the handler's method.
+func RowName(name string) PushOption { return func(p *push) { p.row = name } }
+
 // A Push tells its options from its arguments by their type, so they may
 // go anywhere among them.
 type PushOption func(*push)
@@ -2274,6 +2279,12 @@ func encodePush(ctx context.Context, host LiveHost, x *push) ([]jsArg, error) {
 	var kvs []jsArg
 	if http {
 		kvs = append(kvs, jsArg{"m", pushRef(ctx, pm, x.read, x.cache)})
+	} else if np, ok := host.(NamedStreamPusher); ok && x.row != "" && inStreamRow(ctx) != nil {
+		id, err := np.StreamPushNamed(ctx, x.row)
+		if err != nil {
+			return nil, err
+		}
+		kvs = append(kvs, jsArg{"h", id})
 	} else if sp, ok := host.(StreamPusher); ok && inStreamRow(ctx) != nil {
 		// a row the server forgets: the push names its owner's method
 		id, err := sp.StreamPush(ctx, x.fn)
