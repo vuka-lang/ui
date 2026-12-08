@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -175,3 +176,43 @@ func (l FormLegend) View() Node {
 
 // Render renders the legend's View.
 func (l FormLegend) Render(ctx context.Context, w io.Writer) error { return l.View().Render(ctx, w) }
+
+// FormRows is a host form's formset laid out: each row the markup of its
+// Row slot, written with the row's fields (<ui.Field for={r.product}/>, r
+// the slot's let), a button removing it, and one adding a row. The rows bind,
+// check and submit with their form; a row's error shows at its field and in
+// the form's summary.
+type FormRows struct {
+	// For is the rows field: for={order.lines}.
+	For any
+	// Row is a row's markup: <slot:row let={r}>…</slot:row>.
+	Row func(row any) Node
+	// AddLabel and RemoveLabel are the buttons' texts ("Add", "Remove").
+	AddLabel, RemoveLabel string
+	Class                 string
+}
+
+// View is the rows with their buttons.
+func (c FormRows) View() Node {
+	return Ctx(func(ctx context.Context) Node {
+		rs, ok := c.For.(*HostRows)
+		if !ok {
+			return Try(nil, fmt.Errorf("ui: <ui.FormRows for={…}> takes a rows field of a form"))
+		}
+		var items []Node
+		for _, row := range rs.Each() {
+			var body Node
+			if c.Row != nil {
+				body = c.Row(row)
+			}
+			items = append(items, El("div", []Attr{{"class", "vk-rows__row"}, {"data-vk-row", row.state().key}},
+				body,
+				Button{Type: "button", On: rs.Remove(row), Children: Text(tr(ctx, cmpOr(c.RemoveLabel, "Remove")))}))
+		}
+		items = append(items, Button{Type: "button", On: rs.Add(), Children: Text(tr(ctx, cmpOr(c.AddLabel, "Add")))})
+		return El("div", []Attr{{"class", withClass("vk-rows", c.Class)}, {"data-vk-rows", rs.path}}, items...)
+	})
+}
+
+// Render renders the rows' View.
+func (c FormRows) Render(ctx context.Context, w io.Writer) error { return c.View().Render(ctx, w) }

@@ -327,3 +327,73 @@ func FileBehaviors() map[string]Behavior {
 		},
 	}}
 }
+
+// RowsManifest is the manifest of the test app with a formset: Order at
+// /order renders its form order — a customer and its lines, each a product
+// and a quantity of at least 1, one line at least, five at most — with
+// <ui.Form for={order} onSubmit={save}> holding <ui.FormRows
+// for={order.lines}> and the row's fields; save keeps the lines it was
+// given in saved.
+const RowsManifest = `{
+  "v": 0,
+  "name": "orders",
+  "routes": [{"path": "/order", "component": "Order"}],
+  "components": [{
+    "name": "Order",
+    "ir": {
+      "s": ["<main>", "<p class=\"saved\">", "</p></main>"],
+      "d": [
+        {"t": "kit", "component": "ui.Form", "props": {"for": {"p": ["order"]}, "onSubmit": {"event": "save"}},
+         "children": {"s": ["", "<button>Order</button>"], "d": [
+           {"t": "kit", "component": "ui.FormRows", "props": {"for": {"p": ["order", "lines"]}, "addLabel": {"lit": "Add line"}, "row": {"tree": {"s": ["", "", ""], "d": [
+             {"t": "kit", "component": "ui.Field", "props": {"for": {"p": ["r", "product"]}}},
+             {"t": "kit", "component": "ui.Field", "props": {"for": {"p": ["r", "quantity"]}}}]}, "let": "r"}}}]}},
+        {"t": "v", "p": ["saved"], "esc": "text"}
+      ]
+    },
+    "state": {
+      "saved": {"kind": "string"},
+      "order": {"kind": "form", "form": {"type": "Order", "fields": [
+        {"name": "customer", "kind": "string"},
+        {"name": "lines", "kind": "rows", "min": 1, "max": 5, "rows": [
+          {"name": "product", "kind": "string", "choices": [{"value": "mug", "label": "Mug"}, {"value": "cap", "label": "Cap"}]},
+          {"name": "quantity", "kind": "int", "validate": "min=1"}]}]}}
+    },
+    "events": ["save"]
+  }]
+}`
+
+// RowsApp is the decoded RowsManifest.
+func RowsApp() *host.Manifest {
+	m, err := host.DecodeManifest([]byte(RowsManifest))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// RowsBehaviors are RowsManifest's component as its host runs it: mount
+// starts the order with one line of a mug; save keeps the lines as
+// "product×quantity".
+func RowsBehaviors() map[string]Behavior {
+	return map[string]Behavior{"Order": {
+		Mount: func(st map[string]any, _ string) (map[string]any, []string, error) {
+			st["saved"] = ""
+			st["order"] = map[string]any{"values": map[string]any{"customer": "", "lines": []any{map[string]any{"product": "mug", "quantity": 2.0}}}}
+			return st, nil, nil
+		},
+		Events: map[string]func(map[string]any, []any) (map[string]any, error){
+			"save": func(st map[string]any, args []any) (map[string]any, error) {
+				vals, _ := args[0].(map[string]any)
+				lines, _ := vals["lines"].([]any)
+				out := ""
+				for _, l := range lines {
+					m, _ := l.(map[string]any)
+					out += fmt.Sprintf("%v×%v;", m["product"], m["quantity"])
+				}
+				st["saved"] = out
+				return st, nil
+			},
+		},
+	}}
+}
