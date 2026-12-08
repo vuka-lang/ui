@@ -214,6 +214,8 @@ func (r *renderer) node(d *Dyn) (any, error) {
 		return r.children()
 	case TCSlot:
 		return r.cslot(d)
+	case TIcon:
+		return r.icon(d)
 	case TAct:
 		return r.act(d)
 	case TAwait:
