@@ -648,6 +648,9 @@ func (r *renderer) exprNode(d *Dyn) (any, error) {
 		if err != nil {
 			return nil, &RenderError{"let " + d.Name, err}
 		}
+		if sv, ok := v.(*slotVal); ok && d.Rebind {
+			sv.self = d.Name
+		}
 		if d.Rebind {
 			for i := len(r.vars) - 1; i >= 0; i-- {
 				if r.vars[i].name == d.Name {

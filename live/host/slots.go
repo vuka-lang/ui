@@ -92,6 +92,9 @@ type slotVal struct {
 	let  []string
 	r    *renderer
 	act  bool
+	// self is the name a markup func bound by an assignment calls itself
+	// by: its content sees the name bound to the func (a recursive func)
+	self string
 }
 
 // capture is a renderer of r's scope, for content rendered later.
@@ -118,8 +121,15 @@ func hasSlot(v any) bool {
 }
 
 // render is the slot's content with its let names taking args.
-func (s *slotVal) render(args []any) (*ui.Tree, error) {
+func (s *slotVal) render(args []any, depth int) (*ui.Tree, error) {
+	if depth > MaxCallDepth {
+		return nil, &RenderError{"slot", fmt.Errorf("slots nest deeper than %d: a markup func calls itself without end at these values", MaxCallDepth)}
+	}
 	r := s.r.capture()
+	r.depth = max(r.depth, depth)
+	if s.self != "" {
+		r.vars = append(r.vars, loopVar{name: s.self, item: s})
+	}
 	for i, n := range s.let {
 		var v any
 		if i < len(args) {
@@ -143,7 +153,7 @@ func (r *renderer) cslot(d *Dyn) (any, error) {
 			}
 			args[i] = v
 		}
-		t, err := sv.render(args)
+		t, err := sv.render(args, r.depth+1)
 		if err != nil {
 			return nil, err
 		}
