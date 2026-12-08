@@ -145,6 +145,11 @@ type Component struct {
 	// state field, which a <ui.RowForm> builds from a row's record at each
 	// render (form.go).
 	RowForms map[string]*FormDecl `json:"row_forms,omitempty"`
+	// Live false makes a routed page a document: rendered once per request,
+	// with no instance kept, no socket and no runtime (static.go). Absent is
+	// live. Such a page declares no event, signal, stream, presence field or
+	// deferred field group, and takes no update, info or change call.
+	Live *bool `json:"live,omitempty"`
 	// Embedded: no route renders it; a call node places it (embedded.go).
 	Embedded bool `json:"embedded,omitempty"`
 	// Children: an embedded component's tree renders the content its tag
@@ -350,6 +355,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			CrumbsCall bool `json:"crumbs_call"`
 			// bind.go
 			OnChange bool     `json:"on_change"`
+			Live     *bool    `json:"live"`
 			Embedded bool     `json:"embedded"`
 			Children bool     `json:"children"`
 			Slots    []string `json:"slots"`
@@ -368,7 +374,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		if c.Name != "" {
 			at += " (" + c.Name + ")"
 		}
-		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, RowForms: c.RowForms}
+		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, Live: c.Live, RowForms: c.RowForms}
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -576,6 +582,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 		if err := c.checkEmbedded(at); err != nil {
 			return err
 		}
+	}
+	if err := c.checkStatic(at); err != nil {
+		return err
 	}
 	c.events = map[string]bool{}
 	for _, e := range c.Events {
