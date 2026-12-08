@@ -32,7 +32,9 @@ func TestHostFormChains(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, err := host.NewApp(m, &fnBridge{
-		mount: func(host.MountRequest) (host.MountResult, error) { return host.MountResult{State: map[string]any{}}, nil },
+		mount: func(host.MountRequest) (host.MountResult, error) {
+			return host.MountResult{State: map[string]any{}}, nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
