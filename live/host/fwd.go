@@ -239,6 +239,13 @@ func checkFwdAttrs(as []FwdAttr, tag, at string, sc *scope) error {
 	for i, a := range as {
 		aat := fmt.Sprintf("%s[%d]", at, i)
 		switch {
+		case a.X != nil && a.X.X != nil && exprSignals(a.X.X):
+			if l := strings.ToLower(a.Name); strings.HasPrefix(l, "on") || l == "srcdoc" || l == "key" || l == "ref" {
+				return fmt.Errorf("%s.name: %s can't read a signal", aat, a.Name)
+			}
+			if err := checkExpr(a.X.X, aat+".x", sc); err != nil {
+				return err
+			}
 		case a.X != nil:
 			if err := checkOperand(*a.X, aat+".x", sc); err != nil {
 				return err
@@ -345,6 +352,14 @@ func (r *renderer) flat(t *Tree) (string, error) {
 // fwdValue is the attribute a: a Go component's attribute set to its value.
 func (r *renderer) fwdValue(a FwdAttr) (ui.Attr, error) {
 	switch {
+	case a.X != nil && a.X.X != nil && exprSignals(a.X.X):
+		// a signal's read passes on as the element's binding: its value as
+		// rendered and the expression the browser follows
+		s, err := r.battr(&Dyn{T: TBindAttr, Name: a.Name, X: a.X.X})
+		if err != nil {
+			return ui.Attr{}, err
+		}
+		return ui.Attr{Name: a.Name, Value: rawAttr(s.(string))}, nil
 	case a.X != nil:
 		v, err := r.operandValue(*a.X)
 		if err != nil {

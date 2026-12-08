@@ -311,3 +311,47 @@ func TestHostScopeNode(t *testing.T) {
 		t.Fatalf("a scope naming no signal: %v", err)
 	}
 }
+
+// A signal a call passes on to its template's forward element is a binding
+// there: the value as rendered and the expression the browser follows, as
+// <button aria-expanded={open}> writes it; a click on the page's button
+// writes the signal the element follows.
+func TestHostFwdPassesASignalOn(t *testing.T) {
+	m := `{"v":0,"name":"app","routes":[{"path":"/","component":"Page"}],
+"templates":[{"name":"components.Trigger","children":true,"params":[],
+  "ir":{"s":["",""],"d":[{"t":"fwdel","tag":"button","all":false,"attrs":[{"name":"type","tree":{"s":[" type=\"button\""],"d":[]}}],"kids":{"s":["",""],"d":[{"t":"children"}]}}]}}],
+"components":[{"name":"Page","state":{"open":{"kind":"signal","initial":false,"sync":true}},"events":[],
+  "ir":{"s":["<main><button class=\"t\"",">t</button>","</main>"],"d":[
+    {"t":"js","on":"click","ops":[["state_toggle",{"sig":["open"]}]]},
+    {"t":"call","component":"components.Trigger","args":{},"fwd":[{"name":"aria-expanded","x":{"sig":["open"]}},{"name":"data-n","x":{"lit":"a"}}],"children":{"s":["go"],"d":[]}}]}}]}`
+	mm, err := host.DecodeManifest([]byte(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := host.NewApp(mm, hosttest.NewFake(map[string]hosttest.Behavior{"Page": {}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.NewSession(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := livetest.Join(s, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := c.HTML()
+	for _, want := range []string{
+		`aria-expanded="false" data-vk-b-aria-expanded="{&#34;i&#34;:false,&#34;s&#34;:&#34;c1:open:1&#34;,&#34;sy&#34;:1}"`,
+		` data-n="a"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("no %s in %s", want, html)
+		}
+	}
+	bad := strings.Replace(m, `"name":"aria-expanded"`, `"name":"onclick"`, 1)
+	if _, err := host.DecodeManifest([]byte(bad)); err == nil || !strings.Contains(err.Error(), "can't read a signal") {
+		t.Errorf("an event bound to a signal: %v", err)
+	}
+}

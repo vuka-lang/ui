@@ -296,6 +296,9 @@ func (h *HTMLRenderer) attrNamed(tag string, e *Element, a Attr) error {
 			return h.transitionAttr(t)
 		}
 	}
+	if st, ok := a.Value.(AnyState); ok {
+		a.Value = BindExpr(st.stateOf().v, `{"$":0}`, st) // a state a tag passes on: a binding
+	}
 	if b, ok := a.Value.(Binding); ok {
 		return h.bindAttr(tag, e, name, b)
 	}

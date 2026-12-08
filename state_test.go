@@ -165,6 +165,28 @@ func TestBindAttr(t *testing.T) {
 	}
 }
 
+// A state as an attribute's value, as a tag passes it on to a component's
+// forward element, is the binding BindAttr writes.
+func TestStateAsAttrValue(t *testing.T) {
+	open := uigen.State("open", false)
+	tab := uigen.State("tab", "env")
+	busy := uigen.And(uigen.Not(open), uigen.Eq(tab, "env"))
+	out, _ := page(t, ui.El("button", []ui.Attr{
+		{Name: "aria-expanded", Value: open},
+		{Name: "title", Value: tab},
+		{Name: "data-busy", Value: busy},
+	}))
+	for _, want := range []string{
+		`aria-expanded="false" data-vk-b-aria-expanded="{&#34;i&#34;:false,&#34;s&#34;:&#34;c0:open:1&#34;}"`,
+		`title="env" data-vk-b-title="{&#34;i&#34;:&#34;env&#34;,&#34;s&#34;:&#34;c0:tab:1&#34;}"`,
+		`data-busy data-vk-b-data-busy="[&#34;&amp;&amp;&#34;,[&#34;!&#34;,{&#34;i&#34;:false,&#34;s&#34;:&#34;c0:open:1&#34;}],[&#34;==&#34;,{&#34;i&#34;:&#34;env&#34;,&#34;s&#34;:&#34;c0:tab:1&#34;},&#34;env&#34;]]"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", html.UnescapeString(want), html.UnescapeString(out))
+		}
+	}
+}
+
 func TestBindingRefusals(t *testing.T) {
 	open := uigen.State("o", false)
 	for _, name := range []string{"onclick", "srcdoc", "ref", "key"} {
