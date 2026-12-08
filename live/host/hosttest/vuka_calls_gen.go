@@ -6,5 +6,5 @@ import "github.com/vuka-lang/vuka/v2"
 
 // The methods the runtime finds by name, for vuka.Methods.
 func init() {
-	vuka.RegisterMethods[Fake]((*Fake).Choices, (*Fake).Update)
+	vuka.RegisterMethods[Fake]((*Fake).Choices, (*Fake).Clean, (*Fake).Update)
 }
