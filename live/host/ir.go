@@ -812,6 +812,7 @@ func isDOMEvent(s string) bool {
 // manifest's templates its calls name, and the template whose tree it is
 // (nil: a component's).
 type scope struct {
+	parts  map[string]string // the component's parts: group name → host method (part.go)
 	fields map[string]StateField
 	events map[string]bool
 	loops  []string

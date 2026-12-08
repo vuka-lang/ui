@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/vuka-lang/ui/v2"
@@ -70,6 +71,9 @@ func (d *Dyn) checkPart(at string, tk *tokenizer, sc *scope) error {
 	case sc != nil && sc.slots != nil:
 		return fmt.Errorf("%s: a part is the page's, and a layout is not a page: put the part in the page", at)
 	}
+	if sc != nil && sc.parts != nil {
+		sc.parts[partGroup(d.Method)] = d.Method // a live page loads it after the join, as a deferred group
+	}
 	inner := sc
 	if sc != nil {
 		in := *sc
@@ -98,10 +102,54 @@ func (d *Dyn) checkPart(at string, tk *tokenizer, sc *scope) error {
 	return nil
 }
 
+// partGroup is the name of the deferred group a live page loads a part's
+// method in: a part is a group of its own.
+func partGroup(method string) string { return "part_" + method }
+
+// startPart begins the load of a part's method on a live page (the part of
+// StartGroup): the host's method is called with the state as it was when the
+// load began, and its value kept for the part's body once the load returns.
+func (h *HostComponent) startPart(group, method string) func(context.Context) (func() error, error) {
+	st, err := Canon(h.withForms(context.Background(), h.st()))
+	if h.st() == nil {
+		st, err = map[string]any{}, nil
+	}
+	name, b := h.def.Name, h.bridge
+	return func(ctx context.Context) (func() error, error) {
+		if err != nil {
+			return nil, fmt.Errorf("host: %s's state: %w", name, err)
+		}
+		cb, ok := b.(CallBridge)
+		if !ok {
+			return nil, &Error{Code: "unknown_method", Message: "the host takes no call: " + name + "." + method + " is a part"}
+		}
+		res, cerr := cb.Call(ctx, CallRequest{Self: true, Component: name, State: st.(map[string]any), Name: method})
+		if cerr != nil {
+			return nil, cerr
+		}
+		v, cerr := Canon(res.Value)
+		if cerr != nil {
+			return nil, fmt.Errorf("host: %s.%s: the value isn't data: %w", name, method, cerr)
+		}
+		return func() error {
+			rw := h.rw()
+			if rw.partVals == nil {
+				rw.partVals = map[string]any{}
+			}
+			rw.partVals[group] = v
+			h.setState(maps.Clone(h.st()), true) // render again: the part has its value
+			return nil
+		}, nil
+	}
+}
+
 // part renders a part: the host's method as a deferred part of the request
 // (ui.HostPart), its then tree with the value bound, its fallback and its
 // error as the arms show them.
 func (r *renderer) part(d *Dyn) (any, error) {
+	if r.host != nil && r.host.def != nil && !r.host.def.IsStatic() && r.host.def.partGroups[partGroup(d.Method)] != "" {
+		return r.livePart(d)
+	}
 	cb, ok := r.bridge.(CallBridge)
 	if !ok || r.def == nil {
 		return nil, &RenderError{"part " + d.Method, fmt.Errorf("the host takes no call: a part is a method of the host's")}
@@ -125,6 +173,37 @@ func (r *renderer) part(d *Dyn) (any, error) {
 	fb := ui.PartFallback{Pending: arm(d.Fallback, nil), Error: arm(d.Error, nil)}
 	node := ui.HostPart(r.of, d.Method+"\x00"+d.As, run, fb, show)
 	t, err := ui.BuildTree(r.ctx, node, false)
+	if failed != nil {
+		return nil, failed
+	}
+	return t, err
+}
+
+// livePart renders a part of a live page as an await of the instance: the
+// fallback while the method loads (it starts once the socket has joined, never
+// in the first render), the error tree when it fails, the body, with the
+// value bound, once it is back.
+func (r *renderer) livePart(d *Dyn) (any, error) {
+	group := partGroup(d.Method)
+	var failed error
+	arm := func(t *Tree, let *loopVar) ui.Node {
+		if t == nil {
+			return nil
+		}
+		return &armNode{r: r, t: t, let: let, fail: &failed}
+	}
+	aw := ui.Await{
+		Of:  r.of,
+		Key: group,
+		Children: func() ui.Node {
+			return arm(d.Then, &loopVar{name: d.As, item: r.host.rr().partVals[group]})
+		},
+		Pending: arm(d.Fallback, nil),
+	}
+	if d.Error != nil {
+		aw.Error = func(error) ui.Node { return arm(d.Error, nil) }
+	}
+	t, err := ui.BuildTree(r.ctx, aw, false)
 	if failed != nil {
 		return nil, failed
 	}

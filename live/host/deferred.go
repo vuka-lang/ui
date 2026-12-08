@@ -146,6 +146,9 @@ func (h *HostComponent) DeferOwner() string {
 // copied now, and the load call made by run; its result gives the
 // instance the group's fields.
 func (h *HostComponent) StartGroup(group string) func(context.Context) (func() error, error) {
+	if method, ok := h.def.partGroups[group]; ok {
+		return h.startPart(group, method)
+	}
 	st, err := Canon(h.withForms(context.Background(), h.st()))
 	if h.st() == nil {
 		st, err = map[string]any{}, nil
