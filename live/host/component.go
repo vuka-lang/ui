@@ -96,8 +96,9 @@ type hostRare struct {
 	sig    map[string]*sigCell     // its synced signals' replicas (signalsync.go)
 	links  map[string]*sigLink     // the parent's signals its signal props are (signalprop.go)
 
-	loops map[uint64]*loopCache
-	wrote map[string]bool
+	loops  map[uint64]*loopCache
+	wrote  map[string]bool
+	shared *sharedMaker // what SharedFragment gives, built once
 }
 
 // hostApp is what the instances of an app's tags share: its bridge, its
@@ -704,9 +705,12 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		if err != nil {
 			return true, fmt.Errorf("host: a message on %s has no JSON: %w", topic, err)
 		}
+		if topic == live.SharedTopic {
+			topic = h.def.Name
+		}
 		req = InfoRequest{Revision: h.revision(), Component: h.def.Name, Session: h.session, State: h.withForms(ctx, h.st()), Topic: topic, Data: data, Base: base(ctx), Signals: h.infoSignals()}
 	}
-	info := func(ctx context.Context) (res any, err error) {
+	info := func(ctx context.Context) (res StateResult, err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("host: %s's info panicked: %v", h.def.Name, r)
@@ -714,19 +718,22 @@ func (h *HostComponent) ReceiveTopic(ctx context.Context, topic string, msg any)
 		}()
 		return h.bridge.Info(ctx, req)
 	}
-	var res any
+	var sr StateResult
 	if h.def.Key != nil {
 		// a keyed component's sessions of one group hold one state: the
 		// host is asked once for all of them (live.GroupCall), the call
 		// carrying the first one's session
-		res, err = live.GroupCall(ctx, h.KeyScope(), info)
+		var res any
+		res, err = live.GroupCall(ctx, h.KeyScope(), func(ctx context.Context) (any, error) { return info(ctx) })
+		if err == nil {
+			sr = res.(StateResult)
+		}
 	} else {
-		res, err = info(ctx)
+		sr, err = info(ctx)
 	}
 	if err != nil {
 		return true, err
 	}
-	sr := res.(StateResult)
 	if err := h.took(ctx, sr, "info"); err != nil {
 		return true, err
 	}

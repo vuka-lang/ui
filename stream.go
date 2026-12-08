@@ -904,7 +904,11 @@ func FlushStreams(c Stateful) []StreamBatch {
 
 // HasStreams reports whether c has a stream field.
 func HasStreams(c Stateful) bool {
-	if o, ok := c.(StreamOwner); ok {
+	if o, ok := c.(interface{ KeepsStreams() bool }); ok {
+		if o.KeepsStreams() {
+			return true
+		}
+	} else if o, ok := c.(StreamOwner); ok {
 		has := false
 		o.EachStream(func(string, AnyStream) { has = true })
 		if has {

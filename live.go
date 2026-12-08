@@ -170,14 +170,6 @@ func (l *Live) holdFor(group string, d time.Duration) {
 // nested shared component are not allowed. Per-viewer interaction is browser
 // state (ui.State, JS commands) or a per-page component that wraps it; a
 // change for everyone is a Broadcast, never an event.
-//
-// Experimental: kept pending a comparison with automatic shared HTML, and may
-// be removed.
-//
-// Deprecated: embed Live, Subscribe to a topic in the mount hook and send
-// the change with web.Broadcast: every page showing the component takes
-// it, and the live runtime stores a render tree identical across pages
-// once per process. SharedLive keeps working until it is removed.
 type SharedLive struct{ Live }
 
 func (*SharedLive) vukaShared() {}
@@ -189,6 +181,10 @@ func (s *SharedLive) Subscribe(topics ...string) {
 
 // IsShared reports whether c embeds SharedLive.
 func IsShared(c Stateful) bool {
+	if h, ok := c.(SharedHost); ok {
+		k, _ := h.SharedFragment()
+		return k != ""
+	}
 	_, ok := c.(interface{ vukaShared() })
 	return ok
 }
