@@ -93,8 +93,11 @@ type FormFieldDecl struct {
 	// Rows are a rows field's row fields (kind "rows"), Min and Max how many
 	// rows it takes.
 	Rows []FormFieldDecl `json:"rows,omitempty"`
-	Min  int             `json:"min,omitempty"`
-	Max  int             `json:"max,omitempty"`
+	// Group is the group of fields this one is in, GroupLabel its label.
+	Group      string `json:"group,omitempty"`
+	GroupLabel string `json:"group_label,omitempty"`
+	Min        int    `json:"min,omitempty"`
+	Max        int    `json:"max,omitempty"`
 }
 
 // FormChoice is one of a field's choices: its value, its label (the
@@ -195,7 +198,7 @@ func hostFields(decls []FormFieldDecl) []ui.HostFormField {
 	for _, d := range decls {
 		hf := ui.HostFormField{Name: d.Name, Kind: d.Kind, Optional: d.Optional, Label: d.Label, Help: d.Help, Placeholder: d.Placeholder,
 			Widget: d.Widget, Autocomplete: d.Autocomplete, Validate: d.Validate, Msg: d.Msg, Dynamic: d.ChoicesCall, Depends: d.Depends, Clean: d.Clean,
-			Accept: d.Accept, MaxSize: d.MaxSize, Min: d.Min, Max: d.Max, Rows: hostFields(d.Rows)}
+			Accept: d.Accept, MaxSize: d.MaxSize, Min: d.Min, Max: d.Max, Rows: hostFields(d.Rows), Group: d.Group, GroupLabel: d.GroupLabel}
 		for _, ch := range d.Choices {
 			hf.Choices = append(hf.Choices, ch.option())
 		}
@@ -582,6 +585,9 @@ func (r *renderer) formProp(comp string, kv KitValue) (any, error) {
 	if rs := f.Rows(field); rs != nil && comp == "ui.FormRows" {
 		return rs, nil
 	}
+	if g := f.Group(field); g != nil && (comp == "ui.FormFieldGroup" || comp == "ui.FormLegend") {
+		return g, nil
+	}
 	ref, ok := f.FieldFor(field)
 	if !ok {
 		return nil, fmt.Errorf("for={%s}: form %s has no field %s", strings.Join(kv.Op.P, "."), f.Type().Spec().Type, field)
@@ -651,6 +657,13 @@ func checkFormProp(at, comp string, v KitValue, sc *scope) error {
 		return fmt.Errorf("%s: %s isn't a form field of the component's state (kind form)", at, p[0])
 	}
 	if len(p) == 2 {
+		if comp == "ui.FormFieldGroup" || comp == "ui.FormLegend" {
+			for _, d := range f.Form.Fields {
+				if d.Group == p[1] {
+					return nil
+				}
+			}
+		}
 		for _, d := range f.Form.Fields {
 			if d.Name == p[1] {
 				if (d.Kind == "rows") != (comp == "ui.FormRows") {

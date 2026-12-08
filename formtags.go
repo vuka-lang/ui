@@ -145,6 +145,23 @@ type FormFieldGroup struct {
 
 // View is the fieldset.
 func (g FormFieldGroup) View() Node {
+	if hg, ok := g.For.(*HostGroup); ok {
+		attrs := []Attr{}
+		if cl := withClassOf(g.Class, g.Attrs); cl != "" {
+			attrs = append(attrs, Attr{Name: "class", Value: cl})
+		}
+		attrs = append(attrs, g.Attrs.Attrs()...)
+		body := g.Children
+		if !Has(body) {
+			var kids []Node
+			for _, ref := range hg.Fields {
+				kids = append(kids, Field{For: ref})
+			}
+			body = Fragment(kids...)
+			return El("fieldset", attrs, El("legend", []Attr{{Name: "class", Value: "vk-fieldset__legend"}}, Text(hg.Label)), body)
+		}
+		return El("fieldset", attrs, body)
+	}
 	attrs := FieldsetAttrs(g.For)
 	if cl := withClassOf(g.Class, g.Attrs); cl != "" {
 		attrs = append(attrs, Attr{Name: "class", Value: cl})
@@ -167,6 +184,9 @@ type FormLegend struct {
 
 // View is the legend.
 func (l FormLegend) View() Node {
+	if hg, ok := l.For.(*HostGroup); ok {
+		return El("legend", nil, Text(hg.Label))
+	}
 	var attrs []Attr
 	if l.Class != "" {
 		attrs = append(attrs, Attr{Name: "class", Value: l.Class})

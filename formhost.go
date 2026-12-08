@@ -81,6 +81,11 @@ type HostFormField struct {
 	// fields: no choices the host gives, no host checks.
 	Rows     []HostFormField
 	Min, Max int
+	// Group names the group of fields this one belongs to (a Go form's
+	// struct field of fields, Address.Street): a <fieldset for={form.address}>
+	// renders the group's fields under GroupLabel, the group's label. A
+	// group is a naming and a layout: its fields are the form's.
+	Group, GroupLabel string
 }
 
 // HostKinds are the kinds a host form's field takes.
@@ -91,8 +96,9 @@ var HostKinds = []string{"string", "int", "float", "bool", "list", "date", "file
 type HostFormType struct {
 	spec     HostFormSpec // without its formsets, which rowDecls hold
 	rowDecls []hostRowsDecl
-	t        reflect.Type // struct{FormState FormState; VkHost *HostForm; Value struct{…}; a HostRows for each formset}
-	vt       reflect.Type // the Value struct
+	groups   map[string][]string // the fields of each group, by group
+	t        reflect.Type        // struct{FormState FormState; VkHost *HostForm; Value struct{…}; a HostRows for each formset}
+	vt       reflect.Type        // the Value struct
 	ft       *formType
 	names    map[string]string // by path: the Go name of the field
 }
@@ -155,7 +161,12 @@ func NewHostFormType(spec HostFormSpec) (*HostFormType, error) {
 		}
 	}
 	spec.Fields = plain
-	ht := &HostFormType{spec: spec, names: map[string]string{}}
+	ht := &HostFormType{spec: spec, names: map[string]string{}, groups: map[string][]string{}}
+	for _, f := range plain {
+		if f.Group != "" {
+			ht.groups[f.Group] = append(ht.groups[f.Group], f.Name)
+		}
+	}
 	byGo := map[string]string{}
 	var vfs []reflect.StructField
 	attrs := map[string][]any{}
@@ -971,4 +982,34 @@ func HostFormErrors(errs map[string][]string) error {
 		return nil
 	}
 	return out
+}
+
+// A HostGroup is a group of a host form's fields, which a <fieldset
+// for={form.address}> lays out: a legend and the group's fields.
+type HostGroup struct {
+	Name, Label string
+	Fields      []FieldRef
+}
+
+// Group is the form's group of fields of that name; nil when it has none.
+func (f *HostForm) Group(name string) *HostGroup {
+	names, ok := f.ht.groups[name]
+	if !ok {
+		return nil
+	}
+	g := &HostGroup{Name: name}
+	for _, d := range f.ht.spec.Fields {
+		if d.Group == name && g.Label == "" {
+			g.Label = d.GroupLabel
+		}
+	}
+	if g.Label == "" {
+		g.Label = words(hostGoName(name))
+	}
+	for _, n := range names {
+		if ref, ok := f.FieldFor(n); ok {
+			g.Fields = append(g.Fields, ref)
+		}
+	}
+	return g
 }
