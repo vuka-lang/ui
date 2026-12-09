@@ -840,8 +840,7 @@ func (r *renderer) ops(ops []Op) ([]byte, error) {
 			if j > 0 {
 				b.WriteByte(',')
 			}
-			k, _ := marshal(kv.K)
-			b.Write(k)
+			b.Write(appendJSONString(b.AvailableBuffer(), kv.K))
 			b.WriteByte(':')
 			b.Write(kv.V)
 		}
