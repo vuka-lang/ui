@@ -223,3 +223,41 @@ func TestHostSharedDoesNotNest(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A page's HTML holds the shared component's, as a Go page's holds a
+// ui.SharedLive's: the first response shows it before the socket joins.
+func TestHostSharedInThePageHTML(t *testing.T) {
+	h := newSharedHost(t, sharedHostApp)
+	ctx, render, err := h.app.Page(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := live.NewSession(ctx, render)
+	s.SetShared(h.set, nil)
+	out, err := s.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh, err := h.set.ForKey("host:Ticker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, sh.HTML()) || !strings.Contains(out, `<b data-vk-id="s1.c1" class="price">1</b>`) {
+		t.Fatalf("%s", out)
+	}
+}
+
+// An app stopping unmounts the shared instance in its host, as it does a
+// page's.
+func TestHostSharedCloseUnmounts(t *testing.T) {
+	h := newSharedHost(t, sharedHostApp)
+	h.join(t)
+	h.f.Reset()
+	h.set.Close()
+	if n := len(h.f.CallsOf("unmount")); n != 1 {
+		t.Fatalf("%d unmounts: %+v", n, h.f.Calls())
+	}
+	if len(h.set.Fragments()) != 0 {
+		t.Fatal("the fragment is still kept")
+	}
+}

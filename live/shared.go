@@ -152,6 +152,24 @@ func (ss *SharedSet) Fragments() []*Shared {
 	return out
 }
 
+// Close unmounts every fragment's instances, for an app that is stopping:
+// a host component's instance is unmounted in its host as a page's is. A
+// tag or broadcast after it mounts the fragment again.
+func (ss *SharedSet) Close() {
+	ss.mu.Lock()
+	var out []*Shared
+	for k, e := range ss.by {
+		if e.sh != nil {
+			out = append(out, e.sh)
+			delete(ss.by, k)
+		}
+	}
+	ss.mu.Unlock()
+	for _, sh := range out {
+		sh.s.Close()
+	}
+}
+
 // fragment is the fragment of props' component, mounted when it is the first tag.
 func (ss *SharedSet) fragment(props ui.Stateful) (*Shared, error) {
 	key, make := sharedMaker(props)
@@ -440,6 +458,18 @@ func (sc *scope) sharedFragment(n *ui.ComponentNode) (*Shared, error) {
 		sc.in.shared = append(sc.in.shared, sh)
 	}
 	return sh, nil
+}
+
+// sharedOf is the shared fragment the instance shows whose root has id: a
+// render tree's reference to it (a host component's tag) that the page's
+// HTML writes as the fragment's HTML.
+func (in *instance) sharedOf(id string) *Shared {
+	for _, sh := range in.shared {
+		if sh.rootID == id {
+			return sh
+		}
+	}
+	return nil
 }
 
 // syncShared attaches the page to the fragments it now shows and detaches it
