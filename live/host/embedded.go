@@ -84,6 +84,9 @@ func (c *Component) props() []string {
 // checkLiveCall checks a call of embedded component c: its args are
 // props, literals of their kinds, and it takes no content.
 func (d *Dyn) checkLiveCall(at string, c *Component, names []string, sc *scope) error {
+	if c.Shared && (len(names) > 0 || d.Children != nil || d.CallKey != nil) {
+		return fmt.Errorf("%s: %s is shared, rendered once for every page, so its tag takes no props, content or key: pass per-viewer values to a per-page component that wraps it", at, c.Name)
+	}
 	if d.Children != nil && !c.Children {
 		return fmt.Errorf("%s.children: %s is a live component, which takes no content (\"children\": false)", at, c.Name)
 	}
@@ -278,6 +281,9 @@ func (m *Manifest) checkEmbeddedSet() error {
 		}
 		at := fmt.Sprintf("components[%d] (%s)", i, c.Name)
 		if !c.Embedded {
+			if c.Shared {
+				return fmt.Errorf("%s: only an embedded component is shared (\"embedded\": true)", at)
+			}
 			for _, name := range slices.Sorted(mapKeys(c.State)) {
 				if c.State[name].Prop {
 					return fmt.Errorf("%s.state.%s: a prop is a field of an embedded component (\"embedded\": true)", at, name)

@@ -152,6 +152,9 @@ type Component struct {
 	Live *bool `json:"live,omitempty"`
 	// Embedded: no route renders it; a call node places it (embedded.go).
 	Embedded bool `json:"embedded,omitempty"`
+	// Shared: an embedded component rendered once for every page that
+	// shows it (shared.go).
+	Shared bool `json:"shared,omitempty"`
 	// Children: an embedded component's tree renders the content its tag
 	// holds, where it has a children node, in its parent's scope.
 	Children bool `json:"children,omitempty"`
@@ -365,6 +368,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			OnChange bool     `json:"on_change"`
 			Live     *bool    `json:"live"`
 			Embedded bool     `json:"embedded"`
+			Shared   bool     `json:"shared"`
 			Children bool     `json:"children"`
 			HTMLM    []string `json:"html_methods"`
 			Slots    []string `json:"slots"`
@@ -384,6 +388,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 			at += " (" + c.Name + ")"
 		}
 		comp := &Component{Name: c.Name, State: c.State, Events: c.Events, Deferred: c.Deferred, OnChange: c.OnChange, Embedded: c.Embedded, Children: c.Children, HTMLMethods: c.HTMLM, Slots: c.Slots, Reads: c.Reads, Mount: c.Mount, Writes: c.Writes, TitleCall: c.TitleCall, CrumbsCall: c.CrumbsCall, Live: c.Live, RowForms: c.RowForms}
+		comp.Shared = c.Shared
 		if len(c.IR) == 0 || isNull(c.IR) {
 			return nil, fmt.Errorf("host: manifest: %s: missing \"ir\"", at)
 		}
@@ -592,6 +597,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 			return err
 		}
 	}
+	if err := c.checkShared(at); err != nil {
+		return err
+	}
 	if err := c.checkStatic(at); err != nil {
 		return err
 	}
@@ -749,6 +757,9 @@ func (c *Component) check(at string, tpls map[string]*Template) error {
 	c.partGroups = map[string]string{}
 	sc.parts = c.partGroups
 	if err := c.IR.compile(at+".ir", sc); err != nil {
+		return err
+	}
+	if err := c.checkSharedTree(at); err != nil {
 		return err
 	}
 	for _, g := range sortedKeys(c.partGroups) {

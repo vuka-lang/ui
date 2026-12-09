@@ -1802,6 +1802,8 @@ func (in *instance) html() string {
 		}
 		if c := in.s.byID[rest[:j]]; c != nil && c != in {
 			b.WriteString(c.html())
+		} else if sh := in.sharedOf(rest[:j]); sh != nil {
+			b.WriteString(sh.HTML())
 		}
 		rest = rest[j+1:]
 	}

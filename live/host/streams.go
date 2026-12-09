@@ -437,3 +437,6 @@ func (r *renderer) streamRows(d *Dyn) (any, error) {
 	b.Shown()
 	return l, nil
 }
+
+// KeepsStreams reports whether the instance has streams (ui.HasStreams).
+func (h *HostComponent) KeepsStreams() bool { return len(h.rr().streams) > 0 }

@@ -66,6 +66,28 @@ func RegisterShared(c Stateful) {
 	sharedTypes.Store(SharedName(typ), typ)
 }
 
+// SharedHost is implemented by a component that stands for a shared one
+// without being of its own Go type (a component of a host): SharedFragment is
+// the stable key its one instance is known by, and make builds a fresh
+// instance of it. An empty key says it is not shared.
+type SharedHost interface {
+	Stateful
+	SharedFragment() (key string, make func() Stateful)
+}
+
+// SharedKey is the stable name of the shared fragment c stands for: its type's
+// SharedName, or the key its SharedHost gives; "" when c is not shared.
+func SharedKey(c Stateful) string {
+	if h, ok := c.(SharedHost); ok {
+		k, _ := h.SharedFragment()
+		return k
+	}
+	if IsShared(c) {
+		return SharedName(reflect.TypeOf(c))
+	}
+	return ""
+}
+
 // SharedByName is the shared component type SharedName names, if it has been
 // registered, broadcast to or shown here.
 func SharedByName(name string) (reflect.Type, bool) {
@@ -99,11 +121,6 @@ func WithSharedBroadcaster(ctx context.Context, b SharedBroadcaster) context.Con
 //	ui.Broadcast[*PriceBoard](ctx, Price{"TZS", 2510})
 //
 // ctx is a request's or a live event's.
-//
-// Experimental, with SharedLive.
-//
-// Deprecated: use web.Broadcast(ctx, topic, msg) to the topic a live
-// component subscribes to; Broadcast goes with SharedLive.
 func Broadcast[T SharedComponent](ctx context.Context, msg any) error {
 	typ := reflect.TypeFor[T]()
 	b, _ := ctx.Value(broadcasterKey{}).(SharedBroadcaster)

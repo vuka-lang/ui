@@ -29,7 +29,7 @@ import (
 // a form or a pushed command in it is a render error, and an event naming
 // one of its instances is refused (SharedEventError). Per-viewer interaction
 // is browser-side state, or a per-page component wrapping the fragment; a
-// change for everyone is a broadcast. Experimental, with ui.SharedLive.
+// change for everyone is a broadcast.
 
 // SharedStaticsBase is where the process-wide statics ids of shared
 // fragments start: far above the per-connection ids a page's frames number
@@ -91,12 +91,14 @@ func isSharedID(id string) bool {
 	return err == nil
 }
 
-// SharedSet is the shared fragments of an app, one per component type.
+// SharedSet is the shared fragments of an app, one per component, by the
+// stable key ui.SharedKey gives.
 type SharedSet struct {
 	ctx    func(name string) context.Context
 	strict bool
 	mu     sync.Mutex
-	by     map[reflect.Type]*sharedEntry
+	by     map[string]*sharedEntry
+	makers map[string]func() ui.Stateful
 	n      int
 }
 
@@ -111,7 +113,30 @@ type sharedEntry struct {
 // which must hold nothing of a viewer; with strict, a read of one
 // (ui.ViewerRead) fails the render.
 func NewSharedSet(ctx func(name string) context.Context, strict bool) *SharedSet {
-	return &SharedSet{ctx: ctx, strict: strict, by: map[reflect.Type]*sharedEntry{}}
+	return &SharedSet{ctx: ctx, strict: strict, by: map[string]*sharedEntry{}, makers: map[string]func() ui.Stateful{}}
+}
+
+// Register tells the set how to build the instance of the shared component
+// key stands for, for a broadcast that comes before any page shows it. A
+// component of a Go type needs none.
+func (ss *SharedSet) Register(key string, make func() ui.Stateful) {
+	ss.mu.Lock()
+	ss.makers[key] = make
+	ss.mu.Unlock()
+}
+
+// Knows reports whether the set can mount the shared component key names: a
+// Go type a page or a broadcast has registered (ui.SharedByName), or one
+// given to Register.
+func (ss *SharedSet) Knows(key string) bool {
+	ss.mu.Lock()
+	_, ok := ss.makers[key]
+	ss.mu.Unlock()
+	if ok {
+		return true
+	}
+	_, ok = ui.SharedByName(key)
+	return ok
 }
 
 // Fragments are the mounted fragments.
@@ -127,33 +152,97 @@ func (ss *SharedSet) Fragments() []*Shared {
 	return out
 }
 
-// fragment is the fragment of props' type, mounted when it is the first tag.
-func (ss *SharedSet) fragment(props ui.Stateful) (*Shared, error) {
-	typ := reflect.TypeOf(props)
-	if !sameProps(props, reflect.New(typ.Elem()).Interface().(ui.Stateful)) {
-		return nil, fmt.Errorf("live: <%s> is shared, rendered once for every page, so its tag takes no props: pass per-viewer values to a per-page component that wraps it", typeName(typ))
+// Close unmounts every fragment's instances, for an app that is stopping:
+// a host component's instance is unmounted in its host as a page's is. A
+// tag or broadcast after it mounts the fragment again.
+func (ss *SharedSet) Close() {
+	ss.mu.Lock()
+	var out []*Shared
+	for k, e := range ss.by {
+		if e.sh != nil {
+			out = append(out, e.sh)
+			delete(ss.by, k)
+		}
 	}
-	return ss.ForType(typ)
+	ss.mu.Unlock()
+	for _, sh := range out {
+		sh.s.Close()
+	}
+}
+
+// fragment is the fragment of props' component, mounted when it is the first tag.
+func (ss *SharedSet) fragment(props ui.Stateful) (*Shared, error) {
+	key, make := sharedMaker(props)
+	if _, host := props.(ui.SharedHost); !host {
+		ui.RegisterShared(make())
+	}
+	if !sameProps(props, make()) {
+		return nil, fmt.Errorf("live: <%s> is shared, rendered once for every page, so its tag takes no props: pass per-viewer values to a per-page component that wraps it", sharedLabel(props, key))
+	}
+	ss.mu.Lock()
+	if _, ok := ss.makers[key]; !ok && make != nil {
+		ss.makers[key] = make
+	}
+	ss.mu.Unlock()
+	return ss.ForKey(key)
+}
+
+// sharedMaker is the key of the shared component props is a tag of, and a
+// function building a fresh instance of it.
+func sharedMaker(props ui.Stateful) (string, func() ui.Stateful) {
+	if h, ok := props.(ui.SharedHost); ok {
+		return h.SharedFragment()
+	}
+	typ := reflect.TypeOf(props)
+	return ui.SharedName(typ), func() ui.Stateful { return reflect.New(typ.Elem()).Interface().(ui.Stateful) }
+}
+
+func sharedLabel(props ui.Stateful, key string) string {
+	if _, ok := props.(ui.SharedHost); ok {
+		if n, ok := props.(interface{ TagName() string }); ok {
+			return n.TagName()
+		}
+		return key
+	}
+	return typeName(reflect.TypeOf(props))
 }
 
 // ForType is the fragment of the shared component type typ, mounted now when
 // no page or broadcast has yet.
 func (ss *SharedSet) ForType(typ reflect.Type) (*Shared, error) {
-	name := typeName(typ)
 	ui.RegisterShared(reflect.New(typ.Elem()).Interface().(ui.Stateful))
+	return ss.ForKey(ui.SharedName(typ))
+}
+
+// ForKey is the fragment of the shared component key names (ui.SharedKey),
+// mounted now when no page or broadcast has yet.
+func (ss *SharedSet) ForKey(key string) (*Shared, error) {
 	ss.mu.Lock()
-	e := ss.by[typ]
+	make := ss.makers[key]
+	if make == nil {
+		if typ, ok := ui.SharedByName(key); ok {
+			make = func() ui.Stateful { return reflect.New(typ.Elem()).Interface().(ui.Stateful) }
+		}
+	}
+	if make == nil {
+		ss.mu.Unlock()
+		return nil, fmt.Errorf("live: no shared component %q is known here", key)
+	}
+	e := ss.by[key]
 	if e == nil {
 		ss.n++
 		e = &sharedEntry{id: ss.n}
-		ss.by[typ] = e
+		ss.by[key] = e
 	}
 	ss.mu.Unlock()
-	e.once.Do(func() { e.sh, e.err = ss.mount(name, e.id, reflect.New(typ.Elem()).Interface().(ui.Stateful)) })
+	e.once.Do(func() {
+		props := make()
+		e.sh, e.err = ss.mount(sharedLabel(props, key), key, e.id, props)
+	})
 	if e.err != nil {
 		ss.mu.Lock()
-		if ss.by[typ] == e {
-			delete(ss.by, typ)
+		if ss.by[key] == e {
+			delete(ss.by, key)
 		}
 		ss.mu.Unlock()
 		return nil, e.err
@@ -161,8 +250,8 @@ func (ss *SharedSet) ForType(typ reflect.Type) (*Shared, error) {
 	return e.sh, nil
 }
 
-func (ss *SharedSet) mount(name string, id int, props ui.Stateful) (*Shared, error) {
-	sh := &Shared{name: name, set: ss, props: props, typ: reflect.TypeOf(props)}
+func (ss *SharedSet) mount(name, key string, id int, props ui.Stateful) (*Shared, error) {
+	sh := &Shared{name: name, key: key, set: ss, props: props, typ: reflect.TypeOf(props)}
 	ctx := ui.WithSharedFragment(ss.ctx(name), name, ss.strict)
 	s := newSession(ctx, func(context.Context) ui.Node { return ui.Component("", nil, props) }, "s"+strconv.Itoa(id)+".")
 	s.frag, s.c.global = sh, true
@@ -185,6 +274,7 @@ func (ss *SharedSet) mount(name string, id int, props ui.Stateful) (*Shared, err
 // for every page.
 type Shared struct {
 	name   string
+	key    string
 	set    *SharedSet
 	props  ui.Stateful
 	rootID string
@@ -203,12 +293,19 @@ func (sh *Shared) Name() string { return sh.name }
 // RootID is the id of the fragment's root instance, which a page's tree refers to.
 func (sh *Shared) RootID() string { return sh.rootID }
 
+// Key is the stable name the fragment's component is known by (ui.SharedKey).
+func (sh *Shared) Key() string { return sh.key }
+
 // Type is the shared component's type.
 func (sh *Shared) Type() reflect.Type { return sh.typ }
 
 // sharedTopic is the one topic a fragment's root component follows, so that
 // Deliveries made for it reach that instance and none nested in it.
 const sharedTopic = "\x00shared"
+
+// SharedTopic is the topic of a delivery to a shared fragment's component
+// (Message), which a component of a host's sees as the one its Info is for.
+const SharedTopic = sharedTopic
 
 // Message is a delivery to the fragment's component.
 func Message(msg any) Delivery { return Delivery{Topic: sharedTopic, Msg: msg} }
@@ -345,7 +442,8 @@ func (s *Session) SetShared(set *SharedSet, links SharedLinks) {
 func (sc *scope) sharedFragment(n *ui.ComponentNode) (*Shared, error) {
 	sc.in.effects++
 	s := sc.in.s
-	name := typeName(reflect.TypeOf(n.Props))
+	key, _ := sharedMaker(n.Props)
+	name := sharedLabel(n.Props, key)
 	if s.frag != nil {
 		return nil, fmt.Errorf("live: the shared <%s> shows the shared <%s>: shared components don't nest", s.frag.name, name)
 	}
@@ -360,6 +458,18 @@ func (sc *scope) sharedFragment(n *ui.ComponentNode) (*Shared, error) {
 		sc.in.shared = append(sc.in.shared, sh)
 	}
 	return sh, nil
+}
+
+// sharedOf is the shared fragment the instance shows whose root has id: a
+// render tree's reference to it (a host component's tag) that the page's
+// HTML writes as the fragment's HTML.
+func (in *instance) sharedOf(id string) *Shared {
+	for _, sh := range in.shared {
+		if sh.rootID == id {
+			return sh
+		}
+	}
+	return nil
 }
 
 // syncShared attaches the page to the fragments it now shows and detaches it
