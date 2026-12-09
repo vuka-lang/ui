@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/vuka-lang/ui/v2"
 )
 
 // Named routes (vuka-lang/vuka docs/design/host-engine.md, "Named routes"):
@@ -357,8 +359,12 @@ func (m *Manifest) checkLinkUse(lu linkUse) error {
 }
 
 // base is the mount prefix of ctx's request (MountPrefix): a call's Base.
+// A shared component's calls carry none: they serve no one request.
 func base(ctx context.Context) string {
 	if MountPrefix == nil || ctx == nil {
+		return ""
+	}
+	if _, ok := ui.SharedFragment(ctx); ok {
 		return ""
 	}
 	return MountPrefix(ctx)

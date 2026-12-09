@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"context"
+	"github.com/vuka-lang/ui/v2"
 	"strings"
 	"testing"
 
@@ -259,5 +260,28 @@ func TestHostSharedCloseUnmounts(t *testing.T) {
 	}
 	if len(h.set.Fragments()) != 0 {
 		t.Fatal("the fragment is still kept")
+	}
+}
+
+// A shared instance's calls carry no mount prefix: the hook reading it reads
+// a request, which a strict fragment (development) refuses.
+func TestHostSharedCallsCarryNoBase(t *testing.T) {
+	prev := host.MountPrefix
+	t.Cleanup(func() { host.MountPrefix = prev })
+	host.MountPrefix = func(ctx context.Context) string {
+		ui.ViewerRead(ctx, "the request")
+		return "/app"
+	}
+	h := newSharedHost(t, sharedHostApp)
+	h.join(t)
+	sh, err := h.set.ForKey("host:Ticker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Publish([]live.Delivery{live.Message(3)}, func(live.SharedFrame) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sh.HTML(), ">3<") {
+		t.Fatalf("%s", sh.HTML())
 	}
 }
