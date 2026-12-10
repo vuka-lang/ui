@@ -188,13 +188,30 @@ func checkOp(o Op, at string) error {
 				if json.Unmarshal(a.V, &n) != nil || n < 0 {
 					return fmt.Errorf("%s.timeout: want milliseconds", at)
 				}
-			case "keep":
+			case "keep", "result", "read":
 				var b bool
 				if json.Unmarshal(a.V, &b) != nil {
-					return fmt.Errorf("%s.keep: want a bool", at)
+					return fmt.Errorf("%s.%s: want a bool", at, a.K)
+				}
+			case "into":
+				// a target, as a command's "to": a selector, or a ref, a
+				// closest or an inner the runtime finds
+				var t any
+				if json.Unmarshal(a.V, &t) != nil {
+					return fmt.Errorf("%s.into: want a target", at)
+				}
+				switch t.(type) {
+				case string, map[string]any:
+				default:
+					return fmt.Errorf("%s.into: want a target", at)
+				}
+			case "mode":
+				var m string
+				if json.Unmarshal(a.V, &m) != nil || m != "append" && m != "prepend" {
+					return fmt.Errorf("%s.mode: want \"append\" or \"prepend\"", at)
 				}
 			default:
-				return fmt.Errorf("%s: unknown field %q (a push takes event, args, before, on_ok, on_error, after, timeout, keep)", at, a.K)
+				return fmt.Errorf("%s: unknown field %q (a push takes event, args, read, result, into, mode, before, on_ok, on_error, after, timeout, keep)", at, a.K)
 			}
 		}
 	case "state_set", "state_toggle", "state_inc":
@@ -864,14 +881,26 @@ func (r *renderer) opArgs(o Op) ([]OpArg, error) {
 	}
 	switch o.Name {
 	case "push":
-		if r.id == "" {
-			return nil, nil // no session: no handler, as a Go chain's push renders
-		}
 		ev, _ := o.get("event")
 		var name string
 		json.Unmarshal(ev, &name)
-		if err := add("h", r.id+":"+name); err != nil {
-			return nil, err
+		if _, read := o.get("read"); read {
+			// a read (Options) goes over HTTP to the page's URL: the
+			// component's event, signed for the page, as a Go method's
+			// reference is (ui.HostPushRef)
+			if r.ctx == nil || r.def == nil {
+				return nil, nil
+			}
+			if err := add("m", ui.HostPushRef(r.ctx, r.def.Name, name)); err != nil {
+				return nil, err
+			}
+		} else {
+			if r.id == "" {
+				return nil, nil // no session: no handler, as a Go chain's push renders
+			}
+			if err := add("h", r.id+":"+name); err != nil {
+				return nil, err
+			}
 		}
 		for _, a := range o.Args {
 			switch a.K {

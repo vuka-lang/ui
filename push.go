@@ -546,6 +546,30 @@ func HandlerResult(ctx context.Context, fn any, out []reflect.Value) (any, error
 	return r, err
 }
 
+// ResultType reports whether t is a type a pushed method may return
+// besides an error (see RegisterPush): []Option, []OptionGroup, a Node, a
+// string, number, bool or time.Time, a struct, or Commands.
+func ResultType(t reflect.Type) bool {
+	_, ok := resultOf(t)
+	return ok
+}
+
+// EncodeResult is v, what a pushed method returned besides an error, as a
+// push's reply carries it — {"options"}, {"html"}, {"value"}, {"fields"}
+// or {"js"} — for a host that calls Go methods itself, as vuka's embed
+// package does. An error for a type ResultType refuses.
+func EncodeResult(ctx context.Context, v any) (any, error) {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return map[string]any{}, nil
+	}
+	k, ok := resultOf(rv.Type())
+	if !ok {
+		return nil, fmt.Errorf("ui: a pushed method's result is %s: it returns []ui.Option, []ui.OptionGroup, a ui.Node, a string, number, bool or time.Time, a struct, or ui.Commands", rv.Type())
+	}
+	return encodeResult(ctx, k, rv)
+}
+
 // encodeResult is v, a result of kind k, as the runtime takes it.
 func encodeResult(ctx context.Context, k resultKind, v reflect.Value) (any, error) {
 	switch k {

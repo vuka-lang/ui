@@ -1697,6 +1697,18 @@ func (c Commands) Navigate(href string) Commands {
 	return c.add("navigate", jsArg{"href", navURL(href)})
 }
 
+// NavigateReplace is Navigate taking the current history entry's place
+// instead of adding one, so that back skips the page it leaves: a
+// handler's move after a step the visitor shouldn't return to (a form
+// that created a record, a sign-in), as PatchReplace is Patch's.
+//
+// Example:
+//
+//	p.PushJS(ui.JS.NavigateReplace("/orders/" + strconv.Itoa(id)))
+func (c Commands) NavigateReplace(href string) Commands {
+	return c.add("navigate", jsArg{"href", navURL(href)}, jsArg{"replace", true})
+}
+
 // On returns a chain whose next commands all act on target, so they don't
 // name it. On again switches the target; Commands() goes back to commands
 // naming their own.
@@ -2101,6 +2113,12 @@ func (o CommandsOn) Reload(region ...string) CommandsOn { return o.with(o.c.Relo
 //
 //	<button onClick={ui.JS.On(ui.This).AddClass("opacity-50").Navigate("/pets/new")}>New pet</button>
 func (o CommandsOn) Navigate(href string) CommandsOn { return o.with(o.c.Navigate(href)) }
+
+// NavigateReplace is Navigate taking the current history entry's place
+// (see Commands.NavigateReplace).
+func (o CommandsOn) NavigateReplace(href string) CommandsOn {
+	return o.with(o.c.NavigateReplace(href))
+}
 
 // Call runs a JavaScript function of the page (see Commands.Call), with the
 // target as its context's element, ctx.el. It takes a function's name: a
