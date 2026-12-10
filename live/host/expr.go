@@ -400,6 +400,19 @@ func (r *renderer) value(x *Expr) (any, error) {
 	case x.Op == "":
 		return Canon(x.Lit)
 	}
+	if x.Op == "len" && len(x.Args) == 1 && x.Args[0].P != nil {
+		// counting reads the value and keeps nothing of it: no copy
+		switch v := r.path(x.Args[0].P).(type) {
+		case nil:
+			return float64(0), nil
+		case string:
+			return float64(len(v)), nil
+		case []any:
+			return float64(len(v)), nil
+		case map[string]any:
+			return float64(len(v)), nil
+		}
+	}
 	arg := func(i int) (any, error) { return r.value(&x.Args[i]) }
 	switch x.Op {
 	case "list", "object":
