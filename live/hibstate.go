@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/vuka-lang/ui/v2"
+	"github.com/vuka-lang/ui/v2/forms"
 )
 
 // A component of plain data, the usual case, is put to sleep as bytes: its
@@ -32,6 +34,7 @@ var timeType = reflect.TypeFor[time.Time]()
 // stateWriter writes the fields of the components of one page, and what they
 // share the memory of.
 type stateWriter struct {
+	ctx    context.Context // carries the injector that fills the services a component holds
 	b      []byte
 	ranges []memRange // the slices and maps written, to find two that share memory
 }
@@ -145,12 +148,71 @@ func (w *stateWriter) value(v reflect.Value) error {
 				return err
 			}
 		}
-	default: // pointer, interface, func, chan, unsafe pointer: only nothing
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			w.b = append(w.b, 0)
+			return nil
+		}
+		if !w.injected(v) {
+			return errNotPlain{"a " + v.Kind().String() + " of type " + t.String() + " is set, and isn't a service the app injects"}
+		}
+		w.b = append(w.b, 1) // a service: filled by the injector again when the page wakes
+	default: // func, chan, unsafe pointer: only nothing
 		if !v.IsZero() {
 			return errNotPlain{"a " + v.Kind().String() + " of type " + t.String() + " is set"}
 		}
 	}
 	return nil
+}
+
+// injected reports whether v, a pointer or interface that is set, is what the
+// app's injector gives for its type now: a service the component was handed,
+// which the injector hands again when the page wakes. A value it doesn't fill,
+// or fills with another one (something the component made or loaded), is
+// state that can't be rebuilt.
+func (w *stateWriter) injected(v reflect.Value) bool {
+	if w.ctx == nil {
+		return false
+	}
+	inj := ui.InjectorOf(w.ctx)
+	if inj == nil {
+		return false
+	}
+	fill := inj.Inject(v.Type())
+	if fill == nil {
+		return false
+	}
+	got, err := fill(w.ctx)
+	if err != nil || !got.IsValid() {
+		return false
+	}
+	return sameService(v, got)
+}
+
+// sameService reports whether a and b, values of one pointer or interface
+// type, are the same value.
+func sameService(a, b reflect.Value) bool {
+	if a.Type() != b.Type() {
+		if b.Type().AssignableTo(a.Type()) {
+			b = b.Convert(a.Type())
+		} else {
+			return false
+		}
+	}
+	if a.Kind() == reflect.Interface {
+		if a.IsNil() || b.IsNil() {
+			return a.IsNil() == b.IsNil()
+		}
+		ea, eb := a.Elem(), b.Elem()
+		if ea.Type() != eb.Type() {
+			return false
+		}
+		if ea.Kind() == reflect.Pointer {
+			return ea.UnsafePointer() == eb.UnsafePointer()
+		}
+		return ea.Comparable() && ea.Equal(eb)
+	}
+	return a.UnsafePointer() == b.UnsafePointer()
 }
 
 func (w *stateWriter) elems(v reflect.Value) error {
@@ -181,6 +243,7 @@ func lessKey(a, b reflect.Value) bool {
 
 // stateReader reads what a stateWriter wrote.
 type stateReader struct {
+	ctx context.Context // the injector that fills the services again
 	b   []byte
 	err error
 }
@@ -303,7 +366,39 @@ func (r *stateReader) value(v reflect.Value) {
 		for i := 0; i < v.NumField() && r.err == nil; i++ {
 			r.value(field(v, i))
 		}
+	case reflect.Pointer, reflect.Interface:
+		if r.byte() == 0 {
+			return
+		}
+		r.service(v)
 	}
+}
+
+// service fills v, a pointer or interface that held a service, from the
+// injector.
+func (r *stateReader) service(v reflect.Value) {
+	var inj ui.Injector
+	if r.ctx != nil {
+		inj = ui.InjectorOf(r.ctx)
+	}
+	var fill func(context.Context) (reflect.Value, error)
+	if inj != nil {
+		fill = inj.Inject(v.Type())
+	}
+	if fill == nil {
+		r.fail(fmt.Errorf("live: nothing injects a %s to wake the page with", v.Type()))
+		return
+	}
+	got, err := fill(r.ctx)
+	if err != nil {
+		r.fail(err)
+		return
+	}
+	if !got.IsValid() || !got.Type().AssignableTo(v.Type()) {
+		r.fail(fmt.Errorf("live: the injector gave no %s to wake the page with", v.Type()))
+		return
+	}
+	v.Set(got)
 }
 
 // stateFields is the fields of a component's struct that make up its own
@@ -316,8 +411,9 @@ func stateFieldsOf(t reflect.Type, routed bool) (idx []int, err error) {
 		f := t.Field(i)
 		switch {
 		case ui.IsLiveType(f.Type):
-		case ui.IsFormField(f.Type), ui.IsDeferred(reflect.PointerTo(t), i):
-			return nil, errNotPlain{"field " + f.Name + " is a form or a deferred group"}
+		case ui.IsDerivedType(f.Type): // made again by the mount's initStates
+		case ui.IsDeferred(reflect.PointerTo(t), i):
+			return nil, errNotPlain{"field " + f.Name + " is a deferred group"}
 		case f.IsExported() && !routed:
 			// a prop: its parent sets it from the tag
 		default:
@@ -335,11 +431,75 @@ func (w *stateWriter) save(c reflect.Value, routed bool) error {
 		return err
 	}
 	for _, i := range idx {
-		if err := w.value(field(v, i)); err != nil {
+		f := field(v, i)
+		var err error
+		if ui.IsStateType(f.Type()) {
+			err = w.state(f)
+		} else if ui.IsFormField(f.Type()) {
+			err = w.form(f)
+		} else {
+			err = w.value(f)
+		}
+		if err != nil {
 			return fmt.Errorf("%s.%s: %w", v.Type().Name(), v.Type().Field(i).Name, err)
 		}
 	}
 	return nil
+}
+
+// state writes s, a ui.State field: its value and path, and its cell's key
+// and replica. The cell itself is made again by the mount's code when the
+// page wakes.
+func (w *stateWriter) state(s reflect.Value) error {
+	snap, ok := ui.SnapState(s)
+	if !ok {
+		return errNotPlain{"a state that is shared, kept, notified or derived"}
+	}
+	w.str(snap.Key)
+	w.b = append(w.b, boolByte(snap.Synced)|boolByte(snap.HasCur)<<1|boolByte(snap.Srv)<<2)
+	w.uvarint(snap.Ver)
+	w.uvarint(snap.LastN)
+	if snap.HasCur {
+		cv := reflect.New(ui.CellType(s)).Elem()
+		if snap.Cur != nil {
+			cv.Set(reflect.ValueOf(snap.Cur))
+		}
+		if err := w.value(cv); err != nil {
+			return err
+		}
+	}
+	if s.NumField() != 3 {
+		return errNotPlain{"a state of an unknown layout"}
+	}
+	if err := w.value(field(s, 1)); err != nil {
+		return err
+	}
+	return w.value(field(s, 2))
+}
+
+// state reads what state wrote into s, whose cell a mount's code made.
+func (r *stateReader) state(s reflect.Value) {
+	snap := ui.StateSnap{Key: r.str()}
+	fl := r.byte()
+	snap.Synced, snap.HasCur, snap.Srv = fl&1 != 0, fl&2 != 0, fl&4 != 0
+	snap.Ver = r.uvarint()
+	snap.LastN = r.uvarint()
+	if snap.HasCur {
+		if t := ui.CellType(s); t != nil {
+			cv := reflect.New(t).Elem()
+			r.value(cv)
+			snap.Cur = cv.Interface()
+		} else {
+			r.fail(errors.New("live: a state with no cell to wake"))
+		}
+	}
+	if s.NumField() != 3 {
+		r.fail(errors.New("live: a state of an unknown layout"))
+		return
+	}
+	r.value(field(s, 1))
+	r.value(field(s, 2))
+	ui.ApplyStateSnap(s, snap)
 }
 
 // load reads the state of c, a pointer to a struct, from r.
@@ -349,8 +509,208 @@ func (r *stateReader) load(c reflect.Value, routed bool) error {
 	if err != nil {
 		return err
 	}
+	if st, ok := c.Interface().(ui.Stateful); ok {
+		ui.ReinitStates(st)
+	}
 	for _, i := range idx {
-		r.value(field(v, i))
+		f := field(v, i)
+		if ui.IsStateType(f.Type()) {
+			r.state(f)
+		} else if ui.IsFormField(f.Type()) {
+			r.form(f)
+		} else {
+			r.value(f)
+		}
 	}
 	return r.err
+}
+
+// formFields calls fn with each field of the form struct f but its FormState.
+func formFields(f reflect.Value, fn func(reflect.Value) error) error {
+	for i := 0; i < f.NumField(); i++ {
+		if ui.IsFormStateType(f.Type().Field(i).Type) {
+			continue
+		}
+		if err := fn(field(f, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// form writes f, a form field (or a pointer to a form): its values, and
+// what a quiet form keeps beyond them.
+func (w *stateWriter) form(f reflect.Value) error {
+	if f.Kind() == reflect.Pointer {
+		if f.IsNil() {
+			w.b = append(w.b, 0)
+			return nil
+		}
+		w.b = append(w.b, 1)
+		p := uintptr(f.UnsafePointer())
+		if w.shared(p, p+f.Type().Elem().Size()) {
+			return errNotPlain{"two fields share a form"}
+		}
+		f = f.Elem()
+	}
+	snap, ok := ui.SnapForm(f)
+	if !ok {
+		return errNotPlain{"a form that has errors, a record or a submit under way"}
+	}
+	if err := formFields(f, w.value); err != nil {
+		return err
+	}
+	w.b = append(w.b, boolByte(snap.Attached))
+	if !snap.Attached {
+		return nil
+	}
+	base := reflect.New(f.Type()).Elem()
+	base.Set(snap.Base)
+	if err := formFields(base, w.value); err != nil {
+		return err
+	}
+	w.varint(int64(snap.Gen))
+	w.varint(snap.Seq)
+	w.str(snap.Key)
+	w.str(snap.Idem)
+	w.str(snap.ElemID)
+	w.b = append(w.b, boolByte(snap.Inited)|boolByte(snap.Defaulted)<<1|boolByte(snap.Submitted)<<2|boolByte(snap.Summary)<<3)
+	tb, err := snap.SavedUntil.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	w.uvarint(uint64(len(tb)))
+	w.b = append(w.b, tb...)
+	for _, keys := range [][]string{snap.Used, snap.Vis, snap.Shown} {
+		w.uvarint(uint64(len(keys)))
+		for _, p := range keys {
+			w.str(p)
+		}
+	}
+	w.formErrs(snap.Errs)
+	w.formErrs(snap.Failed)
+	w.uvarint(uint64(len(snap.Raw)))
+	for _, k := range sortedKeys(snap.Raw) {
+		w.str(k)
+		w.str(snap.Raw[k])
+	}
+	w.uvarint(uint64(len(snap.Parsed)))
+	for _, k := range sortedKeys(snap.Parsed) {
+		w.str(k)
+		w.formErr(snap.Parsed[k])
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func (w *stateWriter) formErrs(es []forms.Error) {
+	w.b = append(w.b, boolByte(es != nil))
+	w.uvarint(uint64(len(es)))
+	for _, e := range es {
+		w.formErr(e)
+	}
+}
+
+func (w *stateWriter) formErr(e forms.Error) {
+	w.str(e.Path)
+	w.str(e.Rule)
+	w.str(e.Key)
+	w.b = append(w.b, boolByte(e.Params != nil))
+	w.uvarint(uint64(len(e.Params)))
+	for _, k := range sortedKeys(e.Params) {
+		w.str(k)
+		w.str(e.Params[k])
+	}
+}
+
+func (r *stateReader) formErrs() []forms.Error {
+	isNil := r.byte() == 0
+	n := int(r.uvarint())
+	if isNil || r.err != nil {
+		return nil
+	}
+	if n > len(r.b) {
+		r.fail(errShort)
+		return nil
+	}
+	es := make([]forms.Error, n)
+	for i := range es {
+		es[i] = r.formErr()
+	}
+	return es
+}
+
+func (r *stateReader) formErr() forms.Error {
+	e := forms.Error{Path: r.str(), Rule: r.str(), Key: r.str()}
+	hasParams := r.byte() == 1
+	n := int(r.uvarint())
+	if hasParams && r.err == nil && n <= len(r.b) {
+		e.Params = make(map[string]string, n)
+		for i := 0; i < n && r.err == nil; i++ {
+			k := r.str()
+			e.Params[k] = r.str()
+		}
+	}
+	return e
+}
+
+// form reads what form wrote into f.
+func (r *stateReader) form(f reflect.Value) {
+	if f.Kind() == reflect.Pointer {
+		if r.byte() == 0 {
+			return
+		}
+		f.Set(reflect.New(f.Type().Elem()))
+		f = f.Elem()
+	}
+	formFields(f, func(v reflect.Value) error { r.value(v); return nil })
+	if r.byte() == 0 {
+		return
+	}
+	var snap ui.FormSnap
+	snap.Attached = true
+	snap.Base = reflect.New(f.Type()).Elem()
+	formFields(snap.Base, func(v reflect.Value) error { r.value(v); return nil })
+	snap.Gen = int(r.varint())
+	snap.Seq = r.varint()
+	snap.Key = r.str()
+	snap.Idem = r.str()
+	snap.ElemID = r.str()
+	fl := r.byte()
+	snap.Inited, snap.Defaulted, snap.Submitted, snap.Summary = fl&1 != 0, fl&2 != 0, fl&4 != 0, fl&8 != 0
+	if err := snap.SavedUntil.UnmarshalBinary(r.bytes(int(r.uvarint()))); err != nil {
+		r.fail(err)
+		return
+	}
+	for _, dst := range []*[]string{&snap.Used, &snap.Vis, &snap.Shown} {
+		for i, n := 0, int(r.uvarint()); i < n && r.err == nil; i++ {
+			*dst = append(*dst, r.str())
+		}
+	}
+	snap.Errs, snap.Failed = r.formErrs(), r.formErrs()
+	if n := int(r.uvarint()); n > 0 && n <= len(r.b) {
+		snap.Raw = make(map[string]string, n)
+		for i := 0; i < n && r.err == nil; i++ {
+			k := r.str()
+			snap.Raw[k] = r.str()
+		}
+	}
+	if n := int(r.uvarint()); n > 0 && n <= len(r.b) {
+		snap.Parsed = make(map[string]forms.Error, n)
+		for i := 0; i < n && r.err == nil; i++ {
+			k := r.str()
+			snap.Parsed[k] = r.formErr()
+		}
+	}
+	if r.err == nil {
+		ui.ApplyFormSnap(f, snap)
+	}
 }

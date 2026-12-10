@@ -124,7 +124,7 @@ func (s *Session) Hibernate() (*Hibernation, error) {
 	}
 	s.untrim()
 	h := &Hibernation{ctx: s.ctx, render: s.render, idp: s.idp, nodes: s.nodes}
-	w := &stateWriter{}
+	w := &stateWriter{ctx: s.ctx}
 	w.b = append(w.b, hibVersion)
 	w.uvarint(uint64(s.next))
 	w.uvarint(uint64(s.pass))
@@ -270,12 +270,22 @@ func writeComp(w *stateWriter, in *instance) ([]byte, func(), error) {
 		}
 		return b, end, nil
 	}
-	own := &stateWriter{ranges: w.ranges}
+	own := &stateWriter{ctx: w.ctx, ranges: w.ranges}
 	if err := own.save(reflect.ValueOf(in.comp), in.routed); err != nil {
 		return nil, nil, awake("%s: %v", tagName(in.comp), err)
 	}
 	w.ranges = own.ranges
-	return own.b, nil, nil
+	var end func()
+	if u, ok := in.comp.(interface{ Unmount() }); ok {
+		// Unmount runs when the page ends asleep, on a copy holding the state
+		// the component had (everything it can reach is data or a service)
+		c, _ := ui.CopyLive(in.comp).(interface{ Unmount() })
+		if c == nil {
+			c = u
+		}
+		end = c.Unmount
+	}
+	return own.b, end, nil
 }
 
 // sleepy is why the session can't be put to sleep now, nil when it can.
@@ -325,9 +335,6 @@ func (in *instance) sleepy() error {
 		return nil
 	}
 	if _, ok := in.comp.(Hibernator); !ok {
-		if _, ok := in.comp.(interface{ Unmount() }); ok {
-			return awake("%s has an Unmount hook, which a page put to sleep would never run", tagName(in.comp))
-		}
 		if ui.HasURLFields(in.comp) || ui.HasStreams(in.comp) || ui.IsIsland(in.typ) {
 			return awake("%s keeps fields in the address, streams or an island", tagName(in.comp))
 		}
@@ -552,7 +559,7 @@ func (s *Session) restore(rec *hibRec, n *ui.ComponentNode, at string) (*instanc
 		if err := hb.WakeState(rec.state); err != nil {
 			return nil, err
 		}
-	} else if err := (&stateReader{b: rec.state}).load(reflect.ValueOf(in.comp), n.Routed); err != nil {
+	} else if err := (&stateReader{ctx: s.ctx, b: rec.state}).load(reflect.ValueOf(in.comp), n.Routed); err != nil {
 		return nil, err
 	}
 	rec.used = true
