@@ -74,6 +74,8 @@ type Presence struct {
 	mu     sync.Mutex
 	topics map[string]map[string][]member // topic → key → its memberships, in join order
 	others func(topic string) []PresenceEntry
+	lists  map[string][]any // list's result by topic, until the topic changes; none with others
+	gen    uint64           // the changes made, so a list built across one isn't kept
 }
 
 type member struct {
@@ -141,6 +143,8 @@ func (p *Presence) SetOthers(others func(topic string) []PresenceEntry) {
 	}
 	p.mu.Lock()
 	p.others = others
+	p.lists = nil
+	p.gen++
 	p.mu.Unlock()
 }
 
@@ -169,12 +173,32 @@ func mergePresence(a, b []PresenceEntry) []PresenceEntry {
 	return out
 }
 
-// list is List as JSON values, what a presence field holds.
+// list is List as JSON values, what a presence field holds: built once per
+// change of the topic and shared by every render of it, which only reads
+// it. With other processes' members it is built for each render, as they
+// change apart from this process.
 func (p *Presence) list(topic string) []any {
+	p.mu.Lock()
+	if out, ok := p.lists[topic]; ok {
+		p.mu.Unlock()
+		return out
+	}
+	cache, gen := p.others == nil, p.gen
+	p.mu.Unlock()
 	l := p.List(topic)
 	out := make([]any, len(l))
 	for i, e := range l {
 		out[i] = map[string]any{"key": e.Key, "metas": e.Metas}
+	}
+	if cache {
+		p.mu.Lock()
+		if p.others == nil && p.gen == gen {
+			if p.lists == nil {
+				p.lists = map[string][]any{}
+			}
+			p.lists[topic] = out
+		}
+		p.mu.Unlock()
 	}
 	return out
 }
@@ -186,6 +210,8 @@ func (p *Presence) set(ctx context.Context, topic, ref string, t *Track) {
 	}
 	diff := PresenceDiff{Joins: map[string]PresenceMetas{}, Leaves: map[string]PresenceMetas{}}
 	p.mu.Lock()
+	delete(p.lists, topic)
+	p.gen++
 	byKey := p.topics[topic]
 	for k, ms := range byKey {
 		i := slices.IndexFunc(ms, func(m member) bool { return m.ref == ref })
