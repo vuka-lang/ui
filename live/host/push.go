@@ -50,6 +50,11 @@ type Pushes struct {
 	// Success gets (ui.Result), as a Go handler's returned value. Null or
 	// absent: none. An info's or an update's result has none.
 	Result json.RawMessage `json:"result,omitempty"`
+	// Reply is an event's result already as the runtime takes it, one of
+	// {"value"}, {"fields"}, {"options"}, {"html"} or {"js"}: what a host
+	// calling Go methods itself encodes with ui.EncodeResult, as a Go
+	// handler's reply carries it. An event has Result or Reply, not both.
+	Reply json.RawMessage `json:"reply,omitempty"`
 }
 
 // Move is a navigation a result pushes: its URL, a path or an http or
@@ -106,6 +111,18 @@ func (h *HostComponent) checkPushes(p Pushes, event bool, what string) (*pushed,
 			return nil, fail("result: %v", err)
 		}
 		out.result = resultValue(v)
+	}
+	if len(p.Reply) > 0 && !isNull(p.Reply) {
+		if !event {
+			return nil, fail("a reply is an event's, which a push's Success gets")
+		}
+		if out.result != nil {
+			return nil, fail("result and reply: an event replies once")
+		}
+		if err := checkReply(p.Reply); err != nil {
+			return nil, fail("reply: %v", err)
+		}
+		out.result = json.RawMessage(bytes.TrimSpace(p.Reply))
 	}
 	if p.Navigate != nil && p.Patch != nil {
 		return nil, fail("navigate and patch: a result moves the page once")
@@ -179,6 +196,39 @@ func (h *HostComponent) checkPushes(p Pushes, event bool, what string) (*pushed,
 func op(name string, args map[string]any) json.RawMessage {
 	j, _ := marshal([]any{name, args})
 	return j
+}
+
+// replyKeys are the members a Reply holds one of.
+var replyKeys = map[string]bool{"value": true, "fields": true, "options": true, "html": true, "js": true}
+
+// checkReply checks a Reply: an object of one member the runtime takes,
+// its commands ones a pushed command may be.
+func checkReply(raw json.RawMessage) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return fmt.Errorf("an object, not %s", short(raw))
+	}
+	if len(m) != 1 {
+		return fmt.Errorf("one of value, fields, options, html or js, not %s", short(raw))
+	}
+	for k, v := range m {
+		if !replyKeys[k] {
+			return fmt.Errorf("%q isn't a member the runtime takes: value, fields, options, html or js", k)
+		}
+		if k != "js" {
+			continue
+		}
+		var ops []json.RawMessage
+		if err := json.Unmarshal(v, &ops); err != nil {
+			return fmt.Errorf("js: want a list of ops, [name, {args}]: %v", err)
+		}
+		for i, o := range ops {
+			if err := checkPushedOp(o); err != nil {
+				return fmt.Errorf("js[%d]: %v", i, err)
+			}
+		}
+	}
+	return nil
 }
 
 // errUnsafeMove is a pushed move (navigate, patch) to a URL a script
